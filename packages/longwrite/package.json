@@ -31,12 +31,13 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@mr-maliang/research-protocol": "^0.5.2",
     "@clack/prompts": "^1.7.0",
+    "@mr-maliang/research-protocol": "^0.5.2",
     "commander": "^12.1.0",
     "marked": "^15.0.7",
     "yaml": "^2.4.5",
-    "zod": "^3.23.8"
+    "zod": "^3.23.8",
+    "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

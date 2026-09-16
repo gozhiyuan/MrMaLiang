@@ -242,6 +242,23 @@ export async function runResearchRepairSourceEvidence(workspaceDir: string): Pro
   console.log(`source evidence: envelope normalized: ${result.normalized ? "yes" : "no"}`);
 }
 
+export async function runResearchCertifySourceEvidence(workspaceDir: string): Promise<void> {
+  const { certifyValidatedEvidence } = await import("../lib/research/evidence-certification.js");
+  const result = await certifyValidatedEvidence(path.resolve(workspaceDir));
+  console.log(`source evidence certification: ${result.status}`);
+  console.log(`  certified this round: ${result.certifiedThisRound}; carried forward: ${result.carriedForward}; total: ${result.total}`);
+  for (const item of result.rejectedThisRound) console.log(`  - refused ${item.source_id}: ${item.reason}`);
+  for (const item of result.invalidated) console.log(`  - invalidated ${item.source_id}: ${item.reason}`);
+  for (const file of result.written) console.log(`  + ${file}`);
+}
+
+export async function runResearchAssertEvidenceSufficiency(workspaceDir: string): Promise<void> {
+  const { assertEvidenceSufficiency } = await import("../lib/research/evidence-certification.js");
+  const result = await assertEvidenceSufficiency(path.resolve(workspaceDir));
+  console.log(`evidence sufficiency: pass with ${result.total} citable validated source(s)`);
+  console.log(`  + ${result.reportPath}`);
+}
+
 export async function runResearchBackfillValidatedEvidenceHistory(workspaceDir: string): Promise<void> {
   const { backfillValidatedEvidenceHistory } = await import("../lib/research/semantic-screen.js");
   const result = await backfillValidatedEvidenceHistory(path.resolve(workspaceDir));
@@ -256,9 +273,12 @@ export async function runResearchRestoreRecoveryCorpus(workspaceDir: string): Pr
   console.log(`  + ${result.reportPath}`);
 }
 
-export async function runResearchFinalizeEvidenceDepth(workspaceDir: string): Promise<void> {
+export async function runResearchFinalizeEvidenceDepth(
+  workspaceDir: string,
+  opts: { withCitationPlan?: boolean } = {},
+): Promise<void> {
   const { finalizeEvidenceBackedDepth } = await import("../lib/research/semantic-screen.js");
-  for (const file of await finalizeEvidenceBackedDepth(path.resolve(workspaceDir))) console.log(`  + ${file}`);
+  for (const file of await finalizeEvidenceBackedDepth(path.resolve(workspaceDir), opts)) console.log(`  + ${file}`);
 }
 
 const RemediationPlan = z.object({

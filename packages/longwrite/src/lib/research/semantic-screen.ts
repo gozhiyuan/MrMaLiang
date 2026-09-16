@@ -7,6 +7,7 @@ import { writeBibtex } from "./bibtex.js";
 import { buildCitationPlan, plannedSections } from "./citation-plan.js";
 import type { ClassifiedSource, CitationDepth } from "./types.js";
 import { loadProjectConfig } from "../project-config.js";
+import { evidenceDomain } from "./evidence-domains.js";
 
 /** Agentic-only bridge between metadata triage and deep reading.  It never
  * searches, scores, or promotes sources itself: scripts select/validate the
@@ -164,16 +165,42 @@ function normalizeSourceEvidencePacketShape(value: unknown): { value: unknown; n
   return { value: normalized ? { ...root, packets } : value, normalized };
 }
 
-const ValidatedSourceEvidenceHistory = z.object({
-  version: z.literal(1),
-  entries: z.array(z.object({
-    screening: SemanticScreening,
-    packet: SourceEvidencePacket,
-  }).strict()).max(500),
+/**
+ * What text an entry was certified against.
+ *
+ * Without this, "already validated" is permanent: a re-downloaded PDF, a
+ * different extraction of the same paper, or a rotated cache silently leaves
+ * excerpts attributed to text that is no longer there. The digest is what
+ * lets certification notice that a source changed underneath its evidence.
+ *
+ * Optional on purpose. Runs that predate certification have entries with no
+ * provenance; refusing to parse them would discard real validated evidence to
+ * make a schema tidy. They are retained, counted, and reported separately as
+ * unverified rather than being treated as freshly certified.
+ */
+export const EvidenceProvenance = z.object({
+  fulltext_path: z.string().min(1),
+  fulltext_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  certified_at: z.string().min(1),
 }).strict();
-type ValidatedSourceEvidenceHistory = z.infer<typeof ValidatedSourceEvidenceHistory>;
 
-async function loadValidatedEvidenceHistory(workspaceDir: string): Promise<ValidatedSourceEvidenceHistory> {
+const ValidatedSourceEvidenceEntry = z.object({
+  screening: SemanticScreening,
+  packet: SourceEvidencePacket,
+  provenance: EvidenceProvenance.optional(),
+}).strict();
+export type ValidatedSourceEvidenceEntry = z.infer<typeof ValidatedSourceEvidenceEntry>;
+
+export const ValidatedSourceEvidenceHistory = z.object({
+  version: z.literal(1),
+  entries: z.array(ValidatedSourceEvidenceEntry).max(500),
+}).strict();
+export type ValidatedSourceEvidenceHistory = z.infer<typeof ValidatedSourceEvidenceHistory>;
+
+/** Load the durable record. A missing file is an empty history; a malformed
+ * one is a hard stop, because starting over from zero is indistinguishable
+ * from having lost every earlier round's validated evidence. */
+export async function readValidatedEvidenceHistory(workspaceDir: string): Promise<ValidatedSourceEvidenceHistory> {
   try {
     return ValidatedSourceEvidenceHistory.parse(JSON.parse(await fs.readFile(path.join(workspaceDir, VALIDATED_SOURCE_EVIDENCE_HISTORY_PATH), "utf-8")));
   } catch (error) {
@@ -211,7 +238,7 @@ export async function backfillValidatedEvidenceHistory(workspaceDir: string): Pr
   const packetFiles = names.filter((name) => name.endsWith("/evidence/source-packets.json") && Boolean(stageScope(name, packetSuffixes))).sort();
   const screenFiles = names.filter((name) => name.endsWith("/sources/semantic-screening.json") && Boolean(stageScope(name, screenSuffixes))).sort();
   const checkpointTime = (name: string) => name.slice(0, 24);
-  const history = await loadValidatedEvidenceHistory(workspaceDir);
+  const history = await readValidatedEvidenceHistory(workspaceDir);
   const merged = new Map(history.entries.map((entry) => [entry.packet.source_id, entry]));
   let recovered = 0;
   for (const packetFile of packetFiles) {
@@ -302,9 +329,12 @@ async function readOptionalCurrentEvidence(workspaceDir: string): Promise<{ scre
   }
 }
 
-function normalize(text: string): string {
+/** The one definition of "same text" for excerpt matching. Exported so the
+ * certification stage cannot drift from the extraction validator. */
+export function normalizeEvidenceText(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
 }
+const normalize = normalizeEvidenceText;
 
 function sourceMatchesCell(source: ClassifiedSource, cell: string): boolean {
   const terms = normalize(cell).split(" ").filter((term) => term.length >= 4);
@@ -463,15 +493,6 @@ export async function selectSourceEvidenceCandidates(
   return { selected, written: [SOURCE_EVIDENCE_CANDIDATES_PATH] };
 }
 
-/** An A/B-depth packet whose claims record no later_use/cross_task_transfer/
- * meta_improvement status field usually means the extractor skipped the
- * system-card fields rather than that the source genuinely lacks any
- * evaluable self-improvement mechanism (which would still be recorded, as
- * not_reported/not_applicable, not omitted). */
-function claimLacksSystemCardStatus(claim: { later_use?: string; cross_task_transfer?: string; meta_improvement?: string }): boolean {
-  return claim.later_use === undefined && claim.cross_task_transfer === undefined && claim.meta_improvement === undefined;
-}
-
 /** Validates semantic extraction without treating the model's assertion as a
  * fact: every packet must target an ingested source and contain a normalized
  * excerpt that is actually present in the retrieved full text. */
@@ -489,6 +510,7 @@ export async function repairSourceEvidencePackets(workspaceDir: string): Promise
       fs.readFile(path.join(workspaceDir, SOURCE_EVIDENCE_CANDIDATES_PATH), "utf-8").then((value) => JSON.parse(value) as { candidates?: Array<{ id?: string; title?: string; fulltext_path?: string }> }),
       loadProjectConfig(workspaceDir),
     ]);
+    const domain = evidenceDomain(config.research.evidence_domain);
     const candidates = new Map((candidatesRaw.candidates ?? []).flatMap((candidate) => candidate.id && candidate.fulltext_path
       ? [[candidate.id, { path: candidate.fulltext_path, title: candidate.title ?? "" }] as const]
       : []));
@@ -512,8 +534,13 @@ export async function repairSourceEvidencePackets(workspaceDir: string): Promise
         if (!isClaimBearingEvidenceExcerpt(claim.supporting_excerpt, candidate.title)) {
           throw new Error(`packet ${packet.source_id} excerpt is bibliographic/provider metadata rather than claim-bearing evidence; select substantive source prose from ${rel}`);
         }
-        if (packet.recommended_depth !== "C" && claimLacksSystemCardStatus(claim)) {
-          throw new Error(`packet ${packet.source_id} contains an A/B-depth claim with no later_use/cross_task_transfer/meta_improvement status; every claim must record at least one system-improvement status field, using not_reported only after inspecting the full text`);
+        // Discipline-specific requirements come from the project's declared
+        // evidence domain. The default domain adds none: a survey of an
+        // unrelated field must not be asked for self-improvement metadata it
+        // has no honest value for. See evidence-domains.ts.
+        const domainRejection = domain.claimRejection(claim, packet.recommended_depth);
+        if (domainRejection) {
+          throw new Error(`packet ${packet.source_id} [${domain.id} v${domain.version}] contains ${domainRejection}`);
         }
       }
       const minimum = packet.recommended_depth === "A" ? config.research.semantic_screen.min_supported_claims_for_a : config.research.semantic_screen.min_supported_claims_for_b;
@@ -523,32 +550,24 @@ export async function repairSourceEvidencePackets(workspaceDir: string): Promise
       await fs.writeFile(`${target}.pre-normalization.md`, raw, "utf-8");
       await fs.writeFile(target, `${JSON.stringify(packets, null, 2)}\n`, "utf-8");
     }
-    // The current round is a working set, not the entire evidence record. A
-    // source that has already passed exact-excerpt validation remains useful
-    // even if a later recovery round selects a different bounded subset.
-    let cumulative = 0;
-    try {
-      const screen = SemanticScreen.parse(JSON.parse(await fs.readFile(path.join(workspaceDir, SEMANTIC_SCREEN_PATH), "utf-8")));
-      const screeningById = new Map(screen.screenings.map((item) => [item.source_id, item]));
-      const history = await loadValidatedEvidenceHistory(workspaceDir);
-      const merged = new Map(history.entries.map((entry) => [entry.packet.source_id, entry]));
-      for (const packet of packets.packets) {
-        const screening = screeningById.get(packet.source_id);
-        if (!screening) throw new Error(`packet ${packet.source_id} has no semantic screening to preserve with its evidence`);
-        merged.set(packet.source_id, { screening, packet });
-      }
-      const artifact = ValidatedSourceEvidenceHistory.parse({ version: 1, entries: [...merged.values()] });
-      await fs.writeFile(path.join(workspaceDir, VALIDATED_SOURCE_EVIDENCE_HISTORY_PATH), `${JSON.stringify(artifact, null, 2)}\n`, "utf-8");
-      cumulative = artifact.entries.length;
-    } catch (error) {
-      // Unit-level source-packet validation remains useful in isolation. In a
-      // real agentic flow this artifact always follows semantic screening, so
-      // any non-ENOENT history/screen error must stop the flow rather than
-      // risking a partial cumulative record.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+    // Deliberately NOT written here: evidence/validated-source-evidence.json.
+    // This is a repair pass over one model-authored artifact, run as a
+    // validator on a stage that declares neither the semantic screen nor the
+    // previous history as inputs. It used to write the cumulative record
+    // anyway, catch the missing screen as ENOENT, and still report a pass —
+    // which is how an uncertified history reached the drafting stages.
+    // Certification is its own stage with its own declared inputs; see
+    // evidence-certification.ts.
     await fs.mkdir(path.dirname(reportPath), { recursive: true });
-    await fs.writeFile(reportPath, ["# Source-evidence contract repair", "", "- Status: pass", `- Valid source packets: ${packets.packets.length}`, `- Cumulative validated packets: ${cumulative || "not recorded (semantic screen unavailable)"}`, `- Envelope normalized: ${normalized ? "yes" : "no"}`, ""].join("\n"), "utf-8");
+    await fs.writeFile(reportPath, [
+      "# Source-evidence contract repair", "",
+      "- Status: pass",
+      `- Valid source packets: ${packets.packets.length}`,
+      `- Envelope normalized: ${normalized ? "yes" : "no"}`,
+      "- Scope: this round's packets only. Cumulative certification is performed by",
+      "  `longwrite research certify-source-evidence`, which is the only writer of",
+      "  evidence/validated-source-evidence.json.", "",
+    ].join("\n"), "utf-8");
   } catch (error) {
     const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
     await fs.mkdir(path.dirname(reportPath), { recursive: true });
@@ -561,11 +580,20 @@ export async function repairSourceEvidencePackets(workspaceDir: string): Promise
 /** Metadata classification is provisional in agentic mode. A/B becomes final
  * only when abstract screening, ingested full text, and validated source
  * evidence agree. C remains available for contextual use. */
-export async function finalizeEvidenceBackedDepth(workspaceDir: string): Promise<string[]> {
+/**
+ * Finalize the citation depths that are safe to use as corpus evidence.  A
+ * section allocation is deliberately optional: corpus gates need finalized
+ * depths before an outline exists, whereas a citation plan must be derived
+ * from the real outline rather than invented from the corpus alone.
+ */
+export async function finalizeEvidenceBackedDepth(
+  workspaceDir: string,
+  opts: { withCitationPlan?: boolean } = {},
+): Promise<string[]> {
   const config = await loadProjectConfig(workspaceDir);
   const [metadata, history, current] = await Promise.all([
     readClassified(workspaceDir, METADATA_CLASSIFIED_PATH),
-    loadValidatedEvidenceHistory(workspaceDir),
+    readValidatedEvidenceHistory(workspaceDir),
     readOptionalCurrentEvidence(workspaceDir),
   ]);
   const evidence = new Map(history.entries.map((entry) => [entry.packet.source_id, entry]));
@@ -601,10 +629,13 @@ export async function finalizeEvidenceBackedDepth(workspaceDir: string): Promise
           : `${source.citation_depth_rationale} Downgraded from metadata-provisional ${source.citation_depth}: no validated semantic/full-text evidence packet met the agentic A/B contract.`,
     };
   });
-  // The REAL plan: one entry per outline section, allocated by each section's
-  // own contract. This stage runs after the outline exists, which is why the
-  // plan belongs here and not in the research pipeline.
-  const citationPlan = buildCitationPlan(finalized, await plannedSections(workspaceDir));
+  // A real citation plan names the outline's sections.  Initial evidence
+  // finalization intentionally precedes outlining so corpus gates can block a
+  // doomed run early; that path must not try to manufacture a plan.  The
+  // compiler schedules `repair-citation-plan` after outline approval instead.
+  const citationPlan = opts.withCitationPlan === false
+    ? undefined
+    : buildCitationPlan(finalized, await plannedSections(workspaceDir));
   const currentCoreIds = new Set(finalized.filter((source) => source.citation_depth === "A" || source.citation_depth === "B").map((source) => source.id));
   const activeEvidence = ValidatedSourceEvidenceHistory.parse({
     version: 1,
@@ -614,9 +645,17 @@ export async function finalizeEvidenceBackedDepth(workspaceDir: string): Promise
   await Promise.all([
     fs.writeFile(path.join(workspaceDir, "sources", "classified_sources.jsonl"), toJsonl(finalized), "utf-8"),
     fs.writeFile(path.join(workspaceDir, "sources", "bibliography.bib"), writeBibtex(finalized), "utf-8"),
-    fs.writeFile(path.join(workspaceDir, "sources", "citation_plan.jsonl"), toJsonl(citationPlan), "utf-8"),
+    ...(citationPlan === undefined
+      ? []
+      : [fs.writeFile(path.join(workspaceDir, "sources", "citation_plan.jsonl"), toJsonl(citationPlan), "utf-8")]),
     fs.writeFile(path.join(workspaceDir, ACTIVE_VALIDATED_SOURCE_EVIDENCE_PATH), `${JSON.stringify(activeEvidence, null, 2)}\n`, "utf-8"),
     fs.writeFile(path.join(workspaceDir, "reports", "evidence-depth-finalization.md"), report.join("\n"), "utf-8"),
   ]);
-  return ["sources/classified_sources.jsonl", "sources/bibliography.bib", "sources/citation_plan.jsonl", ACTIVE_VALIDATED_SOURCE_EVIDENCE_PATH, "reports/evidence-depth-finalization.md"];
+  return [
+    "sources/classified_sources.jsonl",
+    "sources/bibliography.bib",
+    ...(citationPlan === undefined ? [] : ["sources/citation_plan.jsonl"]),
+    ACTIVE_VALIDATED_SOURCE_EVIDENCE_PATH,
+    "reports/evidence-depth-finalization.md",
+  ];
 }

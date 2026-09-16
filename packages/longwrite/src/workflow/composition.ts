@@ -13,10 +13,18 @@ import type { ResearchProviderId } from "../lib/research/providers.js";
 import type { RuntimeProfileDef } from "../lib/runtime-profiles.js";
 import { researchWorkflowProfileDef, type ResearchWorkflowProfile } from "../lib/research/workflow-profiles.js";
 import { paperProfile, type PaperProfileId } from "../lib/paper-profiles.js";
+import { evidenceDomain, type EvidenceDomainId } from "../lib/research/evidence-domains.js";
 import type { CodebaseConfig } from "../lib/research/codebase-contract.js";
+import { declaredOutputPaths } from "./base.js";
 import { withLongformStages as buildLongformWorkflow } from "./drafting.js";
 import { withResearchScriptStages as buildResearchCoreWorkflow } from "./research-core.js";
 import { withProductionAutoResearchV2 } from "./production-v2.js";
+import {
+  certifySourceEvidenceStage,
+  evidenceSufficiencyStage,
+  finalizeEvidenceDepthStage,
+  sourceEvidenceExtractStage,
+} from "./evidence-chain.js";
 
 export type CompileRunLimits = {
   max_recorded_tokens?: number;
@@ -47,6 +55,8 @@ export type CompileResearchPolicy = {
   taxonomy: string[];
   maxLandmarkCandidates?: number;
   paperProfile?: PaperProfileId;
+  /** Versioned evidence domain extension; see lib/research/evidence-domains.ts. */
+  evidenceDomain?: EvidenceDomainId;
   codebases?: CodebaseConfig[];
   codebaseDiscovery?: { enabled: boolean; queryBudget: number; maxCandidates: number; maxReadmeFetches: number; maxSelected: number; requireLicense: boolean; includeArchived: boolean; languages: string[] };
   fulltextMaxSources: number;
@@ -163,10 +173,10 @@ function packagePublicationCommand(): { cmd: string; args: string[] } {
  *  reports/metrics.json — overwriting anything the worker self-reported, so
  *  stop_when compares against the toolchain's number, not the model's. */
 function withScorecardContract(stage: Record<string, unknown>): Record<string, unknown> {
-  const outputs = (stage.outputs as string[] | undefined) ?? [];
+  const outputs = (stage.outputs as unknown[] | undefined) ?? [];
   return {
     ...stage,
-    outputs: outputs.includes("reviews/scorecard.json") ? outputs : [...outputs, "reviews/scorecard.json"],
+    outputs: declaredOutputPaths(stage).includes("reviews/scorecard.json") ? outputs : [...outputs, "reviews/scorecard.json"],
     instructions: [
       ...((stage.instructions as string[] | undefined) ?? []),
       "Publication relevance is a required review dimension. Raise a major finding for any figure/table that is pipeline telemetry, source-inventory metadata, or a decorative chart rather than evidence needed to understand or test a specific paper claim. In particular, reject run counts, citation-depth/quality/provider distributions, venue/DOI inventories, packet-status columns, full source-title inventories, and generic one-color charts unless the manuscript makes a concrete analytical case for that exact artifact. Reject generic lead-ins such as 'The following figure/table supports this section'; require surrounding prose to state the comparison, inference, or limitation. Internal execution provenance belongs in workspace reports, not in the manuscript front matter.",
@@ -390,6 +400,10 @@ function withResearchScriptStages(
 function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: CompileResearchPolicy, provider: ResearchProviderId = "seed"): Record<string, unknown> {
   const next = structuredClone(workflow) as { stages: Array<Record<string, unknown>> } & Record<string, unknown>;
   const selectedPaperProfile = paperProfile(policy?.paperProfile);
+  // Discipline-specific extraction requirements come from the project's
+  // declared evidence domain, never from the shared survey workflow. A paper
+  // on an unrelated subject must not be asked for another field's metadata.
+  const evidenceDomainInstructions = evidenceDomain(policy?.evidenceDomain).instructions;
   const architectureSourceRequirement = selectedPaperProfile.architectureDiagram.requiresPinnedCodebaseSource
     ? "An architecture_diagram requires a target section and at least one pinned `codebase:<id>` source from codebases/manifest.json."
     : `An architecture_diagram requires a target section and at least ${selectedPaperProfile.architectureDiagram.minSources} classified scholarly source IDs.`;
@@ -571,29 +585,19 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
         validators: ["required_output_exists"], runtime: "script",
         command: longwriteCommand(["research", "comparison-registry", "."]),
       }),
-      agentStage({
-        id: "source_evidence_extract",
+      sourceEvidenceExtractStage({ prefix: "" }, {
         title: "Extract source-level evidence from retrieved full text",
-        owner: "analyst",
-        inputs: ["sources/source-evidence-candidates.json", "evidence/chunks.jsonl", "evidence/comparison-dimensions.json"],
-        optional_inputs: ["fulltext/*.md"],
-        skills: ["sources/source-evidence-candidates.json", "evidence/chunks.jsonl", "fulltext/*.md", "evidence/comparison-dimensions.json"],
         instructions: [
           "Read only the approved candidates and their retrieved full-text evidence. Write ONLY evidence/source-packets.json as {version:1,packets:[{source_id,recommended_depth,claims:[{claim,supporting_excerpt,locator,comparison_dimensions,limitations}]}]}. comparison_dimensions must reuse a label from evidence/comparison-dimensions.json whenever one fits: a shared label is what lets two sources be recognized as being on the same axis, and an axis only one source names is that source's framing rather than a comparison. Write a new label only when none fits; it is recorded as a proposal and joins the vocabulary once a second source independently names it. Do not restate a claim as a dimension — a dimension is the axis, not the finding.",
           "Create packets only for sources listed in sources/source-evidence-candidates.json. supporting_excerpt must copy an exact contiguous run of at least four normalized words from the local retrieved full text; locator identifies its section/paragraph. Faithfully summarize supported claims, comparison dimensions, and limitations. Do not invent findings, quotes, page numbers, experiments, or sources.",
-          "A-level recommendation needs at least two independently useful supported claims; B needs at least one. Omit a source rather than fabricate support. The validator checks every excerpt against the retrieved text before accepting this attempt and controls final A/B depth.",
-          "For each claim, additionally record modified_object, proposer_or_improver, evaluation_mechanism, persistence_scope, later_use, cross_task_transfer, meta_improvement, human_oversight, sandbox_rollback_provenance, and benchmarks where the full text supports them. Set later_use/cross_task_transfer/meta_improvement to not_reported only after checking the full text for that information, never merely because this excerpt omitted it. At least one of later_use, cross_task_transfer, or meta_improvement is REQUIRED on every A/B-depth claim — leaving all three unset at that depth is not acceptable. Use not_applicable when the source is not itself a self-modifying or self-improving system, so the field genuinely does not apply; use not_reported only when the source is such a system and its full text simply does not state that status.",
+          "A-level recommendation needs at least two independently useful supported claims; B needs at least one. Omit a source rather than fabricate support. Producing no packet at all is an acceptable, honest outcome; a later deterministic stage decides whether the corpus is sufficient. The certification stage re-checks every excerpt against the retrieved text and controls final A/B depth.",
+          ...evidenceDomainInstructions,
         ],
-        outputs: ["evidence/source-packets.json", "evidence/validated-source-evidence.json", "reports/source-evidence-repair.md"], validators: ["required_output_exists"],
-        validator_commands: [longwriteCommand(["research", "repair-source-evidence", "."])], retry: { max_attempts: 2 },
       }),
-      scriptStage({
-        id: "finalize_evidence_depth",
+      certifySourceEvidenceStage({ prefix: "" }),
+      finalizeEvidenceDepthStage({ prefix: "" }, {
         title: "Finalize citation depth from semantic and full-text evidence",
-        owner: "analyst", inputs: ["sources/metadata-classified_sources.jsonl", "sources/semantic-screening.json", "evidence/source-packets.json", "evidence/validated-source-evidence.json"],
-        outputs: ["sources/classified_sources.jsonl", "sources/bibliography.bib", "sources/citation_plan.jsonl", "evidence/active-validated-source-evidence.json", "reports/evidence-depth-finalization.md"],
-        validators: ["required_output_exists", "jsonl_parseable"], runtime: "script",
-        command: longwriteCommand(["research", "finalize-evidence-depth", "."]),
+        withCitationPlan: false,
       }),
       // Depths are final here, so this is the earliest point a release gate can
       // be shown to be already out of reach — and the last one before drafting
@@ -675,26 +679,18 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
             inputs: ["sources/semantic-screening.json", "fulltext/manifest.json", "sources/classified_sources.jsonl"], outputs: ["sources/source-evidence-candidates.json"], validators: ["required_output_exists"], runtime: "script",
             command: longwriteCommand(["research", "select-source-evidence-candidates", "."]),
           }),
-          agentStage({
-            id: "corpus_recovery_source_evidence_extract",
+          sourceEvidenceExtractStage({ prefix: "corpus_recovery_", when: "corpus_gate_pass < 1" }, {
             title: "Extract validated evidence from recovered full text",
-            owner: "analyst", when: "corpus_gate_pass < 1",
-            inputs: ["sources/source-evidence-candidates.json", "evidence/chunks.jsonl"], optional_inputs: ["fulltext/*.md"], skills: ["sources/source-evidence-candidates.json", "evidence/chunks.jsonl", "fulltext/*.md"],
             instructions: [
               "Write ONLY evidence/source-packets.json as {version:1,packets:[{source_id,recommended_depth,claims:[{claim,supporting_excerpt,locator,comparison_dimensions,limitations}]}]}. Use only supplied candidate IDs and exact contiguous excerpts of at least four normalized words from local retrieved full text. Omit unsupported sources; do not invent claims, pages, results, or citations. comparison_dimensions must reuse a label from evidence/comparison-dimensions.json whenever one fits: a shared label is what lets two sources be recognized as being on the same axis, and an axis only one source names is that source's framing rather than a comparison. Write a new label only when none fits; it is recorded as a proposal and joins the vocabulary once a second source independently names it. Do not restate a claim as a dimension — a dimension is the axis, not the finding.",
-              "A-level recommendation needs at least two independently useful supported claims; B needs at least one. Explain comparison dimensions and limitations faithfully so the deterministic validator can finalize citation depth.",
-              "For each claim, additionally record modified_object, proposer_or_improver, evaluation_mechanism, persistence_scope, later_use, cross_task_transfer, meta_improvement, human_oversight, sandbox_rollback_provenance, and benchmarks where the full text supports them. Set later_use/cross_task_transfer/meta_improvement to not_reported only after checking the full text for that information, never merely because this excerpt omitted it. At least one of later_use, cross_task_transfer, or meta_improvement is REQUIRED on every A/B-depth claim — leaving all three unset at that depth is not acceptable. Use not_applicable when the source is not itself a self-modifying or self-improving system, so the field genuinely does not apply; use not_reported only when the source is such a system and its full text simply does not state that status.",
+              "A-level recommendation needs at least two independently useful supported claims; B needs at least one. Explain comparison dimensions and limitations faithfully so the deterministic certification stage can finalize citation depth. Evidence certified in an earlier round is already retained by the certification stage; this round only has to add what is genuinely new.",
+              ...evidenceDomainInstructions,
             ],
-            outputs: ["evidence/source-packets.json", "evidence/validated-source-evidence.json", "reports/source-evidence-repair.md"], validators: ["required_output_exists"],
-            validator_commands: [longwriteCommand(["research", "repair-source-evidence", "."])], retry: { max_attempts: 2 },
           }),
-          scriptStage({
-            id: "corpus_recovery_finalize_evidence_depth",
+          certifySourceEvidenceStage({ prefix: "corpus_recovery_", when: "corpus_gate_pass < 1" }),
+          finalizeEvidenceDepthStage({ prefix: "corpus_recovery_", when: "corpus_gate_pass < 1" }, {
             title: "Finalize recovered citation depth from validated evidence",
-            owner: "analyst", when: "corpus_gate_pass < 1",
-            inputs: ["sources/metadata-classified_sources.jsonl", "sources/semantic-screening.json", "evidence/source-packets.json", "evidence/validated-source-evidence.json"],
-            outputs: ["sources/classified_sources.jsonl", "sources/bibliography.bib", "sources/citation_plan.jsonl", "evidence/active-validated-source-evidence.json", "reports/evidence-depth-finalization.md"], validators: ["required_output_exists", "jsonl_parseable"], runtime: "script",
-            command: longwriteCommand(["research", "finalize-evidence-depth", "."]),
+            withCitationPlan: false,
           }),
           scriptStage({
             id: "corpus_recovery_assessment",
@@ -706,6 +702,10 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
         ],
       }),
       ...(corpusGate ? [corpusGate] : []),
+      // The truthful stop. Recovery has had its bounded rounds by here; if
+      // nothing is citable, drafting is refused with a reason rather than
+      // producing a manuscript whose citations nothing was read from.
+      evidenceSufficiencyStage(),
     );
   }
   if (policy?.outlineReviewEnabled && policy?.semanticScreenEnabled && provider !== "seed") {
@@ -806,7 +806,17 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
       outputs: ["reports/outline-approval.md"], validators: ["required_output_exists"], runtime: "script",
       command: longwriteCommand(["review", "outline-approval", "."]), requires_human_approval: policy.outlineApprovalMode === "human",
     });
-    next.stages.splice(outlineIndex + 1, 0, outlineSurveyContract, outlineStructureAudit, outlineReview, outlineReadiness, outlineLoop, approval);
+    const citationPlan = scriptStage({
+      id: "citation_plan",
+      title: "Allocate finalized sources to approved outline sections",
+      owner: "analyst",
+      inputs: ["outline.json", "sources/classified_sources.jsonl"],
+      outputs: ["sources/citation_plan.jsonl", "reports/citation-plan-repair.md"],
+      validators: ["required_output_exists", "jsonl_parseable"],
+      runtime: "script",
+      command: longwriteCommand(["research", "repair-citation-plan", "."]),
+    });
+    next.stages.splice(outlineIndex + 1, 0, outlineSurveyContract, outlineStructureAudit, outlineReview, outlineReadiness, outlineLoop, approval, citationPlan);
   }
   const qualityLoop = next.stages.find((stage) => stage.id === "quality_loop");
   if (!qualityLoop || !Array.isArray(qualityLoop.stages)) {
@@ -1102,20 +1112,14 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
       outputs: ["sources/source-evidence-candidates.json"], validators: ["required_output_exists"], runtime: "script",
       command: longwriteCommand(["research", "select-source-evidence-candidates", "."]),
     }),
-    agentStage({
-      id: "quality_source_evidence_extract",
+    sourceEvidenceExtractStage({ prefix: "quality_" }, {
       title: "Refresh source-level evidence packets after an expansion",
-      owner: "analyst",
-      inputs: ["reports/action-dispatch-research.json", "sources/source-evidence-candidates.json", "evidence/chunks.jsonl"],
-      optional_inputs: ["evidence/source-packets.json", "fulltext/*.md"],
-      skills: ["reports/action-dispatch-research.json", "sources/source-evidence-candidates.json", "evidence/chunks.jsonl", "evidence/source-packets.json", "fulltext/*.md"],
+      extraInputs: ["reports/action-dispatch-research.json"],
       instructions: [
         "A targeted_research_expansion was dispatched this round (this stage runs only then). Write ONLY evidence/source-packets.json as {version:1,packets:[{source_id,recommended_depth,claims:[{claim,supporting_excerpt,locator,comparison_dimensions,limitations}]}]} for the current approved full-text candidates. comparison_dimensions must reuse a label from evidence/comparison-dimensions.json whenever one fits: a shared label is what lets two sources be recognized as being on the same axis, and an axis only one source names is that source's framing rather than a comparison. Write a new label only when none fits; it is recorded as a proposal and joins the vocabulary once a second source independently names it. Do not restate a claim as a dimension — a dimension is the axis, not the finding.",
-        "Every supporting_excerpt must be an exact contiguous excerpt of at least four normalized words from local retrieved full text. Create packets only for the supplied candidate IDs, faithfully state limitations, and omit unsupported sources rather than fabricating support. A-level recommendation needs at least two independently useful claims; B needs at least one.",
-        "For each claim, additionally record modified_object, proposer_or_improver, evaluation_mechanism, persistence_scope, later_use, cross_task_transfer, meta_improvement, human_oversight, sandbox_rollback_provenance, and benchmarks where the full text supports them. Set later_use/cross_task_transfer/meta_improvement to not_reported only after checking the full text for that information, never merely because this excerpt omitted it. At least one of later_use, cross_task_transfer, or meta_improvement is REQUIRED on every A/B-depth claim — leaving all three unset at that depth is not acceptable. Use not_applicable when the source is not itself a self-modifying or self-improving system, so the field genuinely does not apply; use not_reported only when the source is such a system and its full text simply does not state that status.",
+        "Every supporting_excerpt must be an exact contiguous excerpt of at least four normalized words from local retrieved full text. Create packets only for the supplied candidate IDs, faithfully state limitations, and omit unsupported sources rather than fabricating support. A-level recommendation needs at least two independently useful claims; B needs at least one. Evidence certified in an earlier round is already retained by the certification stage; do not restate it to keep a count up.",
+        ...evidenceDomainInstructions,
       ],
-      outputs: ["evidence/source-packets.json", "evidence/validated-source-evidence.json", "reports/source-evidence-repair.md"], validators: ["required_output_exists"],
-      validator_commands: [longwriteCommand(["research", "repair-source-evidence", "."])], retry: { max_attempts: 2 },
     }),
     scriptStage({
       id: "quality_backfill_validated_evidence_history",
@@ -1126,12 +1130,15 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
       outputs: ["evidence/validated-source-evidence.json", "reports/validated-evidence-history-backfill.md"], validators: ["required_output_exists"], runtime: "script",
       command: longwriteCommand(["research", "backfill-validated-evidence-history", "."]),
     }),
-    scriptStage({
-      id: "quality_finalize_evidence_depth",
+    // Backfill restores entries from earlier checkpoints; certification is
+    // what re-verifies them against the text that is actually in the
+    // workspace now, so it must run after the restore, not before it.
+    certifySourceEvidenceStage({ prefix: "quality_" }),
+    finalizeEvidenceDepthStage({ prefix: "quality_" }, {
       title: "Finalize refreshed citation depth from source evidence",
-      owner: "analyst", inputs: ["sources/metadata-classified_sources.jsonl", "sources/semantic-screening.json", "evidence/source-packets.json", "evidence/validated-source-evidence.json"],
-      outputs: ["sources/classified_sources.jsonl", "sources/bibliography.bib", "sources/citation_plan.jsonl", "evidence/active-validated-source-evidence.json", "reports/evidence-depth-finalization.md"], validators: ["required_output_exists", "jsonl_parseable"], runtime: "script",
-      command: longwriteCommand(["research", "finalize-evidence-depth", "."]),
+      // The outline exists by the quality loop, so this is the one path where
+      // a real, section-named citation plan can be produced.
+      withCitationPlan: true,
     }),
     scriptStage({
       id: "quality_corpus_gates",
@@ -1315,8 +1322,17 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
         validators: ["required_output_exists"], runtime: "script",
         command: assessResearchCommand(),
       }),
+      // Unguarded on purpose: this is the measurement that DECIDES whether the
+      // release gate passes. Guarding it on the gate's own value would make
+      // the verdict depend on itself and freeze whatever the last round said.
       releaseAssessment,
-      finalReleaseProgress,
+      // Guarded, because it asks "did this recovery round improve anything?"
+      // against reports/final-release-baseline.json — a snapshot only the
+      // guarded baseline stage writes. Leaving it unguarded meant that
+      // entering the improve loop with a passing release gate (but, say, a
+      // failing review score) skipped the baseline and then required it,
+      // failing the run on a missing input at the very end.
+      recoveryWhen(finalReleaseProgress),
     ];
     const configRead = "longwrite.yaml";
     // Measurement is tiered because the tiers cost different amounts and
@@ -2150,8 +2166,11 @@ function declareProductionEffects(workflow: Record<string, unknown>): Record<str
     }
     // Dispatch is kernel-owned orchestration, not a workspace mutation.
     if (String(stage.type) === "action_dispatch" || stage.kind !== undefined) return stage;
-    const outputs = Array.isArray(stage.outputs)
-      ? stage.outputs.filter((value): value is string => typeof value === "string") : [];
+    // An output may be a bare path or `{ path, schema_ref }`. Both are real
+    // writes, so both must enter the isolation envelope: filtering the object
+    // form out would leave a schema-contracted artifact undeclared, and the
+    // engine would reject producing it as an undeclared_write.
+    const outputs = declaredOutputPaths(stage);
     if (outputs.length === 0) return stage;
     const id = String(stage.id);
     // The build report is a declared OUTPUT, not merely an owned side effect.

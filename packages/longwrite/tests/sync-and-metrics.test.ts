@@ -40,7 +40,17 @@ describe("syncWorkspace", () => {
     await fs.writeFile(path.join(ws, "malaclaw.yaml"), "stale: true\n", "utf-8");
 
     const result = await syncWorkspace(ws);
-    expect(result.written).toEqual([".env.example", ".gitignore", "project_brief.md", "malaclaw.yaml"]);
+    // The published artifact contracts come first: the manifest written below
+    // declares schema_ref paths into schemas/, and MalaClaw preflights every
+    // one of them before spending anything.
+    expect(result.written).toEqual([
+      ".env.example", ".gitignore",
+      "schemas/semantic-screening.schema.json",
+      "schemas/semantic-screening-candidates.schema.json",
+      "schemas/source-packets.schema.json",
+      "schemas/validated-source-evidence.schema.json",
+      "project_brief.md", "malaclaw.yaml",
+    ]);
     expect(await fs.readFile(path.join(ws, ".env.example"), "utf-8")).toContain("OPENALEX_API_KEY=");
     expect(await fs.readFile(path.join(ws, ".gitignore"), "utf-8")).toContain(".env");
 

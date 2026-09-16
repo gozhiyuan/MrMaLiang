@@ -155,16 +155,34 @@ export function packagePublicationCommand(): { cmd: string; args: string[] } {
   return longwriteCommand(["publication", "package", "."]);
 }
 
+/**
+ * The declared output paths of a work unit.
+ *
+ * An output is either a bare path or `{ path, schema_ref }` — the second form
+ * is how a stage attaches a structural contract to what it produces. Every
+ * consumer that wants to know WHICH artifacts a stage owns must read both, or
+ * a schema-contracted artifact silently disappears from effect envelopes,
+ * status summaries and rehearsal fixtures.
+ */
+export function declaredOutputPaths(unit: { outputs?: unknown } | undefined): string[] {
+  if (!Array.isArray(unit?.outputs)) return [];
+  return unit.outputs.flatMap((value): string[] => {
+    if (typeof value === "string") return [value];
+    const declared = (value as { path?: unknown } | null)?.path;
+    return typeof declared === "string" ? [declared] : [];
+  });
+}
+
 /** Attach the deterministic scoring pipeline to a completed-manuscript review:
  *  worker must produce reviews/scorecard.json (validated fail-closed), and
  *  `longwrite review score` computes the official review_score into
  *  reports/metrics.json — overwriting anything the worker self-reported, so
  *  stop_when compares against the toolchain's number, not the model's. */
 export function withScorecardContract(stage: StageRecord): StageRecord {
-  const outputs = (stage.outputs as string[] | undefined) ?? [];
+  const outputs = (stage.outputs as unknown[] | undefined) ?? [];
   return {
     ...stage,
-    outputs: outputs.includes("reviews/scorecard.json") ? outputs : [...outputs, "reviews/scorecard.json"],
+    outputs: declaredOutputPaths(stage).includes("reviews/scorecard.json") ? outputs : [...outputs, "reviews/scorecard.json"],
     validator_commands: [
       ...((stage.validator_commands as Array<Record<string, unknown>> | undefined) ?? []),
       validateScorecardCommand(),

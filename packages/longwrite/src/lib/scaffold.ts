@@ -1,4 +1,6 @@
 import fs from "node:fs/promises";
+import { writeEvidenceSchemas } from "./research/evidence-schemas.js";
+import { declaredOutputPaths } from "../workflow/base.js";
 import path from "node:path";
 import { stringify as stringifyYaml, parse as parseAgentYaml } from "yaml";
 import type { LongWriteModeDef } from "./mode-schema.js";
@@ -111,6 +113,9 @@ const WORKSPACE_DIRS = [
   "reports",
   "build",
   "references",
+  // Published artifact contracts. The compiled manifest declares schema_ref
+  // paths into here, and MalaClaw preflights every one of them.
+  "schemas",
 ];
 
 type ParsedAgentTemplate = {
@@ -369,6 +374,7 @@ export async function scaffoldWorkspace(opts: ScaffoldOptions): Promise<string[]
       },
     },
   });
+  created.push(...await writeEvidenceSchemas(targetDir));
   await fs.writeFile(manifestPath, manifestToYaml(manifest), "utf-8");
   created.push("malaclaw.yaml");
 
@@ -606,7 +612,7 @@ export async function scaffoldWorkspace(opts: ScaffoldOptions): Promise<string[]
     for (const stage of stages) {
       if (Array.isArray(stage.stages)) {
         for (const child of stage.stages as Array<Record<string, unknown>>) {
-          await runStageOutputs((child.outputs as string[] | undefined) ?? []);
+          await runStageOutputs(declaredOutputPaths(child));
         }
         continue;
       }
@@ -619,14 +625,14 @@ export async function scaffoldWorkspace(opts: ScaffoldOptions): Promise<string[]
           .filter((id): id is string => typeof id === "string");
         for (const id of ids) {
           for (const step of stage.steps as Array<Record<string, unknown>>) {
-            const outputs = ((step.outputs as string[] | undefined) ?? [])
+            const outputs = declaredOutputPaths(step)
               .map((o) => o.replaceAll("{{chapter.id}}", id).replaceAll("{{item.id}}", id));
             await runStageOutputs(outputs);
           }
         }
         continue;
       }
-      await runStageOutputs((stage.outputs as string[] | undefined) ?? []);
+      await runStageOutputs(declaredOutputPaths(stage));
     }
     await fs.rm(path.join(fixturesRoot, "longwrite.yaml"), { force: true });
 

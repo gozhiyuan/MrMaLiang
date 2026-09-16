@@ -715,6 +715,22 @@ research
   });
 
 research
+  .command("certify-source-evidence <workspace>")
+  .description("Deterministically certify this round's evidence packets into the cumulative validated history")
+  .action(async (workspace) => {
+    const { runResearchCertifySourceEvidence } = await import("./commands/research.js");
+    await runResearchCertifySourceEvidence(workspace);
+  });
+
+research
+  .command("assert-evidence-sufficiency <workspace>")
+  .description("Refuse to continue to drafting when no source carries validated evidence")
+  .action(async (workspace) => {
+    const { runResearchAssertEvidenceSufficiency } = await import("./commands/research.js");
+    await runResearchAssertEvidenceSufficiency(workspace);
+  });
+
+research
   .command("backfill-validated-evidence-history <workspace>")
   .description("Restore cumulative validated evidence from completed recovery checkpoints (one-time migration)")
   .action(async (workspace) => {
@@ -733,9 +749,10 @@ research
 research
   .command("finalize-evidence-depth <workspace>")
   .description("Require validated semantic and full-text evidence before final A/B citation depth")
-  .action(async (workspace) => {
+  .option("--without-citation-plan", "Finalize the corpus before outline-specific citation allocation")
+  .action(async (workspace, opts) => {
     const { runResearchFinalizeEvidenceDepth } = await import("./commands/research.js");
-    await runResearchFinalizeEvidenceDepth(workspace);
+    await runResearchFinalizeEvidenceDepth(workspace, { withCitationPlan: !opts.withoutCitationPlan });
   });
 
 research

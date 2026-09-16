@@ -14,6 +14,13 @@ function childStage(
   return loop?.stages?.find((s) => s.id === childId);
 }
 
+/** Outputs may be a bare path or `{ path, schema_ref }`; the engine flattens
+ *  both, so assertions about WHICH artifacts a stage owns should too. */
+function outputPaths(stage: { outputs?: unknown } | undefined): string[] {
+  return ((stage?.outputs ?? []) as Array<string | { path: string }>)
+    .map((output) => (typeof output === "string" ? output : output.path));
+}
+
 describe("compileModeToManifest", () => {
   it("compiles auto_research_agentic into a MalaClaw manifest", async () => {
     const mode = await loadMode("auto_research_agentic");
@@ -447,18 +454,38 @@ describe("compileModeToManifest", () => {
     expect(workflow.stages.find((stage) => stage.id === "source_evidence_extract")?.validator_commands).toEqual(expect.arrayContaining([
       expect.objectContaining({ args: expect.arrayContaining(["research", "repair-source-evidence", "."]) }),
     ]));
-    expect(workflow.stages.find((stage) => stage.id === "source_evidence_extract")?.outputs).toEqual(expect.arrayContaining([
-      "evidence/validated-source-evidence.json",
+    // The extraction stage proposes packets and nothing else. It must NOT own
+    // the cumulative validated history: a model-authored stage cannot be the
+    // producer of the record that decides whether its own output is trusted.
+    expect(workflow.stages.find((stage) => stage.id === "source_evidence_extract")?.outputs).toEqual([
+      { path: "evidence/source-packets.json", schema_ref: "schemas/source-packets.schema.json" },
+      "reports/source-evidence-repair.md",
+    ]);
+    const certify = workflow.stages.find((stage) => stage.id === "certify_source_evidence");
+    expect(certify?.runtime).toBe("script");
+    expect(certify?.command).toMatchObject({ args: expect.arrayContaining(["research", "certify-source-evidence", "."]) });
+    // Every artifact the acceptance decision reads is declared. The screening
+    // is required, not optional: its absence used to be swallowed as ENOENT
+    // while the validator still wrote a passing report.
+    expect(certify?.inputs).toEqual(expect.arrayContaining([
+      "evidence/source-packets.json", "sources/source-evidence-candidates.json", "sources/semantic-screening.json",
     ]));
+    expect(certify?.optional_inputs).toEqual(expect.arrayContaining(["evidence/validated-source-evidence.json"]));
+    expect(certify?.outputs).toEqual(expect.arrayContaining([
+      { path: "evidence/validated-source-evidence.json", schema_ref: "schemas/validated-source-evidence.schema.json" },
+    ]));
+    expect(ids.indexOf("certify_source_evidence")).toBeGreaterThan(ids.indexOf("source_evidence_extract"));
+    expect(ids.indexOf("certify_source_evidence")).toBeLessThan(ids.indexOf("finalize_evidence_depth"));
     expect(workflow.stages.find((stage) => stage.id === "finalize_evidence_depth")?.command).toMatchObject({
-      args: expect.arrayContaining(["research", "finalize-evidence-depth", "."]),
+      args: expect.arrayContaining(["research", "finalize-evidence-depth", ".", "--without-citation-plan"]),
     });
     expect(workflow.stages.find((stage) => stage.id === "finalize_evidence_depth")?.inputs).toEqual(expect.arrayContaining([
       "evidence/validated-source-evidence.json",
     ]));
-    expect(workflow.stages.find((stage) => stage.id === "finalize_evidence_depth")?.outputs).toEqual(expect.arrayContaining([
+    expect(outputPaths(workflow.stages.find((stage) => stage.id === "finalize_evidence_depth"))).toEqual(expect.arrayContaining([
       "evidence/active-validated-source-evidence.json",
     ]));
+    expect(outputPaths(workflow.stages.find((stage) => stage.id === "finalize_evidence_depth"))).not.toContain("sources/citation_plan.jsonl");
     const outline = workflow.stages.find((stage) => stage.id === "outline");
     expect(outline?.requires_human_approval).toBe(false);
     expect((outline?.skills as string[])).toContain("evidence/source-packets.json");
@@ -470,6 +497,11 @@ describe("compileModeToManifest", () => {
     expect(outlineLoop.stages.map((stage) => stage.id)).toEqual(["outline_revise", "outline_recheck_survey_contract", "outline_recheck_structure_audit", "outline_recheck_review", "outline_recheck_readiness_score"]);
     expect(outlineLoop.stages.every((stage) => stage.when === "outline_readiness < 1")).toBe(true);
     expect(workflow.stages.find((stage) => stage.id === "outline_approval_gate")).toMatchObject({ requires_human_approval: false });
+    expect(ids.indexOf("citation_plan")).toBeGreaterThan(ids.indexOf("outline_approval_gate"));
+    expect(ids.indexOf("citation_plan")).toBeLessThan(ids.indexOf("allocate_evidence"));
+    expect(workflow.stages.find((stage) => stage.id === "citation_plan")?.command).toMatchObject({
+      args: expect.arrayContaining(["research", "repair-citation-plan", "."]),
+    });
     expect(ids.indexOf("initial_artifact_plan")).toBeLessThan(ids.indexOf("visual_plan"));
     expect(workflow.stages.find((stage) => stage.id === "initial_artifact_plan_repair")).toBeUndefined();
     expect(workflow.stages.find((stage) => stage.id === "initial_artifact_plan")?.validator_commands).toEqual(expect.arrayContaining([
@@ -479,12 +511,16 @@ describe("compileModeToManifest", () => {
     expect(initialDraft.steps.find((step) => step.id === "draft")?.inputs).toEqual(expect.arrayContaining(["reviews/artifact-plan.json"]));
     const loop = workflow.stages.find((stage) => stage.id === "improve") as { stages: Array<Record<string, unknown>> };
     expect(loop.stages.slice(0, 4).map((stage) => stage.id)).toEqual(["final_release_baseline", "final_release_plan", "action_plan_split", "research_action_dispatch"]);
-    expect(loop.stages.slice(4, 14).map((stage) => stage.id)).toEqual([
+    expect(loop.stages.slice(4, 15).map((stage) => stage.id)).toEqual([
       "quality_dispatch_metrics", "quality_semantic_screen", "quality_fulltext_refresh",
       "quality_evidence_index_refresh", "quality_source_evidence_candidate_select", "quality_source_evidence_extract",
-      "quality_backfill_validated_evidence_history", "quality_finalize_evidence_depth", "quality_corpus_gates", "quality_allocate_evidence",
+      // Backfill restores earlier checkpoints; certification re-verifies them
+      // against the text now in the workspace, so it runs after the restore
+      // and before anything reads the history as settled.
+      "quality_backfill_validated_evidence_history", "quality_certify_source_evidence",
+      "quality_finalize_evidence_depth", "quality_corpus_gates", "quality_allocate_evidence",
     ]);
-    expect(loop.stages.slice(14, 19).map((stage) => stage.id)).toEqual([
+    expect(loop.stages.slice(15, 20).map((stage) => stage.id)).toEqual([
       "outline_action_dispatch",
       "quality_outline_survey_contract", "quality_outline_structure_audit",
       "quality_outline_reopen_validate", "quality_reallocate_outline_evidence",
@@ -495,9 +531,11 @@ describe("compileModeToManifest", () => {
     expect(loop.stages.find((stage) => stage.id === "quality_source_evidence_extract")?.validator_commands).toEqual(expect.arrayContaining([
       expect.objectContaining({ args: expect.arrayContaining(["research", "repair-source-evidence", "."]) }),
     ]));
-    expect(loop.stages.find((stage) => stage.id === "quality_source_evidence_extract")?.outputs).toEqual(expect.arrayContaining([
-      "evidence/validated-source-evidence.json",
-    ]));
+    // Same contract on every path: the model proposes, certification decides.
+    expect(outputPaths(loop.stages.find((stage) => stage.id === "quality_source_evidence_extract")))
+      .not.toContain("evidence/validated-source-evidence.json");
+    expect(outputPaths(loop.stages.find((stage) => stage.id === "quality_certify_source_evidence")))
+      .toContain("evidence/validated-source-evidence.json");
     expect(loop.stages.find((stage) => stage.id === "quality_backfill_validated_evidence_history")?.command).toMatchObject({
       args: expect.arrayContaining(["research", "backfill-validated-evidence-history", "."]),
     });

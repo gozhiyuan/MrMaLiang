@@ -821,18 +821,19 @@
         "skills": [
           "sources/source-evidence-candidates.json",
           "evidence/chunks.jsonl",
-          "fulltext/*.md",
-          "evidence/comparison-dimensions.json"
+          "evidence/comparison-dimensions.json",
+          "fulltext/*.md"
         ],
         "instructions": [
           "Read only the approved candidates and their retrieved full-text evidence. Write ONLY evidence/source-packets.json as {version:1,packets:[{source_id,recommended_depth,claims:[{claim,supporting_excerpt,locator,comparison_dimensions,limitations}]}]}. comparison_dimensions must reuse a label from evidence/comparison-dimensions.json whenever one fits: a shared label is what lets two sources be recognized as being on the same axis, and an axis only one source names is that source's framing rather than a comparison. Write a new label only when none fits; it is recorded as a proposal and joins the vocabulary once a second source independently names it. Do not restate a claim as a dimension — a dimension is the axis, not the finding.",
           "Create packets only for sources listed in sources/source-evidence-candidates.json. supporting_excerpt must copy an exact contiguous run of at least four normalized words from the local retrieved full text; locator identifies its section/paragraph. Faithfully summarize supported claims, comparison dimensions, and limitations. Do not invent findings, quotes, page numbers, experiments, or sources.",
-          "A-level recommendation needs at least two independently useful supported claims; B needs at least one. Omit a source rather than fabricate support. The validator checks every excerpt against the retrieved text before accepting this attempt and controls final A/B depth.",
-          "For each claim, additionally record modified_object, proposer_or_improver, evaluation_mechanism, persistence_scope, later_use, cross_task_transfer, meta_improvement, human_oversight, sandbox_rollback_provenance, and benchmarks where the full text supports them. Set later_use/cross_task_transfer/meta_improvement to not_reported only after checking the full text for that information, never merely because this excerpt omitted it. At least one of later_use, cross_task_transfer, or meta_improvement is REQUIRED on every A/B-depth claim — leaving all three unset at that depth is not acceptable. Use not_applicable when the source is not itself a self-modifying or self-improving system, so the field genuinely does not apply; use not_reported only when the source is such a system and its full text simply does not state that status."
+          "A-level recommendation needs at least two independently useful supported claims; B needs at least one. Omit a source rather than fabricate support. Producing no packet at all is an acceptable, honest outcome; a later deterministic stage decides whether the corpus is sufficient. The certification stage re-checks every excerpt against the retrieved text and controls final A/B depth."
         ],
         "outputs": [
-          "evidence/source-packets.json",
-          "evidence/validated-source-evidence.json",
+          {
+            "path": "evidence/source-packets.json",
+            "schema_ref": "schemas/source-packets.schema.json"
+          },
           "reports/source-evidence-repair.md"
         ],
         "validators": [
@@ -856,12 +857,10 @@
         "kind": "mutation",
         "owns": [
           "evidence/source-packets.json",
-          "evidence/validated-source-evidence.json",
           "reports/source-evidence-repair.md"
         ],
         "writes": [
           "evidence/source-packets.json",
-          "evidence/validated-source-evidence.json",
           "reports/source-evidence-repair.md"
         ],
         "reads": [
@@ -869,6 +868,61 @@
           "evidence/comparison-dimensions.json",
           "fulltext/*.md",
           "longwrite.yaml",
+          "sources/source-evidence-candidates.json"
+        ]
+      },
+      {
+        "id": "certify_source_evidence",
+        "owner": "source-curator",
+        "runtime": "script",
+        "title": "Certify proposed evidence packets against the retrieved full text",
+        "inputs": [
+          "evidence/source-packets.json",
+          "sources/source-evidence-candidates.json",
+          "sources/semantic-screening.json"
+        ],
+        "optional_inputs": [
+          "evidence/validated-source-evidence.json",
+          "fulltext/*.md"
+        ],
+        "outputs": [
+          {
+            "path": "evidence/validated-source-evidence.json",
+            "schema_ref": "schemas/validated-source-evidence.schema.json"
+          },
+          "reports/source-evidence-certification.json",
+          "reports/source-evidence-certification.md"
+        ],
+        "validators": [
+          "required_output_exists"
+        ],
+        "command": {
+          "cmd": "<node>",
+          "args": [
+            "<longwrite-cli>",
+            "research",
+            "certify-source-evidence",
+            "."
+          ]
+        },
+        "phase": "research",
+        "kind": "mutation",
+        "owns": [
+          "evidence/validated-source-evidence.json",
+          "reports/source-evidence-certification.json",
+          "reports/source-evidence-certification.md"
+        ],
+        "writes": [
+          "evidence/validated-source-evidence.json",
+          "reports/source-evidence-certification.json",
+          "reports/source-evidence-certification.md"
+        ],
+        "reads": [
+          "evidence/source-packets.json",
+          "evidence/validated-source-evidence.json",
+          "fulltext/*.md",
+          "longwrite.yaml",
+          "sources/semantic-screening.json",
           "sources/source-evidence-candidates.json"
         ]
       },
@@ -886,8 +940,10 @@
         "outputs": [
           "sources/classified_sources.jsonl",
           "sources/bibliography.bib",
-          "sources/citation_plan.jsonl",
-          "evidence/active-validated-source-evidence.json",
+          {
+            "path": "evidence/active-validated-source-evidence.json",
+            "schema_ref": "schemas/validated-source-evidence.schema.json"
+          },
           "reports/evidence-depth-finalization.md"
         ],
         "validators": [
@@ -900,7 +956,8 @@
             "<longwrite-cli>",
             "research",
             "finalize-evidence-depth",
-            "."
+            ".",
+            "--without-citation-plan"
           ]
         },
         "phase": "research",
@@ -909,14 +966,12 @@
           "evidence/active-validated-source-evidence.json",
           "reports/evidence-depth-finalization.md",
           "sources/bibliography.bib",
-          "sources/citation_plan.jsonl",
           "sources/classified_sources.jsonl"
         ],
         "writes": [
           "evidence/active-validated-source-evidence.json",
           "reports/evidence-depth-finalization.md",
           "sources/bibliography.bib",
-          "sources/citation_plan.jsonl",
           "sources/classified_sources.jsonl"
         ],
         "reads": [
@@ -1312,7 +1367,8 @@
             "when": "corpus_gate_pass < 1",
             "inputs": [
               "sources/source-evidence-candidates.json",
-              "evidence/chunks.jsonl"
+              "evidence/chunks.jsonl",
+              "evidence/comparison-dimensions.json"
             ],
             "optional_inputs": [
               "fulltext/*.md"
@@ -1320,16 +1376,18 @@
             "skills": [
               "sources/source-evidence-candidates.json",
               "evidence/chunks.jsonl",
+              "evidence/comparison-dimensions.json",
               "fulltext/*.md"
             ],
             "instructions": [
               "Write ONLY evidence/source-packets.json as {version:1,packets:[{source_id,recommended_depth,claims:[{claim,supporting_excerpt,locator,comparison_dimensions,limitations}]}]}. Use only supplied candidate IDs and exact contiguous excerpts of at least four normalized words from local retrieved full text. Omit unsupported sources; do not invent claims, pages, results, or citations. comparison_dimensions must reuse a label from evidence/comparison-dimensions.json whenever one fits: a shared label is what lets two sources be recognized as being on the same axis, and an axis only one source names is that source's framing rather than a comparison. Write a new label only when none fits; it is recorded as a proposal and joins the vocabulary once a second source independently names it. Do not restate a claim as a dimension — a dimension is the axis, not the finding.",
-              "A-level recommendation needs at least two independently useful supported claims; B needs at least one. Explain comparison dimensions and limitations faithfully so the deterministic validator can finalize citation depth.",
-              "For each claim, additionally record modified_object, proposer_or_improver, evaluation_mechanism, persistence_scope, later_use, cross_task_transfer, meta_improvement, human_oversight, sandbox_rollback_provenance, and benchmarks where the full text supports them. Set later_use/cross_task_transfer/meta_improvement to not_reported only after checking the full text for that information, never merely because this excerpt omitted it. At least one of later_use, cross_task_transfer, or meta_improvement is REQUIRED on every A/B-depth claim — leaving all three unset at that depth is not acceptable. Use not_applicable when the source is not itself a self-modifying or self-improving system, so the field genuinely does not apply; use not_reported only when the source is such a system and its full text simply does not state that status."
+              "A-level recommendation needs at least two independently useful supported claims; B needs at least one. Explain comparison dimensions and limitations faithfully so the deterministic certification stage can finalize citation depth. Evidence certified in an earlier round is already retained by the certification stage; this round only has to add what is genuinely new."
             ],
             "outputs": [
-              "evidence/source-packets.json",
-              "evidence/validated-source-evidence.json",
+              {
+                "path": "evidence/source-packets.json",
+                "schema_ref": "schemas/source-packets.schema.json"
+              },
               "reports/source-evidence-repair.md"
             ],
             "validators": [
@@ -1353,18 +1411,73 @@
             "kind": "mutation",
             "owns": [
               "evidence/source-packets.json",
-              "evidence/validated-source-evidence.json",
               "reports/source-evidence-repair.md"
             ],
             "writes": [
               "evidence/source-packets.json",
-              "evidence/validated-source-evidence.json",
               "reports/source-evidence-repair.md"
             ],
             "reads": [
               "evidence/chunks.jsonl",
+              "evidence/comparison-dimensions.json",
               "fulltext/*.md",
               "longwrite.yaml",
+              "sources/source-evidence-candidates.json"
+            ]
+          },
+          {
+            "id": "corpus_recovery_certify_source_evidence",
+            "owner": "source-curator",
+            "runtime": "script",
+            "title": "Certify proposed evidence packets against the retrieved full text",
+            "when": "corpus_gate_pass < 1",
+            "inputs": [
+              "evidence/source-packets.json",
+              "sources/source-evidence-candidates.json",
+              "sources/semantic-screening.json"
+            ],
+            "optional_inputs": [
+              "evidence/validated-source-evidence.json",
+              "fulltext/*.md"
+            ],
+            "outputs": [
+              {
+                "path": "evidence/validated-source-evidence.json",
+                "schema_ref": "schemas/validated-source-evidence.schema.json"
+              },
+              "reports/source-evidence-certification.json",
+              "reports/source-evidence-certification.md"
+            ],
+            "validators": [
+              "required_output_exists"
+            ],
+            "command": {
+              "cmd": "<node>",
+              "args": [
+                "<longwrite-cli>",
+                "research",
+                "certify-source-evidence",
+                "."
+              ]
+            },
+            "phase": "research",
+            "kind": "mutation",
+            "owns": [
+              "evidence/validated-source-evidence.json",
+              "reports/source-evidence-certification.json",
+              "reports/source-evidence-certification.md"
+            ],
+            "writes": [
+              "evidence/validated-source-evidence.json",
+              "reports/source-evidence-certification.json",
+              "reports/source-evidence-certification.md"
+            ],
+            "reads": [
+              "evidence/source-packets.json",
+              "evidence/validated-source-evidence.json",
+              "fulltext/*.md",
+              "longwrite.yaml",
+              "sources/semantic-screening.json",
               "sources/source-evidence-candidates.json"
             ]
           },
@@ -1383,8 +1496,10 @@
             "outputs": [
               "sources/classified_sources.jsonl",
               "sources/bibliography.bib",
-              "sources/citation_plan.jsonl",
-              "evidence/active-validated-source-evidence.json",
+              {
+                "path": "evidence/active-validated-source-evidence.json",
+                "schema_ref": "schemas/validated-source-evidence.schema.json"
+              },
               "reports/evidence-depth-finalization.md"
             ],
             "validators": [
@@ -1397,7 +1512,8 @@
                 "<longwrite-cli>",
                 "research",
                 "finalize-evidence-depth",
-                "."
+                ".",
+                "--without-citation-plan"
               ]
             },
             "phase": "research",
@@ -1406,14 +1522,12 @@
               "evidence/active-validated-source-evidence.json",
               "reports/evidence-depth-finalization.md",
               "sources/bibliography.bib",
-              "sources/citation_plan.jsonl",
               "sources/classified_sources.jsonl"
             ],
             "writes": [
               "evidence/active-validated-source-evidence.json",
               "reports/evidence-depth-finalization.md",
               "sources/bibliography.bib",
-              "sources/citation_plan.jsonl",
               "sources/classified_sources.jsonl"
             ],
             "reads": [
@@ -1513,6 +1627,46 @@
           "longwrite.yaml",
           "sources/classified_sources.jsonl",
           "sources/source-identities.jsonl"
+        ]
+      },
+      {
+        "id": "evidence_sufficiency",
+        "owner": "source-curator",
+        "runtime": "script",
+        "title": "Refuse drafting when no source carries validated evidence",
+        "inputs": [
+          "evidence/active-validated-source-evidence.json"
+        ],
+        "optional_inputs": [
+          "evidence/validated-source-evidence.json"
+        ],
+        "outputs": [
+          "reports/evidence-sufficiency.md"
+        ],
+        "validators": [
+          "required_output_exists"
+        ],
+        "command": {
+          "cmd": "<node>",
+          "args": [
+            "<longwrite-cli>",
+            "research",
+            "assert-evidence-sufficiency",
+            "."
+          ]
+        },
+        "phase": "research",
+        "kind": "mutation",
+        "owns": [
+          "reports/evidence-sufficiency.md"
+        ],
+        "writes": [
+          "reports/evidence-sufficiency.md"
+        ],
+        "reads": [
+          "evidence/active-validated-source-evidence.json",
+          "evidence/validated-source-evidence.json",
+          "longwrite.yaml"
         ]
       },
       {
@@ -2110,6 +2264,48 @@
           "outline.md",
           "reports/metrics.json",
           "reports/outline-readiness.md"
+        ]
+      },
+      {
+        "id": "citation_plan",
+        "owner": "analyst",
+        "runtime": "script",
+        "title": "Allocate finalized sources to approved outline sections",
+        "inputs": [
+          "outline.json",
+          "sources/classified_sources.jsonl"
+        ],
+        "outputs": [
+          "sources/citation_plan.jsonl",
+          "reports/citation-plan-repair.md"
+        ],
+        "validators": [
+          "required_output_exists",
+          "jsonl_parseable"
+        ],
+        "command": {
+          "cmd": "<node>",
+          "args": [
+            "<longwrite-cli>",
+            "research",
+            "repair-citation-plan",
+            "."
+          ]
+        },
+        "phase": "synthesize",
+        "kind": "mutation",
+        "owns": [
+          "reports/citation-plan-repair.md",
+          "sources/citation_plan.jsonl"
+        ],
+        "writes": [
+          "reports/citation-plan-repair.md",
+          "sources/citation_plan.jsonl"
+        ],
+        "reads": [
+          "longwrite.yaml",
+          "outline.json",
+          "sources/classified_sources.jsonl"
         ]
       },
       {
@@ -3935,29 +4131,30 @@
             "owner": "analyst",
             "title": "Refresh source-level evidence packets after an expansion",
             "inputs": [
-              "reports/action-dispatch-research.json",
               "sources/source-evidence-candidates.json",
-              "evidence/chunks.jsonl"
+              "evidence/chunks.jsonl",
+              "evidence/comparison-dimensions.json",
+              "reports/action-dispatch-research.json"
             ],
             "optional_inputs": [
-              "evidence/source-packets.json",
               "fulltext/*.md"
             ],
             "skills": [
-              "reports/action-dispatch-research.json",
               "sources/source-evidence-candidates.json",
               "evidence/chunks.jsonl",
-              "evidence/source-packets.json",
+              "evidence/comparison-dimensions.json",
+              "reports/action-dispatch-research.json",
               "fulltext/*.md"
             ],
             "instructions": [
               "A targeted_research_expansion was dispatched this round (this stage runs only then). Write ONLY evidence/source-packets.json as {version:1,packets:[{source_id,recommended_depth,claims:[{claim,supporting_excerpt,locator,comparison_dimensions,limitations}]}]} for the current approved full-text candidates. comparison_dimensions must reuse a label from evidence/comparison-dimensions.json whenever one fits: a shared label is what lets two sources be recognized as being on the same axis, and an axis only one source names is that source's framing rather than a comparison. Write a new label only when none fits; it is recorded as a proposal and joins the vocabulary once a second source independently names it. Do not restate a claim as a dimension — a dimension is the axis, not the finding.",
-              "Every supporting_excerpt must be an exact contiguous excerpt of at least four normalized words from local retrieved full text. Create packets only for the supplied candidate IDs, faithfully state limitations, and omit unsupported sources rather than fabricating support. A-level recommendation needs at least two independently useful claims; B needs at least one.",
-              "For each claim, additionally record modified_object, proposer_or_improver, evaluation_mechanism, persistence_scope, later_use, cross_task_transfer, meta_improvement, human_oversight, sandbox_rollback_provenance, and benchmarks where the full text supports them. Set later_use/cross_task_transfer/meta_improvement to not_reported only after checking the full text for that information, never merely because this excerpt omitted it. At least one of later_use, cross_task_transfer, or meta_improvement is REQUIRED on every A/B-depth claim — leaving all three unset at that depth is not acceptable. Use not_applicable when the source is not itself a self-modifying or self-improving system, so the field genuinely does not apply; use not_reported only when the source is such a system and its full text simply does not state that status."
+              "Every supporting_excerpt must be an exact contiguous excerpt of at least four normalized words from local retrieved full text. Create packets only for the supplied candidate IDs, faithfully state limitations, and omit unsupported sources rather than fabricating support. A-level recommendation needs at least two independently useful claims; B needs at least one. Evidence certified in an earlier round is already retained by the certification stage; do not restate it to keep a count up."
             ],
             "outputs": [
-              "evidence/source-packets.json",
-              "evidence/validated-source-evidence.json",
+              {
+                "path": "evidence/source-packets.json",
+                "schema_ref": "schemas/source-packets.schema.json"
+              },
               "reports/source-evidence-repair.md"
             ],
             "validators": [
@@ -3982,17 +4179,15 @@
             "kind": "mutation",
             "owns": [
               "evidence/source-packets.json",
-              "evidence/validated-source-evidence.json",
               "reports/source-evidence-repair.md"
             ],
             "writes": [
               "evidence/source-packets.json",
-              "evidence/validated-source-evidence.json",
               "reports/source-evidence-repair.md"
             ],
             "reads": [
               "evidence/chunks.jsonl",
-              "evidence/source-packets.json",
+              "evidence/comparison-dimensions.json",
               "fulltext/*.md",
               "longwrite.yaml",
               "reports/action-dispatch-research.json",
@@ -4046,6 +4241,62 @@
             ]
           },
           {
+            "id": "quality_certify_source_evidence",
+            "owner": "source-curator",
+            "runtime": "script",
+            "title": "Certify proposed evidence packets against the retrieved full text",
+            "inputs": [
+              "evidence/source-packets.json",
+              "sources/source-evidence-candidates.json",
+              "sources/semantic-screening.json"
+            ],
+            "optional_inputs": [
+              "evidence/validated-source-evidence.json",
+              "fulltext/*.md"
+            ],
+            "outputs": [
+              {
+                "path": "evidence/validated-source-evidence.json",
+                "schema_ref": "schemas/validated-source-evidence.schema.json"
+              },
+              "reports/source-evidence-certification.json",
+              "reports/source-evidence-certification.md"
+            ],
+            "validators": [
+              "required_output_exists"
+            ],
+            "command": {
+              "cmd": "<node>",
+              "args": [
+                "<longwrite-cli>",
+                "research",
+                "certify-source-evidence",
+                "."
+              ]
+            },
+            "when": "research_expansion_dispatched >= 1",
+            "phase": "improve",
+            "kind": "mutation",
+            "owns": [
+              "evidence/validated-source-evidence.json",
+              "reports/source-evidence-certification.json",
+              "reports/source-evidence-certification.md"
+            ],
+            "writes": [
+              "evidence/validated-source-evidence.json",
+              "reports/source-evidence-certification.json",
+              "reports/source-evidence-certification.md"
+            ],
+            "reads": [
+              "evidence/source-packets.json",
+              "evidence/validated-source-evidence.json",
+              "fulltext/*.md",
+              "longwrite.yaml",
+              "sources/semantic-screening.json",
+              "sources/source-evidence-candidates.json"
+            ]
+          },
+          {
             "id": "quality_finalize_evidence_depth",
             "owner": "analyst",
             "runtime": "script",
@@ -4054,13 +4305,17 @@
               "sources/metadata-classified_sources.jsonl",
               "sources/semantic-screening.json",
               "evidence/source-packets.json",
-              "evidence/validated-source-evidence.json"
+              "evidence/validated-source-evidence.json",
+              "outline.json"
             ],
             "outputs": [
               "sources/classified_sources.jsonl",
               "sources/bibliography.bib",
               "sources/citation_plan.jsonl",
-              "evidence/active-validated-source-evidence.json",
+              {
+                "path": "evidence/active-validated-source-evidence.json",
+                "schema_ref": "schemas/validated-source-evidence.schema.json"
+              },
               "reports/evidence-depth-finalization.md"
             ],
             "validators": [
@@ -4097,6 +4352,7 @@
               "evidence/source-packets.json",
               "evidence/validated-source-evidence.json",
               "longwrite.yaml",
+              "outline.json",
               "sources/metadata-classified_sources.jsonl",
               "sources/semantic-screening.json"
             ]
@@ -5215,6 +5471,7 @@
                 "."
               ]
             },
+            "when": "final_release_gate_pass < 1",
             "phase": "improve",
             "kind": "mutation",
             "owns": [

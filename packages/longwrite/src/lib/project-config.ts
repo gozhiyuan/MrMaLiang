@@ -3,6 +3,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { PAPER_PROFILE_IDS, paperProfile } from "./paper-profiles.js";
+import { EVIDENCE_DOMAIN_IDS } from "./research/evidence-domains.js";
 import { CodebaseInput, DEFAULT_GITHUB_CODEBASE_DISCOVERY, GithubCodebaseDiscovery } from "./research/codebase-contract.js";
 
 const ProjectId = z.string().min(1).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "must be a slug-like id");
@@ -12,6 +13,7 @@ const ResearchPaperKind = z.enum(["survey", "empirical"]);
 /** Paper kind controls review evidence (survey vs experiment); profile
  * controls the organizing artifact and evidence emphasis. */
 const ResearchPaperProfile = z.enum(PAPER_PROFILE_IDS);
+const EvidenceDomain = z.enum(EVIDENCE_DOMAIN_IDS);
 const ResearchWorkflowProfile = z.enum(["fast", "standard", "deep"]);
 const OutputFormat = z.enum(["markdown", "pdf"]);
 const SubmissionTarget = z.enum(["arxiv", "custom"]);
@@ -135,6 +137,15 @@ export const LongWriteProjectConfig = z
         /** Agentic-only semantic bridge: scripts bound the candidate set, an
          * LLM screens abstracts, and A/B depth later requires full-text
          * evidence. Stable V2 ignores it because it has no such stages. */
+        /**
+         * Which versioned domain extension the evidence contract applies on
+         * top of the generic core. `generic` requires nothing beyond source
+         * identity, claim, exact excerpt, locator, limitations and comparison
+         * dimensions; a named domain adds its own required fields. Defaulting
+         * to `generic` is deliberate — an unrelated discipline must not
+         * inherit another one's mandatory metadata. See evidence-domains.ts.
+         */
+        evidence_domain: EvidenceDomain.default("generic"),
         semantic_screen: z
           .object({
             enabled: z.boolean().default(false),
@@ -220,7 +231,7 @@ export const LongWriteProjectConfig = z
           .default({ backend: "sqlite_fts", embedding_model: "text-embedding-3-small" }),
       })
       .strict()
-      .default({ provider: "seed", paper_kind: "survey", paper_profile: "flagship_long_paper", workflow_profile: "standard", target_candidates: 100, query_budget: 24, taxonomy: [], codebases: [], repository_figures: [], codebase_discovery: DEFAULT_GITHUB_CODEBASE_DISCOVERY, source_policy: { min_recent_ratio: 0.4, min_verified_ratio: 0.8, max_arxiv_only_ratio: 0.6, require_live_urls: false }, release_gates: { min_cited_sources: 0, min_citations_per_page: 0, min_cited_within_one_year_ratio: 0, min_accepted_cited_ratio: 0, max_cited_arxiv_only_ratio: 1, min_citation_depths_per_section: { A: 0, B: 0, C: 0 }, min_cited_ab_sources_per_taxonomy_cell: 0 }, experiment: { enabled: false, results_path: "experiments/results.json", min_trials: 3 }, fulltext: { max_core_sources: 40, allow_pdf_download: true }, semantic_screen: { enabled: false, max_candidates: 80, min_candidates_per_taxonomy_cell: 3, max_evidence_sources: 24, min_supported_claims_for_a: 2, min_supported_claims_for_b: 1 }, expansion: { max_queries_per_run: 6, target_candidates: 120, provider_timeout_seconds: 20 }, quality_control: { max_improvement_rounds: 3, tracked_phrases: ["packet"], max_tracked_phrase_occurrences: -1, repeated_ngram_size: 5, max_repeated_ngram_occurrences: -1 }, outline_review: { enabled: false, max_rounds: 2, approval_mode: "auto" }, verification: { max_sources: 30 }, corpus_gates: { min_candidates: 200, min_sources_per_taxonomy_cell: 3, min_core_sources: 20, min_recent_ratio: 0.25, min_source_type_diversity: 3, min_landmark_coverage_ratio: 0, min_landmark_citation_coverage_ratio: 0, max_landmark_candidates: 20 }, writing_strategy: "scaffold_then_revise", retrieval: { backend: "sqlite_fts", embedding_model: "text-embedding-3-small" } }),
+      .default({ provider: "seed", paper_kind: "survey", paper_profile: "flagship_long_paper", workflow_profile: "standard", evidence_domain: "generic", target_candidates: 100, query_budget: 24, taxonomy: [], codebases: [], repository_figures: [], codebase_discovery: DEFAULT_GITHUB_CODEBASE_DISCOVERY, source_policy: { min_recent_ratio: 0.4, min_verified_ratio: 0.8, max_arxiv_only_ratio: 0.6, require_live_urls: false }, release_gates: { min_cited_sources: 0, min_citations_per_page: 0, min_cited_within_one_year_ratio: 0, min_accepted_cited_ratio: 0, max_cited_arxiv_only_ratio: 1, min_citation_depths_per_section: { A: 0, B: 0, C: 0 }, min_cited_ab_sources_per_taxonomy_cell: 0 }, experiment: { enabled: false, results_path: "experiments/results.json", min_trials: 3 }, fulltext: { max_core_sources: 40, allow_pdf_download: true }, semantic_screen: { enabled: false, max_candidates: 80, min_candidates_per_taxonomy_cell: 3, max_evidence_sources: 24, min_supported_claims_for_a: 2, min_supported_claims_for_b: 1 }, expansion: { max_queries_per_run: 6, target_candidates: 120, provider_timeout_seconds: 20 }, quality_control: { max_improvement_rounds: 3, tracked_phrases: ["packet"], max_tracked_phrase_occurrences: -1, repeated_ngram_size: 5, max_repeated_ngram_occurrences: -1 }, outline_review: { enabled: false, max_rounds: 2, approval_mode: "auto" }, verification: { max_sources: 30 }, corpus_gates: { min_candidates: 200, min_sources_per_taxonomy_cell: 3, min_core_sources: 20, min_recent_ratio: 0.25, min_source_type_diversity: 3, min_landmark_coverage_ratio: 0, min_landmark_citation_coverage_ratio: 0, max_landmark_candidates: 20 }, writing_strategy: "scaffold_then_revise", retrieval: { backend: "sqlite_fts", embedding_model: "text-embedding-3-small" } }),
     // Run guardrails compiled into the MalaClaw workflow. These protect
     // THIS run; they are not provider quotas (which MalaClaw cannot see)
     // and token caps are checked between units, so one in-flight unit can

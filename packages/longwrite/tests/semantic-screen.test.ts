@@ -13,6 +13,7 @@ import {
   ACTIVE_VALIDATED_SOURCE_EVIDENCE_PATH,
   VALIDATED_SOURCE_EVIDENCE_HISTORY_PATH,
 } from "../src/lib/research/semantic-screen.js";
+import { assertEvidenceSufficiency, certifyValidatedEvidence } from "../src/lib/research/evidence-certification.js";
 
 const dirs: string[] = [];
 afterEach(async () => { while (dirs.length) await fs.rm(dirs.pop()!, { recursive: true, force: true }); });
@@ -74,13 +75,39 @@ describe("agentic semantic-screen contract", () => {
       ],
     }), "utf-8");
     await repairSourceEvidencePackets(dir);
+    // The repair pass validates this round's packets and nothing else. The
+    // cumulative record is written only by certification, which declares the
+    // screening and the previous history as its own inputs.
+    await expect(fs.access(path.join(dir, VALIDATED_SOURCE_EVIDENCE_HISTORY_PATH))).rejects.toMatchObject({ code: "ENOENT" });
+    const certification = await certifyValidatedEvidence(dir);
+    expect(certification.status).toBe("certified");
     const history = JSON.parse(await fs.readFile(path.join(dir, VALIDATED_SOURCE_EVIDENCE_HISTORY_PATH), "utf-8"));
     expect(history.entries.map((entry: { packet: { source_id: string } }) => entry.packet.source_id)).toEqual(["paper-a", "paper-b"]);
+    // Every certified entry records the text it was read from, so a source
+    // that changes underneath its evidence can be detected later.
+    expect(history.entries.every((entry: { provenance?: { fulltext_sha256?: string } }) =>
+      /^[a-f0-9]{64}$/.test(entry.provenance?.fulltext_sha256 ?? ""))).toBe(true);
     await finalizeEvidenceBackedDepth(dir);
     const active = JSON.parse(await fs.readFile(path.join(dir, ACTIVE_VALIDATED_SOURCE_EVIDENCE_PATH), "utf-8"));
     expect(active.entries.map((entry: { packet: { source_id: string } }) => entry.packet.source_id)).toEqual(["paper-a", "paper-b"]);
     const finalized = (await fs.readFile(path.join(dir, "sources", "classified_sources.jsonl"), "utf-8")).trim().split("\n").map(JSON.parse);
     expect(finalized.map((item: { citation_depth: string }) => item.citation_depth)).toEqual(["A", "B"]);
+  });
+
+  it("finalizes corpus evidence before an outline without manufacturing a citation plan", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "longwrite-semantic-pre-outline-"));
+    dirs.push(dir);
+    await runInit(dir, { mode: "auto_research_agentic", topic: "Memory architecture", researchProvider: "multi", taxonomy: ["memory architecture"] });
+    const sources = [source("paper-a", "A")];
+    await fs.writeFile(path.join(dir, "sources", "metadata-classified_sources.jsonl"), `${sources.map(JSON.stringify).join("\n")}\n`, "utf-8");
+    await fs.mkdir(path.join(dir, "evidence"), { recursive: true });
+    await fs.writeFile(path.join(dir, VALIDATED_SOURCE_EVIDENCE_HISTORY_PATH), JSON.stringify({ version: 1, entries: [] }), "utf-8");
+
+    const written = await finalizeEvidenceBackedDepth(dir, { withCitationPlan: false });
+
+    expect(written).not.toContain("sources/citation_plan.jsonl");
+    await expect(fs.access(path.join(dir, "sources", "citation_plan.jsonl"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.access(path.join(dir, "sources", "classified_sources.jsonl"))).resolves.toBeUndefined();
   });
 
   it("normalizes lossless locator and limitation shapes before exact-excerpt validation", async () => {

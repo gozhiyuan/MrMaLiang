@@ -27,10 +27,12 @@ resulting manifests still invoke the same subcommands.
 | `metrics acquire` | `--metric` | `acquire_claim_support`, `acquire_latex_build_status`, `acquire_rendered_visual_review`, `acquire_review_score` |
 | `metrics evaluate` | `--tier` | `measure_round_metrics`, `measure_unit_metrics` |
 | `publication package` | — | `package_submission` |
+| `research assert-evidence-sufficiency` | — | `evidence_sufficiency` |
 | `research assess` | — | `assess`, `final_release_assess_research` |
 | `research assess-final-release-progress` | — | `final_release_progress` |
 | `research assess-reachability` | — | `assess_reachability` |
 | `research backfill-validated-evidence-history` | — | `quality_backfill_validated_evidence_history` |
+| `research certify-source-evidence` | — | `certify_source_evidence`, `corpus_recovery_certify_source_evidence`, `quality_certify_source_evidence` |
 | `research citation-repair-packet` | — | `citation_repair_packet` |
 | `research cited-source-upgrade-packet` | — | `cited_source_upgrade_packet` |
 | `research classify` | `--topic` | `classify` |
@@ -41,7 +43,7 @@ resulting manifests still invoke the same subcommands.
 | `research enrich` | `--disabled` `--max-sources` | `enrich` |
 | `research expand` | `--action-plan` | `corpus_recovery_expand`, `targeted_research_expansion` |
 | `research final-release-baseline` | — | `final_release_baseline` |
-| `research finalize-evidence-depth` | — | `corpus_recovery_finalize_evidence_depth`, `finalize_evidence_depth`, `quality_finalize_evidence_depth` |
+| `research finalize-evidence-depth` | `--without-citation-plan` | `corpus_recovery_finalize_evidence_depth`, `finalize_evidence_depth`, `quality_finalize_evidence_depth` |
 | `research fulltext` | `--max-sources` `--no-pdf-download` | `corpus_recovery_fulltext`, `fulltext`, `quality_fulltext_refresh` |
 | `research gate-reachability` | — | `gate_reachability` |
 | `research generate-final-release-plan` | — | `final_release_plan` |
@@ -51,7 +53,7 @@ resulting manifests still invoke the same subcommands.
 | `research reconcile-identities` | — | `identity_reconcile` |
 | `research reconcile-targets` | — | `reconcile_targets` |
 | `research repair-bibliography` | — | `repair_bibliography` |
-| `research repair-citation-plan` | — | `repair_citation_plan` |
+| `research repair-citation-plan` | — | `citation_plan`, `repair_citation_plan` |
 | `research repair-source-metadata` | — | `repair_source_metadata` |
 | `research score` | — | `score` |
 | `research select-semantic-candidates` | — | `semantic_candidate_select` |

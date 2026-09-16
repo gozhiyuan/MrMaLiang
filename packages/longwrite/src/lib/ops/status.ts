@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { declaredOutputPaths } from "../../workflow/base.js";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { loadProjectConfigIfExists } from "../project-config.js";
@@ -115,11 +116,9 @@ function collectWorkflowOutputs(workflow: { stages?: unknown[] } | undefined): s
   if (!workflow?.stages) return [];
   const outputs: string[] = [];
   for (const stage of workflow.stages as Array<Record<string, unknown>>) {
-    if (Array.isArray(stage.outputs)) outputs.push(...stage.outputs.filter((o): o is string => typeof o === "string"));
+    outputs.push(...declaredOutputPaths(stage));
     if (Array.isArray(stage.steps)) {
-      for (const step of stage.steps as Array<Record<string, unknown>>) {
-        if (Array.isArray(step.outputs)) outputs.push(...step.outputs.filter((o): o is string => typeof o === "string"));
-      }
+      for (const step of stage.steps as Array<Record<string, unknown>>) outputs.push(...declaredOutputPaths(step));
     }
   }
   return [...new Set(outputs)].filter((output) => !output.includes("*") && !output.includes("{{"));

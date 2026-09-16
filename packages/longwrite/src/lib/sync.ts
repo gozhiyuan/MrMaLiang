@@ -8,6 +8,7 @@ import { detectLanguage } from "./scaffold.js";
 import { loadRuntimeProfileIfSelected } from "./runtime-profiles.js";
 import { ensureWorkspaceEnvFiles } from "./workspace-env.js";
 import { requireSupportedNode } from "./node-runtime.js";
+import { writeEvidenceSchemas } from "./research/evidence-schemas.js";
 
 function projectBrief(config: LongWriteProjectConfig, modeName: string): string {
   const writing = config.writing;
@@ -64,6 +65,10 @@ export async function syncWorkspace(workspaceDir: string): Promise<SyncWorkspace
 
   const written: string[] = [];
   written.push(...await ensureWorkspaceEnvFiles(resolved));
+  // Published before the manifest that references them: MalaClaw preflights
+  // every declared schema_ref and refuses the run if one is missing, so a
+  // workspace must never carry a manifest whose contracts it cannot resolve.
+  written.push(...await writeEvidenceSchemas(resolved));
   await fs.writeFile(path.join(resolved, "project_brief.md"), projectBrief(config, mode.name), "utf-8");
   written.push("project_brief.md");
 
@@ -86,6 +91,7 @@ export async function syncWorkspace(workspaceDir: string): Promise<SyncWorkspace
       taxonomy: config.research.taxonomy,
       maxLandmarkCandidates: config.research.corpus_gates.max_landmark_candidates,
       paperProfile: config.research.paper_profile,
+      evidenceDomain: config.research.evidence_domain,
       codebases: config.research.codebases,
       codebaseDiscovery: {
         enabled: config.research.codebase_discovery.enabled,

@@ -3375,6 +3375,7 @@
                 "."
               ]
             },
+            "when": "final_release_gate_pass < 1",
             "phase": "improve",
             "kind": "mutation",
             "owns": [
