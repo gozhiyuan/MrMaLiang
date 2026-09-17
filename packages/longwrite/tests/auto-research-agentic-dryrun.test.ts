@@ -10,6 +10,33 @@ import { fileURLToPath } from "node:url";
  * never exits hangs the entire run instead of failing one test. */
 const SUBPROCESS_TIMEOUT_MS = 300_000;
 
+/**
+ * A ceiling for the WHOLE rehearsal, not just one child.
+ *
+ * The per-child timeout bounded each `flow run`, but the loop below runs up
+ * to 24 of them, so the file's worst case was two hours — during which
+ * `execFileSync` blocks the worker, no reporter line is emitted, and the
+ * suite is indistinguishable from a deadlock. It was reported as a hang more
+ * than once. A run that exceeds this fails with what it managed to complete,
+ * which is a diagnosis; silence is not.
+ */
+const REHEARSAL_DEADLINE_MS = 900_000;
+
+/**
+ * Per-iteration progress.
+ *
+ * Written to stderr AND kept, because vitest batches intercepted console
+ * output per file: live lines are not reliably visible while a long file is
+ * still running. The retained trail is what makes the deadline failure
+ * below a diagnosis — it shows which iteration stopped making progress —
+ * rather than just "it took too long".
+ */
+const trail: string[] = [];
+function progress(line: string): void {
+  trail.push(line);
+  process.stderr.write(`[agentic-dryrun] ${line}\n`);
+}
+
 // A zero-spend end-to-end check for the agentic control plane. Its action-plan
 // fixture selects a real catalog action, so this covers planner validation,
 // the allowlisted dispatcher, and ordinary release gates together.
@@ -67,7 +94,22 @@ describe.skipIf(!nodeAtLeast22())("auto_research_agentic dry-run", () => {
     expect(manifest).toContain("when: review_score_disagreement >= 99");
     await fs.writeFile(manifestPath, manifest, "utf-8");
 
+    const deadline = Date.now() + REHEARSAL_DEADLINE_MS;
+    let iterations = 0;
     for (let i = 0; i < 24; i++) {
+      if (Date.now() > deadline) {
+        const reached = await fs.readFile(statePath, "utf-8").then(
+          (raw) => (JSON.parse(raw) as { status?: string }).status ?? "unknown",
+          () => "no state written",
+        );
+        throw new Error(
+          `Rehearsal exceeded ${REHEARSAL_DEADLINE_MS / 1000}s after ${iterations} iteration(s); `
+          + `flow status was "${reached}". This is a performance or liveness regression in the `
+          + "control plane, not a flaky test: diagnose the stage that stopped making progress.\n"
+          + `Progress trail:\n${trail.map((line) => `  ${line}`).join("\n")}`,
+        );
+      }
+      iterations += 1;
       let startupError: unknown;
       // `--simulate` downgrades stage-pinned model runtimes too; selecting a
       // dry-run default alone intentionally leaves an explicit `runtime: codex`
@@ -80,7 +122,9 @@ describe.skipIf(!nodeAtLeast22())("auto_research_agentic dry-run", () => {
           : String(startupError ?? "unknown error");
         throw new Error(`MalaClaw failed before initializing flow state:\n${stderr}`);
       }
-      const state = JSON.parse(stateRaw);
+      const state = JSON.parse(stateRaw) as { status?: string; units?: Record<string, { status?: string }> };
+      const done = Object.values(state.units ?? {}).filter((unit) => unit.status === "succeeded").length;
+      progress(`iteration ${iterations}: status=${state.status} succeeded=${done}/${Object.keys(state.units ?? {}).length} elapsed=${Math.round((REHEARSAL_DEADLINE_MS - (deadline - Date.now())) / 1000)}s`);
       if (state.status === "completed" || state.status === "failed") break;
       if (state.status === "paused_for_approval") { try { malaclaw(["flow", "review", "--batch"]); } catch { /* no-op */ } }
     }
@@ -185,5 +229,9 @@ describe.skipIf(!nodeAtLeast22())("auto_research_agentic dry-run", () => {
       expect(units[key]?.status, `${key} did not succeed`).toBe("succeeded");
     }
     expect(await fs.readFile(path.join(ws, "reports", "action-dispatch.json"), "utf-8")).toContain("revise_sections");
+    // The vitest timeout is the outer backstop only. It cannot actually fire
+    // while `execFileSync` holds the worker's event loop, which is why
+    // REHEARSAL_DEADLINE_MS above is the bound that does the work — it is
+    // checked between children, where the loop is free to observe the clock.
   }, 1_800_000);
 });
