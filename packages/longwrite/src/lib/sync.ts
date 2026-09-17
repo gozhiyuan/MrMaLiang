@@ -1,13 +1,17 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 import { loadMode } from "./modes.js";
 import { compileModeToManifest, manifestToYaml } from "./compiler.js";
-import { loadProjectConfig, type LongWriteProjectConfig } from "./project-config.js";
+import { LongWriteProjectConfig, loadProjectConfig } from "./project-config.js";
 import type { ResearchProviderId } from "./research/providers.js";
 import { detectLanguage } from "./scaffold.js";
 import { loadRuntimeProfileIfSelected } from "./runtime-profiles.js";
 import { ensureWorkspaceEnvFiles } from "./workspace-env.js";
 import { requireSupportedNode } from "./node-runtime.js";
+import { compileBriefBodies, hasBrief } from "./brief/sync.js";
+import { GENERATED_FILES, findOwnershipConflicts, writeGenerated } from "./brief/ownership.js";
+import type { OwnershipConflict } from "./brief/ownership.js";
 import { writeEvidenceSchemas } from "./research/evidence-schemas.js";
 
 function projectBrief(config: LongWriteProjectConfig, modeName: string): string {
@@ -47,32 +51,26 @@ function projectBrief(config: LongWriteProjectConfig, modeName: string): string 
 
 export type SyncWorkspaceResult = {
   written: string[];
+  /** Generated files edited by hand. Non-empty means NOTHING was written. */
+  conflicts: OwnershipConflict[];
+  /** The plain-language plan, when this workspace is brief-driven. */
+  plan?: string[];
 };
 
-/** Sync derived workspace files from longwrite.yaml.
+/**
+ * The compile options a workspace's configuration implies.
  *
- * longwrite.yaml is the user-facing project config. project_brief.md and
- * malaclaw.yaml are derived inputs for workers and the flow engine; keeping
- * this as an explicit command prevents dashboard/CLI config edits from
- * silently drifting away from what workers actually read.
+ * Exported so `maliang check` audits the workflow this project will actually
+ * run. Recomputing a default there instead would let `check` report "every
+ * dependency has a producer" about a workflow nobody is going to execute —
+ * a free command whose reassurance does not apply to the real run is worse
+ * than no command at all.
  */
-export async function syncWorkspace(workspaceDir: string): Promise<SyncWorkspaceResult> {
-  requireSupportedNode("Syncing a LongWrite workspace");
-  const resolved = path.resolve(workspaceDir);
-  const config = await loadProjectConfig(resolved);
-  const mode = await loadMode(config.project.mode);
+export async function compileOptionsFor(
+  config: LongWriteProjectConfig,
+): Promise<Parameters<typeof compileModeToManifest>[1]> {
   const runtimeProfile = await loadRuntimeProfileIfSelected(config.runtime_profile);
-
-  const written: string[] = [];
-  written.push(...await ensureWorkspaceEnvFiles(resolved));
-  // Published before the manifest that references them: MalaClaw preflights
-  // every declared schema_ref and refuses the run if one is missing, so a
-  // workspace must never carry a manifest whose contracts it cannot resolve.
-  written.push(...await writeEvidenceSchemas(resolved));
-  await fs.writeFile(path.join(resolved, "project_brief.md"), projectBrief(config, mode.name), "utf-8");
-  written.push("project_brief.md");
-
-  const manifest = compileModeToManifest(mode, {
+  return {
     projectId: config.project.id,
     projectName: config.project.name,
     topic: config.research.topic,
@@ -119,9 +117,81 @@ export async function syncWorkspace(workspaceDir: string): Promise<SyncWorkspace
         inputId: config.research.experiment.input_id,
       },
     },
-  });
-  await fs.writeFile(path.join(resolved, "malaclaw.yaml"), manifestToYaml(manifest), "utf-8");
-  written.push("malaclaw.yaml");
+  };
+}
 
-  return { written };
+/**
+ * Regenerate every derived workspace file.
+ *
+ * For a paper workspace the canonical source is `project-brief.yaml`, and
+ * `longwrite.yaml`, `malaclaw.yaml` and `project_brief.md` are all outputs of
+ * it. For a novel or a technical book there is no brief, and `longwrite.yaml`
+ * remains the source.
+ *
+ * Either way the derived files are inputs workers and the flow engine
+ * actually read, which is why this stays an explicit command: a config edit
+ * that never reached them would drift silently.
+ *
+ * Nothing is written until every regenerated body has been checked for
+ * conflicts. `project_brief.md` used to be overwritten unconditionally, so
+ * anything an author put there vanished without a warning.
+ */
+export async function syncWorkspace(
+  workspaceDir: string,
+  options: { force?: boolean } = {},
+): Promise<SyncWorkspaceResult> {
+  requireSupportedNode("Syncing a LongWrite workspace");
+  const resolved = path.resolve(workspaceDir);
+
+  // A brief-driven workspace regenerates its component configuration FROM the
+  // brief. Bodies are computed first and written only once every one of them
+  // has been checked: a regeneration that silently discarded a hand edit is
+  // the behaviour this replaces, and a half-written workspace would be worse.
+  const briefDriven = await hasBrief(resolved);
+  let plan: string[] | undefined;
+  const bodies: Record<string, string> = {};
+  if (briefDriven) {
+    const compiled = await compileBriefBodies(resolved);
+    plan = compiled.plan.lines;
+    Object.assign(bodies, compiled.bodies);
+  }
+
+  // The config the manifest is compiled from is the one just regenerated,
+  // so a stale longwrite.yaml on disk cannot leak into the manifest.
+  const config = briefDriven
+    ? LongWriteProjectConfig.parse(parseYaml(bodies["longwrite.yaml"]!))
+    : await loadProjectConfig(resolved);
+  const mode = await loadMode(config.project.mode);
+
+  if (!briefDriven) {
+    // Non-brief workspaces (novels, technical books, imported empirical
+    // bundles) still derive their brief document from longwrite.yaml.
+    bodies["project_brief.md"] = projectBrief(config, mode.name);
+  }
+
+  const manifest = compileModeToManifest(mode, await compileOptionsFor(config));
+  // The manifest is always generated. Stamping it means a hand edit is a
+  // detected conflict on the next sync rather than work that disappears.
+  bodies["malaclaw.yaml"] = manifestToYaml(manifest);
+
+  // Check EVERY regenerated body before committing any of them. A conflict
+  // found on the third file after two were already written would leave the
+  // workspace describing a configuration that exists nowhere.
+  const conflicts = options.force === true ? [] : await findOwnershipConflicts(resolved, bodies);
+  if (conflicts.length > 0) return { written: [], conflicts };
+
+  const written: string[] = [];
+  written.push(...await ensureWorkspaceEnvFiles(resolved));
+  // Published before the manifest that references them: MalaClaw preflights
+  // every declared schema_ref and refuses the run if one is missing, so a
+  // workspace must never carry a manifest whose contracts it cannot resolve.
+  written.push(...await writeEvidenceSchemas(resolved));
+  for (const file of GENERATED_FILES) {
+    const body = bodies[file.path];
+    if (body === undefined) continue;
+    await writeGenerated(resolved, file, body);
+    written.push(file.path);
+  }
+
+  return { written, conflicts: [], ...(plan ? { plan } : {}) };
 }

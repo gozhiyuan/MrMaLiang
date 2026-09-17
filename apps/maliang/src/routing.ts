@@ -33,6 +33,11 @@ function inspect(commandPath: string[], components: readonly Component[] = writi
 // to an entry here). Add entries as docs are migrated.
 export const ROUTING_REGISTRY: readonly VerbContract[] = [
   shared(["sync"]),
+  // The two no-spend commands. They are the operator's answer to "what am I
+  // about to approve?" and "is this actually runnable?", so they belong on
+  // the public surface rather than on a private component CLI.
+  w(["plan"]),
+  w(["check"]),
   x(["validate"]),
   x(["authorize"]),
   x(["lineage"]),

@@ -19,6 +19,33 @@ maliang init agent-survey --template paper.survey --topic "Long-horizon agent me
 maliang run agent-survey --runtime codex
 ```
 
+## The paper brief
+
+A paper workspace is driven by `project-brief.yaml`. That file is yours:
+`maliang sync` never rewrites it. `longwrite.yaml`, `malaclaw.yaml` and
+`project_brief.md` are generated from it and carry a provenance header, so a
+hand edit to one of them is reported as a conflict rather than silently
+discarded.
+
+Only `topic` is required. Effort presets (`quick`, `standard`, `thorough`,
+`exhaustive`) resolve deterministically into explicit limits, and a preset can
+only ever *lower* a ceiling you set in `budget:` — choosing a bigger preset
+never authorizes more spending than you allowed.
+
+Two commands read the brief and spend nothing:
+
+```bash
+maliang plan  agent-survey   # what will be produced, in plain language
+maliang check agent-survey   # configuration, workflow topology, local prerequisites
+```
+
+Neither contacts a provider. A successful `check` means the project is
+runnable; it is not permission to run it.
+
+If you would rather describe the paper in conversation than edit YAML, the
+`paper-brief` skill interviews you and writes the brief — then hands off to
+these same deterministic commands.
+
 Add a repository and its original paper without enabling experiment execution:
 
 ```bash

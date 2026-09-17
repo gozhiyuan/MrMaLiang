@@ -62,6 +62,22 @@ runtimeProfile
   });
 
 program
+  .command("plan <workspace>")
+  .description("Explain in plain language what will be produced, from project-brief.yaml; no network, no spend")
+  .action(async (workspace) => {
+    const { runPlan } = await import("./commands/plan.js");
+    await runPlan(workspace);
+  });
+
+program
+  .command("check <workspace>")
+  .description("Validate configuration, workflow topology, and local prerequisites; no network, no spend")
+  .action(async (workspace) => {
+    const { runCheck } = await import("./commands/plan.js");
+    await runCheck(workspace);
+  });
+
+program
   .command("init <dir>")
   .description("Scaffold a LongWrite workspace (interactive when no --topic is given)")
   .option("-i, --interactive", "Force the interactive wizard even when flags are set")
@@ -139,10 +155,11 @@ program
 
 program
   .command("sync <workspace>")
-  .description("Regenerate project_brief.md and malaclaw.yaml from longwrite.yaml")
-  .action(async (workspace) => {
+  .description("Regenerate the derived configuration from project-brief.yaml (or longwrite.yaml when there is no brief)")
+  .option("--force-regenerate", "Discard hand edits to generated files instead of reporting them as conflicts")
+  .action(async (workspace, opts) => {
     const { runSync } = await import("./commands/sync.js");
-    await runSync(workspace);
+    await runSync(workspace, { force: opts.forceRegenerate === true });
   });
 
 const workspace = program.command("workspace").description("Preserve, archive, and safely prune LongWrite workspace artifacts");

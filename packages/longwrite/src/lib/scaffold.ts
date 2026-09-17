@@ -1,5 +1,8 @@
 import fs from "node:fs/promises";
 import { writeEvidenceSchemas } from "./research/evidence-schemas.js";
+import { briefFromScaffoldOptions } from "./brief/from-init.js";
+import { writeBrief } from "./brief/sync.js";
+import { GENERATED_FILES, writeGenerated } from "./brief/ownership.js";
 import { declaredOutputPaths } from "../workflow/base.js";
 import path from "node:path";
 import { stringify as stringifyYaml, parse as parseAgentYaml } from "yaml";
@@ -147,83 +150,35 @@ function parseAgentTemplate(raw: string): ParsedAgentTemplate | null {
 }
 
 /** Create a self-contained writing workspace. */
-export async function scaffoldWorkspace(opts: ScaffoldOptions): Promise<string[]> {
-  requireSupportedNode("Creating a LongWrite workspace");
-  const { mode, targetDir } = opts;
+/**
+ * Build the component configuration document for a workspace.
+ *
+ * Extracted from `scaffoldWorkspace` so there is exactly ONE definition of
+ * what a project's configuration is. The paper brief compiles to
+ * `ScaffoldOptions` and comes through here too; a second builder taking a
+ * brief straight to YAML would have quietly dropped the paper profile's
+ * release gates, corpus gates and figure gates, and nothing would have said
+ * so until a gate that should have applied did not.
+ */
+export async function buildProjectConfigDocument(opts: ScaffoldOptions): Promise<Record<string, unknown>> {
+  const { mode } = opts;
   const isResearchMode = mode.artifact_type === "research_paper";
   const selectedPaperProfile = paperProfile(opts.researchPaperProfile);
   const workflowProfile = opts.researchWorkflowProfile
     ? researchWorkflowProfile(opts.researchWorkflowProfile)
     : (isResearchMode ? selectedPaperProfile.defaultWorkflowProfile : mode.default_workflow_profile ?? "standard");
-  // The initial Malaclaw manifest and longwrite.yaml must name the same
-  // provider. A standard repository-study still needs live research, even
-  // though its workflow budget is smaller than a deep literature survey.
   const researchProvider = opts.researchProvider ?? (isResearchMode || mode.default_workflow_profile === "deep" ? "multi" : "seed");
-  // auto_research_agentic is the only research-paper mode; every research
-  // workspace uses the release-grade defaults.
-  const defaultWritingStrategy = isResearchMode
-    ? "llm_sections"
-    : "scaffold_then_revise";
-  const writingStrategy = opts.researchWritingStrategy ?? defaultWritingStrategy;
+  const writingStrategy = opts.researchWritingStrategy ?? (isResearchMode ? "llm_sections" : "scaffold_then_revise");
   const defaultResearchCandidates = isResearchMode ? selectedPaperProfile.researchBudget.targetCandidates : 100;
   const defaultResearchQueryBudget = isResearchMode ? selectedPaperProfile.researchBudget.queryBudget : 24;
   const requireLiveUrls = isResearchMode;
   const runtimeProfile = await loadRuntimeProfileIfSelected(opts.runtimeProfile);
-  const manifestPath = path.join(targetDir, "malaclaw.yaml");
-  try {
-    await fs.access(manifestPath);
-    throw new Error(`Refusing to scaffold: ${manifestPath} already exists`);
-  } catch (err) {
-    if (err instanceof Error && err.message.startsWith("Refusing")) throw err;
-  }
-
-  const created: string[] = [];
-  await fs.mkdir(targetDir, { recursive: true });
-  for (const dir of WORKSPACE_DIRS) {
-    await fs.mkdir(path.join(targetDir, dir), { recursive: true });
-    created.push(`${dir}/`);
-  }
-  created.push(...await ensureWorkspaceEnvFiles(targetDir));
-
-  // Style/language directives live in the brief because every writing stage
-  // takes project_brief.md as an input — this is how they reach the workers.
-  // Research papers and technical books stay English unless the user says
-  // otherwise; only novels auto-detect the topic's language.
   const language = mode.artifact_type === "novel"
     ? detectLanguage(opts.topic, opts.language)
     : opts.language?.trim() || undefined;
-  const defaultTargetLengthWords = mode.id === "auto_research_agentic" ? selectedPaperProfile.targetWords : undefined;
-  const targetLengthWords = opts.targetLengthWords ?? defaultTargetLengthWords;
-  const directives = [
-    ...((opts.authors ?? []).map((author) => `- Author: ${author.name}${author.email ? ` <${author.email}>` : ""}`)),
-    ...(language ? [`- Language: write ALL prose, reviews, and artifacts in ${language}.`] : []),
-    ...(opts.genre ? [`- Genre: ${opts.genre}`] : []),
-    ...(opts.audience ? [`- Audience: ${opts.audience}`] : []),
-    ...(targetLengthWords ? [`- Target length: about ${targetLengthWords} words total.`] : []),
-    ...(mode.artifact_type === "research_paper" ? [`- Research paper kind: ${opts.researchPaperKind ?? "survey"}; paper profile: ${opts.researchPaperProfile ?? "flagship_long_paper"}.`] : []),
-    ...(mode.artifact_type === "research_paper" ? [`- Publication target: ${opts.publication?.target ?? "arxiv"}${opts.publication?.anonymous ? " (anonymous)" : ""}.`] : []),
-    ...(opts.publication?.requiredSections?.length ? [`- Required submission sections: ${opts.publication.requiredSections.join(", ")}.`] : []),
-    `- Research target: ${opts.researchTargetCandidates ?? defaultResearchCandidates} candidates across up to ${opts.researchQueryBudget ?? defaultResearchQueryBudget} queries.`,
-    ...((opts.taxonomy ?? []).map((term) => `- Taxonomy coverage cell: ${term}`)),
-    ...(opts.styleInstructions ? [`- Style: ${opts.styleInstructions}`] : []),
-    ...(opts.referenceInstructions ? [`- Reference-use instructions: ${opts.referenceInstructions}`] : []),
-    ...((opts.referenceLinks ?? []).map((link) => `- Reference link: ${link}`)),
-    ...((opts.referenceFiles ?? []).map((file) => `- Reference file: ${file}`)),
-    ...((opts.referenceLinks?.length || opts.referenceFiles?.length) ? [
-      "- Reference-use policy: Recognized arXiv, DOI, and OpenReview links are authoritative scholarly seeds and must resolve exactly through the research pipeline before citation. Other links/files remain context for scope, terminology, or style and are not citable evidence until independently retrieved and validated.",
-      "- Reference-file access: Prefer files copied into this workspace under references/. External absolute paths may be unavailable to a headless runtime.",
-    ] : []),
-  ];
-  const brief =
-    `# Project Brief\n\n` +
-    `Mode: ${mode.name} (${mode.id})\n` +
-    `Artifact: ${mode.artifact_type}\n\n` +
-    `## Topic\n\n${opts.topic ?? "TODO: describe what you want to write."}\n` +
-    (directives.length > 0 ? `\n## Style and Language\n\n${directives.join("\n")}\n` : "");
-  await fs.writeFile(path.join(targetDir, "project_brief.md"), brief, "utf-8");
-  created.push("project_brief.md");
-
-  const longwriteConfig = {
+  const targetLengthWords = opts.targetLengthWords
+    ?? (mode.id === "auto_research_agentic" ? selectedPaperProfile.targetWords : undefined);
+  return {
     version: 1,
     project: {
       id: opts.projectId,
@@ -329,7 +284,102 @@ export async function scaffoldWorkspace(opts: ScaffoldOptions): Promise<string[]
       batch_approvals: opts.batchApprovals ?? false,
     },
   };
-  await fs.writeFile(path.join(targetDir, "longwrite.yaml"), stringifyYaml(longwriteConfig), "utf-8");
+}
+
+export async function scaffoldWorkspace(opts: ScaffoldOptions): Promise<string[]> {
+  requireSupportedNode("Creating a LongWrite workspace");
+  const { mode, targetDir } = opts;
+  const isResearchMode = mode.artifact_type === "research_paper";
+  const selectedPaperProfile = paperProfile(opts.researchPaperProfile);
+  const workflowProfile = opts.researchWorkflowProfile
+    ? researchWorkflowProfile(opts.researchWorkflowProfile)
+    : (isResearchMode ? selectedPaperProfile.defaultWorkflowProfile : mode.default_workflow_profile ?? "standard");
+  // The initial Malaclaw manifest and longwrite.yaml must name the same
+  // provider. A standard repository-study still needs live research, even
+  // though its workflow budget is smaller than a deep literature survey.
+  const researchProvider = opts.researchProvider ?? (isResearchMode || mode.default_workflow_profile === "deep" ? "multi" : "seed");
+  // auto_research_agentic is the only research-paper mode; every research
+  // workspace uses the release-grade defaults.
+  const defaultWritingStrategy = isResearchMode
+    ? "llm_sections"
+    : "scaffold_then_revise";
+  const writingStrategy = opts.researchWritingStrategy ?? defaultWritingStrategy;
+  const defaultResearchCandidates = isResearchMode ? selectedPaperProfile.researchBudget.targetCandidates : 100;
+  const defaultResearchQueryBudget = isResearchMode ? selectedPaperProfile.researchBudget.queryBudget : 24;
+  const requireLiveUrls = isResearchMode;
+  const runtimeProfile = await loadRuntimeProfileIfSelected(opts.runtimeProfile);
+  const manifestPath = path.join(targetDir, "malaclaw.yaml");
+  try {
+    await fs.access(manifestPath);
+    throw new Error(`Refusing to scaffold: ${manifestPath} already exists`);
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Refusing")) throw err;
+  }
+
+  const created: string[] = [];
+  await fs.mkdir(targetDir, { recursive: true });
+  for (const dir of WORKSPACE_DIRS) {
+    await fs.mkdir(path.join(targetDir, dir), { recursive: true });
+    created.push(`${dir}/`);
+  }
+  created.push(...await ensureWorkspaceEnvFiles(targetDir));
+
+  // Style/language directives live in the brief because every writing stage
+  // takes project_brief.md as an input — this is how they reach the workers.
+  // Research papers and technical books stay English unless the user says
+  // otherwise; only novels auto-detect the topic's language.
+  const language = mode.artifact_type === "novel"
+    ? detectLanguage(opts.topic, opts.language)
+    : opts.language?.trim() || undefined;
+  const defaultTargetLengthWords = mode.id === "auto_research_agentic" ? selectedPaperProfile.targetWords : undefined;
+  const targetLengthWords = opts.targetLengthWords ?? defaultTargetLengthWords;
+  const directives = [
+    ...((opts.authors ?? []).map((author) => `- Author: ${author.name}${author.email ? ` <${author.email}>` : ""}`)),
+    ...(language ? [`- Language: write ALL prose, reviews, and artifacts in ${language}.`] : []),
+    ...(opts.genre ? [`- Genre: ${opts.genre}`] : []),
+    ...(opts.audience ? [`- Audience: ${opts.audience}`] : []),
+    ...(targetLengthWords ? [`- Target length: about ${targetLengthWords} words total.`] : []),
+    ...(mode.artifact_type === "research_paper" ? [`- Research paper kind: ${opts.researchPaperKind ?? "survey"}; paper profile: ${opts.researchPaperProfile ?? "flagship_long_paper"}.`] : []),
+    ...(mode.artifact_type === "research_paper" ? [`- Publication target: ${opts.publication?.target ?? "arxiv"}${opts.publication?.anonymous ? " (anonymous)" : ""}.`] : []),
+    ...(opts.publication?.requiredSections?.length ? [`- Required submission sections: ${opts.publication.requiredSections.join(", ")}.`] : []),
+    `- Research target: ${opts.researchTargetCandidates ?? defaultResearchCandidates} candidates across up to ${opts.researchQueryBudget ?? defaultResearchQueryBudget} queries.`,
+    ...((opts.taxonomy ?? []).map((term) => `- Taxonomy coverage cell: ${term}`)),
+    ...(opts.styleInstructions ? [`- Style: ${opts.styleInstructions}`] : []),
+    ...(opts.referenceInstructions ? [`- Reference-use instructions: ${opts.referenceInstructions}`] : []),
+    ...((opts.referenceLinks ?? []).map((link) => `- Reference link: ${link}`)),
+    ...((opts.referenceFiles ?? []).map((file) => `- Reference file: ${file}`)),
+    ...((opts.referenceLinks?.length || opts.referenceFiles?.length) ? [
+      "- Reference-use policy: Recognized arXiv, DOI, and OpenReview links are authoritative scholarly seeds and must resolve exactly through the research pipeline before citation. Other links/files remain context for scope, terminology, or style and are not citable evidence until independently retrieved and validated.",
+      "- Reference-file access: Prefer files copied into this workspace under references/. External absolute paths may be unavailable to a headless runtime.",
+    ] : []),
+  ];
+  const brief =
+    `# Project Brief\n\n` +
+    `Mode: ${mode.name} (${mode.id})\n` +
+    `Artifact: ${mode.artifact_type}\n\n` +
+    `## Topic\n\n${opts.topic ?? "TODO: describe what you want to write."}\n` +
+    (directives.length > 0 ? `\n## Style and Language\n\n${directives.join("\n")}\n` : "");
+  await writeGenerated(targetDir, GENERATED_FILES.find((file) => file.path === "project_brief.md")!, brief);
+  created.push("project_brief.md");
+
+  const longwriteConfig = await buildProjectConfigDocument(opts);
+  // A new SURVEY workspace is brief-driven from its first commit:
+  // project-brief.yaml is the canonical, user-editable configuration, and
+  // longwrite.yaml / malaclaw.yaml / project_brief.md are generated from it.
+  // They are stamped here so the first sync sees valid provenance instead of
+  // reporting the scaffold's own output as a hand-edited conflict.
+  //
+  // Empirical papers are deliberately excluded. Their configuration is
+  // authored by `maliang` after scaffolding — it pins an experiment manifest
+  // and codebase/input ids that the brief does not model — so for them
+  // longwrite.yaml remains canonical and a brief would be a second source of
+  // truth that loses those pins on the next regeneration.
+  const briefDriven = isResearchMode && opts.researchPaperKind !== "empirical";
+  if (briefDriven) {
+    await writeBrief(targetDir, briefFromScaffoldOptions(opts));
+    created.push("project-brief.yaml");
+  }
+  await writeGenerated(targetDir, GENERATED_FILES.find((file) => file.path === "longwrite.yaml")!, stringifyYaml(longwriteConfig));
   created.push("longwrite.yaml");
 
   const manifest = compileModeToManifest(mode, {
@@ -375,7 +425,7 @@ export async function scaffoldWorkspace(opts: ScaffoldOptions): Promise<string[]
     },
   });
   created.push(...await writeEvidenceSchemas(targetDir));
-  await fs.writeFile(manifestPath, manifestToYaml(manifest), "utf-8");
+  await writeGenerated(targetDir, GENERATED_FILES.find((file) => file.path === "malaclaw.yaml")!, manifestToYaml(manifest));
   created.push("malaclaw.yaml");
 
   // Compile LongWrite-owned role profiles into roles/<id>.md — MalaClaw injects these

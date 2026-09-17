@@ -39,7 +39,16 @@ describe("syncWorkspace", () => {
     await fs.writeFile(path.join(ws, "project_brief.md"), "stale", "utf-8");
     await fs.writeFile(path.join(ws, "malaclaw.yaml"), "stale: true\n", "utf-8");
 
-    const result = await syncWorkspace(ws);
+    // Hand-written content that is NOT what regeneration produces is a
+    // conflict, not something to silently replace. This is the behaviour
+    // change: sync used to overwrite project_brief.md unconditionally.
+    const blocked = await syncWorkspace(ws);
+    expect(blocked.written).toEqual([]);
+    expect(blocked.conflicts.map((conflict) => conflict.path).sort())
+      .toEqual(["malaclaw.yaml", "project_brief.md"]);
+    expect(await fs.readFile(path.join(ws, "project_brief.md"), "utf-8")).toBe("stale");
+
+    const result = await syncWorkspace(ws, { force: true });
     // The published artifact contracts come first: the manifest written below
     // declares schema_ref paths into schemas/, and MalaClaw preflights every
     // one of them before spending anything.
@@ -49,7 +58,7 @@ describe("syncWorkspace", () => {
       "schemas/semantic-screening-candidates.schema.json",
       "schemas/source-packets.schema.json",
       "schemas/validated-source-evidence.schema.json",
-      "project_brief.md", "malaclaw.yaml",
+      "malaclaw.yaml", "project_brief.md",
     ]);
     expect(await fs.readFile(path.join(ws, ".env.example"), "utf-8")).toContain("OPENALEX_API_KEY=");
     expect(await fs.readFile(path.join(ws, ".gitignore"), "utf-8")).toContain(".env");
