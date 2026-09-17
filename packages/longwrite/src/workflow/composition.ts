@@ -15,7 +15,7 @@ import { researchWorkflowProfileDef, type ResearchWorkflowProfile } from "../lib
 import { paperProfile, type PaperProfileId } from "../lib/paper-profiles.js";
 import { evidenceDomain, type EvidenceDomainId } from "../lib/research/evidence-domains.js";
 import type { CodebaseConfig } from "../lib/research/codebase-contract.js";
-import { declaredOutputPaths } from "./base.js";
+import { declaredOutputPaths, declaredOutputSchemaRefs } from "./base.js";
 import { withLongformStages as buildLongformWorkflow } from "./drafting.js";
 import { withResearchScriptStages as buildResearchCoreWorkflow } from "./research-core.js";
 import { withProductionAutoResearchV2 } from "./production-v2.js";
@@ -2215,6 +2215,13 @@ function declareProductionEffects(workflow: Record<string, unknown>): Record<str
       // this file; omitting it made isolated task workspaces look complete
       // until the first validator tried to load configuration.
       "longwrite.yaml",
+      // The same mistake, one level up: the engine validates a declared
+      // `schema_ref` from INSIDE the isolated workspace, so a schema present
+      // only in the canonical workspace fails to load and the contract is
+      // reported broken instead of checked. Derived from the unit's own
+      // outputs so this holds for every schema-contracted stage, not just
+      // the ones someone remembered to annotate.
+      ...declaredOutputSchemaRefs(stage),
       // Ledger consolidation resolves each marker through the classified
       // source catalog; its historical stage definition listed prose and
       // coverage but omitted this load-bearing read.

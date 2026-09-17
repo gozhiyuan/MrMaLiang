@@ -868,6 +868,7 @@
           "evidence/comparison-dimensions.json",
           "fulltext/*.md",
           "longwrite.yaml",
+          "schemas/source-packets.schema.json",
           "sources/source-evidence-candidates.json"
         ]
       },
@@ -922,6 +923,7 @@
           "evidence/validated-source-evidence.json",
           "fulltext/*.md",
           "longwrite.yaml",
+          "schemas/validated-source-evidence.schema.json",
           "sources/semantic-screening.json",
           "sources/source-evidence-candidates.json"
         ]
@@ -978,6 +980,7 @@
           "evidence/source-packets.json",
           "evidence/validated-source-evidence.json",
           "longwrite.yaml",
+          "schemas/validated-source-evidence.schema.json",
           "sources/metadata-classified_sources.jsonl",
           "sources/semantic-screening.json"
         ]
@@ -1422,6 +1425,7 @@
               "evidence/comparison-dimensions.json",
               "fulltext/*.md",
               "longwrite.yaml",
+              "schemas/source-packets.schema.json",
               "sources/source-evidence-candidates.json"
             ]
           },
@@ -1477,6 +1481,7 @@
               "evidence/validated-source-evidence.json",
               "fulltext/*.md",
               "longwrite.yaml",
+              "schemas/validated-source-evidence.schema.json",
               "sources/semantic-screening.json",
               "sources/source-evidence-candidates.json"
             ]
@@ -1534,6 +1539,7 @@
               "evidence/source-packets.json",
               "evidence/validated-source-evidence.json",
               "longwrite.yaml",
+              "schemas/validated-source-evidence.schema.json",
               "sources/metadata-classified_sources.jsonl",
               "sources/semantic-screening.json"
             ]
@@ -4191,6 +4197,7 @@
               "fulltext/*.md",
               "longwrite.yaml",
               "reports/action-dispatch-research.json",
+              "schemas/source-packets.schema.json",
               "sources/source-evidence-candidates.json"
             ]
           },
@@ -4292,6 +4299,7 @@
               "evidence/validated-source-evidence.json",
               "fulltext/*.md",
               "longwrite.yaml",
+              "schemas/validated-source-evidence.schema.json",
               "sources/semantic-screening.json",
               "sources/source-evidence-candidates.json"
             ]
@@ -4353,6 +4361,7 @@
               "evidence/validated-source-evidence.json",
               "longwrite.yaml",
               "outline.json",
+              "schemas/validated-source-evidence.schema.json",
               "sources/metadata-classified_sources.jsonl",
               "sources/semantic-screening.json"
             ]

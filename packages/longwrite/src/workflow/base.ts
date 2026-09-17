@@ -156,6 +156,24 @@ export function packagePublicationCommand(): { cmd: string; args: string[] } {
 }
 
 /**
+ * The JSON Schema files a unit's outputs are contracted against.
+ *
+ * These have to be READ inside the task workspace. The engine validates a
+ * declared `schema_ref` against the produced artifact from within the
+ * isolated workspace, so a schema present only in the canonical workspace
+ * fails to load there and the contract is reported broken
+ * (`json_schema_broken: ENOENT`) rather than checked. Declaring the output
+ * contract is not enough; the contract itself is a dependency.
+ */
+export function declaredOutputSchemaRefs(unit: { outputs?: unknown } | undefined): string[] {
+  if (!Array.isArray(unit?.outputs)) return [];
+  return unit.outputs.flatMap((value): string[] => {
+    const ref = (value as { schema_ref?: unknown } | null)?.schema_ref;
+    return typeof ref === "string" ? [ref] : [];
+  });
+}
+
+/**
  * The declared output paths of a work unit.
  *
  * An output is either a bare path or `{ path, schema_ref }` — the second form
