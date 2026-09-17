@@ -142,6 +142,6 @@ export async function runCheck(workspaceDir: string): Promise<void> {
   console.log("# Configuration check (no network, no spend)\n");
   for (const note of result.notes) console.log(`  ok   ${note}`);
   for (const problem of result.problems) console.log(`  FAIL ${problem}`);
-  console.log(result.ok ? "\nReady to run." : "\nNot ready. Fix the items above and re-run `longwrite check`.");
+  console.log(result.ok ? "\nReady to run." : "\nNot ready. Fix the items above and re-run `maliang check <workspace>`.");
   if (!result.ok) process.exitCode = 1;
 }
