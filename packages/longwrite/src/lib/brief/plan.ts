@@ -36,21 +36,48 @@ async function checkPrerequisites(workspaceDir: string, brief: PaperBrief): Prom
   return missing;
 }
 
+/** The subset of the compiled configuration the summary describes. */
+export type EffectiveConfig = {
+  research: {
+    query_budget: number;
+    target_candidates: number;
+    evidence_domain?: string;
+    fulltext: { max_core_sources: number };
+    semantic_screen: { max_evidence_sources: number };
+    quality_control: { max_improvement_rounds: number };
+    outline_review: { max_rounds: number; approval_mode: string };
+  };
+  run_limits?: { max_recorded_tokens?: number; max_unit_minutes?: number; max_active_run_minutes?: number };
+  publication?: { min_pages?: number; page_limit?: number };
+  writing?: { target_length_words?: number };
+};
+
+/**
+ * `config` is the FINAL compiled configuration, after advanced overrides.
+ *
+ * Rendering from `compiled.limits` instead described the brief's intent
+ * rather than the run: an override could move a limit and the summary would
+ * still quote the pre-override number, so the one document an operator reads
+ * before approving a spend disagreed with what was about to happen.
+ */
 export async function renderPlanSummary(
   workspaceDir: string,
   brief: PaperBrief,
   compiled: CompiledBrief,
+  config: EffectiveConfig,
 ): Promise<PlanSummary> {
   const profile = paperProfile(compiled.paperProfileId);
-  const { limits } = compiled;
-  const words = brief.length.target_words ?? profile.targetWords;
+  const research = config.research;
+  const runLimits = config.run_limits ?? {};
+  const words = config.writing?.target_length_words ?? brief.length.target_words ?? profile.targetWords;
   const repositories = brief.materials.repositories;
 
   const lines = [
     "# What will be produced",
     "",
     `A ${brief.kind === "survey" ? "literature survey" : "empirical paper"} of about ${words.toLocaleString("en-US")} words`
-      + `${brief.length.min_pages ? ` (at least ${brief.length.min_pages} pages)` : ""}`
+      + `${config.publication?.min_pages ? ` (at least ${config.publication.min_pages} pages)` : ""}`
+      + `${config.publication?.page_limit ? ` (at most ${config.publication.page_limit} pages)` : ""}`
       + `, as ${brief.length.formats.join(" and ")}.`,
     "",
     `**Question.** ${brief.research_question ?? brief.topic}`,
@@ -59,9 +86,12 @@ export async function renderPlanSummary(
     "",
     "## Where the evidence comes from",
     "",
-    `- Literature search across multiple providers, up to ${limits.queryBudget} queries and ${limits.targetCandidates} candidates.`,
-    `- Full text retrieved for up to ${limits.fulltextMaxSources} sources; up to ${limits.maxEvidenceSources} read for claim-level evidence.`,
+    `- Literature search across multiple providers, up to ${research.query_budget} queries and ${research.target_candidates} candidates.`,
+    `- Full text retrieved for up to ${research.fulltext.max_core_sources} sources; up to ${research.semantic_screen.max_evidence_sources} read for claim-level evidence.`,
     "- Every cited claim must quote an exact excerpt from retrieved full text. A source with no supportable excerpt is not cited.",
+    ...(research.evidence_domain && research.evidence_domain !== "generic"
+      ? [`- Evidence contract: the ${research.evidence_domain} domain extension adds required fields to every A/B claim.`]
+      : []),
     ...(brief.materials.references.length > 0
       ? [`- ${brief.materials.references.length} supplied reference link(s). Recognized arXiv/DOI/OpenReview links are resolved through the pipeline before citation; others are context only.`]
       : []),
@@ -80,22 +110,19 @@ export async function renderPlanSummary(
     "",
     "## Review checkpoints",
     "",
-    brief.review.outline_approval === "human"
+    research.outline_review.approval_mode === "human"
       ? "- You approve the outline before any drafting is spent."
       : "- The outline is checked automatically against a structure audit; no approval is requested.",
-    `- Up to ${limits.outlineReviewMaxRounds} outline revision round(s) and ${limits.improvementMaxRounds} manuscript-quality round(s).`,
+    `- Up to ${research.outline_review.max_rounds} outline revision round(s) and ${research.quality_control.max_improvement_rounds} manuscript-quality round(s).`,
     `- Pending gates are surfaced ${brief.review.cadence === "manual" ? "only when you ask" : `on a ${brief.review.cadence} cadence`}.`,
     "- The run stops before drafting if no source has validated evidence behind it.",
     "",
     "## Limits",
     "",
     `- Effort preset: ${brief.effort}.`,
-    `- At most ${limits.maxRecordedTokens.toLocaleString("en-US")} recorded tokens; ${limits.maxUnitMinutes} minutes per unit; ${limits.maxActiveRunMinutes} minutes of active run time.`,
+    `- At most ${(runLimits.max_recorded_tokens ?? 0).toLocaleString("en-US")} recorded tokens; `
+      + `${runLimits.max_unit_minutes} minutes per unit; ${runLimits.max_active_run_minutes} minutes of active run time.`,
     "- Reaching a limit pauses at a checkpoint. Nothing is downgraded and no gate is auto-approved.",
-    ...(brief.budget.max_recorded_tokens !== undefined
-      && brief.budget.max_recorded_tokens < limits.maxRecordedTokens
-      ? []
-      : []),
   ];
 
   const missingPrerequisites = await checkPrerequisites(workspaceDir, brief);

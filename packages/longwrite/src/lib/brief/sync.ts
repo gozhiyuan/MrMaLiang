@@ -6,7 +6,8 @@ import { buildProjectConfigDocument } from "../scaffold.js";
 import { loadMode } from "../modes.js";
 import { BRIEF_PATH, PaperBrief } from "./schema.js";
 import { applyAdvancedOverrides, compileBrief, type CompiledBrief } from "./compile.js";
-import { renderBriefDocument, renderPlanSummary, type PlanSummary } from "./plan.js";
+import { renderBriefDocument, renderPlanSummary, type EffectiveConfig, type PlanSummary } from "./plan.js";
+import { findBudgetViolations } from "./budget-guard.js";
 
 /**
  * Brief-driven workspace generation.
@@ -89,7 +90,17 @@ export async function compileBriefBodies(workspaceDir: string): Promise<BriefSyn
   const document = await buildProjectConfigDocument({ ...compiled.scaffold, mode, targetDir: resolved });
   const config = LongWriteProjectConfig.parse(applyAdvancedOverrides(document, brief.advanced));
 
-  const plan = await renderPlanSummary(resolved, brief, compiled);
+  // AFTER the merge, not before: `advanced` reaches run_limits and the source
+  // caps directly, so a ceiling the author stated has to be re-checked
+  // against what was actually compiled.
+  const violations = findBudgetViolations(brief, config as unknown as Record<string, unknown>);
+  if (violations.length > 0) {
+    throw new Error(`${BRIEF_PATH} contradicts its own budget:\n${violations.map((item) => `  - ${item}`).join("\n")}`);
+  }
+
+  // Rendered from the FINAL configuration, so the summary cannot describe a
+  // run other than the one that will happen.
+  const plan = await renderPlanSummary(resolved, brief, compiled, config as unknown as EffectiveConfig);
   return {
     brief,
     compiled,

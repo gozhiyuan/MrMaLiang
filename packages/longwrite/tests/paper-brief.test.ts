@@ -8,7 +8,6 @@ import { PaperBrief, BRIEF_PATH } from "../src/lib/brief/schema.js";
 import { compileBrief, deriveProjectId, resolveEffort, resolvePaperProfile, EFFORT_LIMITS } from "../src/lib/brief/compile.js";
 import { compileBriefBodies, loadBrief, writeBrief } from "../src/lib/brief/sync.js";
 import { findOwnershipConflicts } from "../src/lib/brief/ownership.js";
-import { renderPlanSummary } from "../src/lib/brief/plan.js";
 import { syncWorkspace } from "../src/lib/sync.js";
 import { checkWorkspace } from "../src/commands/plan.js";
 
@@ -245,9 +244,7 @@ describe("plan summary", () => {
       contribution: "A comparative survey of memory architectures",
       effort: "quick",
     });
-    const loaded = await loadBrief(dir);
-
-    const summary = await renderPlanSummary(dir, loaded, compileBrief(loaded));
+    const { plan: summary } = await compileBriefBodies(dir);
     const text = summary.lines.join("\n");
 
     expect(text).toContain("What will be produced");
@@ -265,9 +262,7 @@ describe("plan summary", () => {
 
   it("says plainly that a survey runs no experiments", async () => {
     const dir = await workspace();
-    const loaded = await loadBrief(dir);
-
-    const summary = await renderPlanSummary(dir, loaded, compileBrief(loaded));
+    const { plan: summary } = await compileBriefBodies(dir);
 
     expect(summary.lines.join("\n")).toContain("no experiments are run");
   });
@@ -276,9 +271,7 @@ describe("plan summary", () => {
     const dir = await workspace({
       materials: { references: [], documents: ["references/missing.md"], repositories: [], results: [] },
     });
-    const loaded = await loadBrief(dir);
-
-    const summary = await renderPlanSummary(dir, loaded, compileBrief(loaded));
+    const { plan: summary } = await compileBriefBodies(dir);
 
     expect(summary.missingPrerequisites.join(" ")).toContain("references/missing.md");
   });

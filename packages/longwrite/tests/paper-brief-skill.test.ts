@@ -121,11 +121,9 @@ describe("the awkward conversations", () => {
       effort: "quick",
       budget: { max_sources: 3 },
     });
-    const { renderPlanSummary } = await import("../src/lib/brief/plan.js");
-    const { loadBrief } = await import("../src/lib/brief/sync.js");
-    const loaded = await loadBrief(dir);
+    const { compileBriefBodies } = await import("../src/lib/brief/sync.js");
 
-    const summary = await renderPlanSummary(dir, loaded, compileBrief(loaded));
+    const { plan: summary } = await compileBriefBodies(dir);
     const text = summary.lines.join("\n");
 
     // The mismatch is legible before anything is spent: a 60k-word paper

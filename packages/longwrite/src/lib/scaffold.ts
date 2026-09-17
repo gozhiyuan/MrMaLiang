@@ -4,6 +4,7 @@ import { briefFromScaffoldOptions } from "./brief/from-init.js";
 import { writeBrief } from "./brief/sync.js";
 import { GENERATED_FILES, writeGenerated } from "./brief/ownership.js";
 import { declaredOutputPaths } from "../workflow/base.js";
+import type { EvidenceDomainId } from "./research/evidence-domains.js";
 import path from "node:path";
 import { stringify as stringifyYaml, parse as parseAgentYaml } from "yaml";
 import type { LongWriteModeDef } from "./mode-schema.js";
@@ -26,24 +27,46 @@ import { DEFAULT_GITHUB_CODEBASE_DISCOVERY, type CodebaseConfig, type GithubCode
  * branch of work. Keep this in the scaffold, rather than a mutable user-level
  * Codex config, so every new flagship run is reproducible.
  */
-const FLAGSHIP_EXECUTION_CONFIG = {
-  default_model: "gpt-5.6-luna",
-  default_model_reasoning_effort: "medium",
-  stage_overrides: {
-    search_planner: { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    outline: { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    outline_initial_review: { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    "outline_quality_loop.outline_revise": { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    "outline_quality_loop.outline_recheck_review": { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    initial_artifact_plan: { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    visual_plan: { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    visual_review: { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    baseline_review: { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    "improve.claim_judge": { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    "improve.visual_review": { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-    "improve.review": { model: "gpt-5.6-terra", model_reasoning_effort: "high" },
-  },
-};
+const HIGH = { model: "gpt-5.6-terra", model_reasoning_effort: "high" } as const;
+
+/**
+ * Stage overrides that only exist when outline review is compiled in.
+ *
+ * `applyStageOverrides` refuses an override naming a stage the workflow does
+ * not contain — a good check, because the usual cause is a typo. But outline
+ * review is skipped for a `seed` rehearsal provider, so a flagship
+ * configuration pinned against a seed workspace named four stages that could
+ * never exist and `sync` failed on the project's own generated config.
+ *
+ * It went unnoticed because `scaffold` compiles with no overrides at all and
+ * the brief used to rewrite `seed` to `multi`, which quietly made the stages
+ * appear. Both of those masks are gone, so the set is now conditioned on the
+ * same predicate the workflow uses.
+ */
+const OUTLINE_REVIEW_STAGE_OVERRIDES = {
+  outline_initial_review: HIGH,
+  "outline_quality_loop.outline_revise": HIGH,
+  "outline_quality_loop.outline_recheck_review": HIGH,
+  initial_artifact_plan: HIGH,
+} as const;
+
+function flagshipExecutionConfig(outlineReviewCompiled: boolean): Record<string, unknown> {
+  return {
+    default_model: "gpt-5.6-luna",
+    default_model_reasoning_effort: "medium",
+    stage_overrides: {
+      search_planner: HIGH,
+      outline: HIGH,
+      ...(outlineReviewCompiled ? OUTLINE_REVIEW_STAGE_OVERRIDES : {}),
+      visual_plan: HIGH,
+      visual_review: HIGH,
+      baseline_review: HIGH,
+      "improve.claim_judge": HIGH,
+      "improve.visual_review": HIGH,
+      "improve.review": HIGH,
+    },
+  };
+}
 
 export type ScaffoldOptions = {
   mode: LongWriteModeDef;
@@ -60,6 +83,25 @@ export type ScaffoldOptions = {
   codebaseDiscovery?: GithubCodebaseDiscoveryConfig;
   researchTargetCandidates?: number;
   researchQueryBudget?: number;
+  /**
+   * Research policy the caller resolved itself.
+   *
+   * Each defaults to the paper profile when omitted. They exist because the
+   * paper brief resolves them from an effort preset and an explicit budget,
+   * and without somewhere to put them `buildProjectConfigDocument` silently
+   * kept the profile default — so a brief asking for human outline approval,
+   * eight full-text sources and one improvement round compiled to automatic
+   * approval, fifty-six sources and three rounds while the preview cheerfully
+   * described what had been asked for.
+   */
+  fulltextMaxSources?: number;
+  maxEvidenceSources?: number;
+  maxScreeningCandidates?: number;
+  verificationMaxSources?: number;
+  improvementMaxRounds?: number;
+  outlineReviewMaxRounds?: number;
+  outlineApprovalMode?: "auto" | "human";
+  evidenceDomain?: EvidenceDomainId;
   researchWritingStrategy?: "scaffold_then_revise" | "llm_sections";
   taxonomy?: string[];
   reviewCadence?: "manual" | "daily" | "interval";
@@ -80,7 +122,11 @@ export type ScaffoldOptions = {
   publication?: {
     target?: "arxiv" | "custom";
     anonymous?: boolean;
+    /** A ceiling: the manuscript must not exceed this. */
     pageLimit?: number;
+    /** A floor: the manuscript must reach this. Distinct from pageLimit —
+     *  conflating them turned "at least ten pages" into "at most ten". */
+    minPages?: number;
     requiredSections?: string[];
     templateDir?: string;
     documentClass?: string;
@@ -206,21 +252,32 @@ export async function buildProjectConfigDocument(opts: ScaffoldOptions): Promise
       experiment: opts.researchPaperKind === "empirical"
         ? { enabled: true, results_path: "experiments/results.json", min_trials: 3 }
         : { enabled: false, results_path: "experiments/results.json", min_trials: 3 },
-      fulltext: { max_core_sources: isResearchMode ? selectedPaperProfile.researchBudget.fulltextMaxSources : 40, allow_pdf_download: true },
+      ...(opts.evidenceDomain ? { evidence_domain: opts.evidenceDomain } : {}),
+      fulltext: {
+        max_core_sources: opts.fulltextMaxSources
+          ?? (isResearchMode ? selectedPaperProfile.researchBudget.fulltextMaxSources : 40),
+        allow_pdf_download: true,
+      },
       // Scaled by paper profile rather than fixed: this cap is the ceiling on
       // how deep a manuscript's evidence can go, so it has to track the length
       // the profile is aiming for.
       semantic_screen: mode.id === "auto_research_agentic"
-        ? { enabled: true, max_candidates: selectedPaperProfile.evidenceBudget.maxCandidates, min_candidates_per_taxonomy_cell: 3, max_evidence_sources: selectedPaperProfile.evidenceBudget.maxEvidenceSources, min_supported_claims_for_a: 2, min_supported_claims_for_b: 1 }
+        ? {
+          enabled: true,
+          max_candidates: opts.maxScreeningCandidates ?? selectedPaperProfile.evidenceBudget.maxCandidates,
+          min_candidates_per_taxonomy_cell: 3,
+          max_evidence_sources: opts.maxEvidenceSources ?? selectedPaperProfile.evidenceBudget.maxEvidenceSources,
+          min_supported_claims_for_a: 2, min_supported_claims_for_b: 1,
+        }
         : { enabled: false, max_candidates: 80, min_candidates_per_taxonomy_cell: 3, max_evidence_sources: 24, min_supported_claims_for_a: 2, min_supported_claims_for_b: 1 },
       expansion: { max_queries_per_run: 6, target_candidates: 120, provider_timeout_seconds: 20 },
       quality_control: mode.id === "auto_research_agentic"
-        ? selectedPaperProfile.qualityControl
-        : { max_improvement_rounds: 3, tracked_phrases: ["packet"], max_tracked_phrase_occurrences: -1, repeated_ngram_size: 5, max_repeated_ngram_occurrences: -1 },
+        ? { ...selectedPaperProfile.qualityControl, ...(opts.improvementMaxRounds !== undefined ? { max_improvement_rounds: opts.improvementMaxRounds } : {}) }
+        : { max_improvement_rounds: opts.improvementMaxRounds ?? 3, tracked_phrases: ["packet"], max_tracked_phrase_occurrences: -1, repeated_ngram_size: 5, max_repeated_ngram_occurrences: -1 },
       outline_review: mode.id === "auto_research_agentic"
-        ? { enabled: true, max_rounds: 2, approval_mode: "auto" }
-        : { enabled: false, max_rounds: 2, approval_mode: "auto" },
-      verification: { max_sources: isResearchMode ? selectedPaperProfile.researchBudget.verificationMaxSources : 30 },
+        ? { enabled: true, max_rounds: opts.outlineReviewMaxRounds ?? 2, approval_mode: opts.outlineApprovalMode ?? "auto" }
+        : { enabled: false, max_rounds: opts.outlineReviewMaxRounds ?? 2, approval_mode: opts.outlineApprovalMode ?? "auto" },
+      verification: { max_sources: opts.verificationMaxSources ?? (isResearchMode ? selectedPaperProfile.researchBudget.verificationMaxSources : 30) },
       corpus_gates: mode.id === "auto_research_agentic"
         ? selectedPaperProfile.corpusGates
         : { min_candidates: 40, min_sources_per_taxonomy_cell: 1, min_core_sources: 6, min_recent_ratio: 0.1, min_source_type_diversity: 1, min_landmark_coverage_ratio: 0, min_landmark_citation_coverage_ratio: 0, max_landmark_candidates: 20 },
@@ -245,7 +302,11 @@ export async function buildProjectConfigDocument(opts: ScaffoldOptions): Promise
       // Literature-driven empirical papers share literature evidence defaults,
       // but their length is governed by the explicit manuscript target because
       // methods/results density differs materially from a survey.
-      ...(mode.id === "auto_research_agentic" && opts.researchPaperKind !== "empirical" && selectedPaperProfile.minPages ? { min_pages: selectedPaperProfile.minPages } : {}),
+      ...(opts.publication?.minPages !== undefined
+        ? { min_pages: opts.publication.minPages }
+        : mode.id === "auto_research_agentic" && opts.researchPaperKind !== "empirical" && selectedPaperProfile.minPages
+          ? { min_pages: selectedPaperProfile.minPages }
+          : {}),
       ...(opts.publication?.pageLimit ? { page_limit: opts.publication.pageLimit } : {}),
       required_sections: opts.publication?.requiredSections ?? [],
       ...(opts.publication?.templateDir ? { template_dir: opts.publication.templateDir } : {}),
@@ -276,7 +337,13 @@ export async function buildProjectConfigDocument(opts: ScaffoldOptions): Promise
       backends: { nanobanana: { enabled: mode.id === "auto_research_agentic", budget_usd: 2.0, requires_approval: true } },
     },
     ...(opts.runLimits ? { run_limits: opts.runLimits } : {}),
-    execution: isResearchMode ? FLAGSHIP_EXECUTION_CONFIG : { stage_overrides: {} },
+    // Mirrors the compiler's own guard for the outline-review stages
+    // (agentic mode, screening enabled, and a provider that is not the seed
+    // rehearsal). An override for a stage this configuration cannot compile
+    // is rejected at compile time, so it must not be written here.
+    execution: isResearchMode
+      ? flagshipExecutionConfig(mode.id === "auto_research_agentic" && researchProvider !== "seed")
+      : { stage_overrides: {} },
     review: {
       cadence: opts.reviewCadence ?? "manual",
       time: opts.reviewTime ?? "08:00",
@@ -376,7 +443,7 @@ export async function scaffoldWorkspace(opts: ScaffoldOptions): Promise<string[]
   // truth that loses those pins on the next regeneration.
   const briefDriven = isResearchMode && opts.researchPaperKind !== "empirical";
   if (briefDriven) {
-    await writeBrief(targetDir, briefFromScaffoldOptions(opts));
+    await writeBrief(targetDir, await briefFromScaffoldOptions(opts));
     created.push("project-brief.yaml");
   }
   await writeGenerated(targetDir, GENERATED_FILES.find((file) => file.path === "longwrite.yaml")!, stringifyYaml(longwriteConfig));

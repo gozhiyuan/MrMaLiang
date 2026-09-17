@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { EffectiveConfig } from "../lib/brief/plan.js";
 
 /**
  * Two read-only commands that never spend anything.
@@ -13,14 +14,10 @@ import path from "node:path";
 
 export async function runPlan(workspaceDir: string): Promise<void> {
   const resolved = path.resolve(workspaceDir);
-  const [{ loadBrief }, { compileBrief }, { renderPlanSummary }] = await Promise.all([
-    import("../lib/brief/sync.js"),
-    import("../lib/brief/compile.js"),
-    import("../lib/brief/plan.js"),
-  ]);
-  const brief = await loadBrief(resolved);
-  const compiled = compileBrief(brief);
-  const summary = await renderPlanSummary(resolved, brief, compiled);
+  const { compileBriefBodies } = await import("../lib/brief/sync.js");
+  // Through the same path `sync` takes, so the preview is the compiled
+  // configuration rather than a second rendering of the brief's intent.
+  const { plan: summary } = await compileBriefBodies(resolved);
   process.stdout.write(`${summary.lines.join("\n")}\n`);
   // A missing local prerequisite is a real blocker, and a caller scripting
   // this should be able to tell without parsing prose.
@@ -50,6 +47,7 @@ export async function checkWorkspace(workspaceDir: string): Promise<CheckResult>
     { loadBrief, hasBrief, compileBriefBodies },
     { applyAdvancedOverrides, compileBrief },
     { renderPlanSummary },
+    { findBudgetViolations },
     { buildProjectConfigDocument },
     { compileOptionsFor },
     { loadMode },
@@ -61,6 +59,7 @@ export async function checkWorkspace(workspaceDir: string): Promise<CheckResult>
     import("../lib/brief/sync.js"),
     import("../lib/brief/compile.js"),
     import("../lib/brief/plan.js"),
+    import("../lib/brief/budget-guard.js"),
     import("../lib/scaffold.js"),
     import("../lib/sync.js"),
     import("../lib/modes.js"),
@@ -82,11 +81,13 @@ export async function checkWorkspace(workspaceDir: string): Promise<CheckResult>
       // configuration that `sync` then refuses — the worst possible split,
       // because the free command would bless what the real one rejects.
       const document = await buildProjectConfigDocument({ ...compiled.scaffold, mode, targetDir: resolved });
-      manifestSource = LongWriteProjectConfig.parse(
-        applyAdvancedOverrides(document, brief.advanced),
-      ) as unknown as Record<string, unknown>;
+      const merged = LongWriteProjectConfig.parse(applyAdvancedOverrides(document, brief.advanced));
+      manifestSource = merged as unknown as Record<string, unknown>;
       for (const item of compiled.unsupported) problems.push(`Not supported as asked: ${item}`);
-      const summary = await renderPlanSummary(resolved, brief, compiled);
+      // The same post-merge ceiling check `sync` performs, so `check` cannot
+      // bless a brief that `sync` will refuse.
+      problems.push(...findBudgetViolations(brief, manifestSource));
+      const summary = await renderPlanSummary(resolved, brief, compiled, merged as unknown as EffectiveConfig);
       for (const item of summary.missingPrerequisites) problems.push(item);
       notes.push(`Brief compiles to paper profile ${compiled.paperProfileId} at effort "${brief.effort}".`);
     } catch (error) {

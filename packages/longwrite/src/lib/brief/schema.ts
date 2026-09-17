@@ -46,7 +46,12 @@ const Materials = z.object({
 
 const Length = z.object({
   target_words: z.number().int().min(500).max(200_000).optional(),
+  /** A floor the manuscript must reach. */
   min_pages: z.number().int().min(1).max(200).optional(),
+  /** A ceiling it must not exceed, e.g. a venue's page limit. Separate from
+   *  min_pages on purpose: they are opposite constraints, and mapping a
+   *  minimum onto a limit turned "at least ten pages" into "at most ten". */
+  max_pages: z.number().int().min(1).max(200).optional(),
   formats: z.array(z.enum(OUTPUT_FORMATS)).min(1).max(2).default(["markdown"]),
 }).strict().default({ formats: ["markdown"] });
 
@@ -79,6 +84,17 @@ export const PaperBrief = z.object({
   research_question: z.string().min(3).max(2_000).optional(),
 
   kind: z.enum(["survey", "empirical"]).default("survey"),
+
+  /**
+   * Where the literature comes from.
+   *
+   * A first-class field rather than an advanced override, because it decides
+   * whether the run is real: `seed` builds the corpus from fixtures for an
+   * offline rehearsal and compiles a materially different workflow (no
+   * outline review, no evidence certification chain). Someone reading the
+   * brief has to be able to see that they are rehearsing.
+   */
+  provider: z.enum(["seed", "arxiv", "semantic_scholar", "dblp", "crossref", "openalex", "multi"]).default("multi"),
 
   scope: z.object({
     include: z.array(z.string().min(2).max(200)).max(30).default([]),
