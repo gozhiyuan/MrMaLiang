@@ -6,6 +6,7 @@ import { PaperBrief, BRIEF_PATH } from "../src/lib/brief/schema.js";
 import { applyAdvancedOverrides, applyDerivedDefaults, compileBrief } from "../src/lib/brief/compile.js";
 import { findBudgetViolations } from "../src/lib/brief/budget-guard.js";
 import { briefFromScaffoldOptions } from "../src/lib/brief/from-init.js";
+import { assertWorkspaceSynchronized } from "../src/commands/run.js";
 import { compileBriefBodies, loadBrief, writeBrief } from "../src/lib/brief/sync.js";
 import { buildProjectConfigDocument, type ScaffoldOptions } from "../src/lib/scaffold.js";
 import { LongWriteProjectConfig } from "../src/lib/project-config.js";
@@ -251,6 +252,31 @@ describe("init to brief round trip", () => {
     expect(after.research.query_budget).toBe(7);
     expect(after).toEqual(before);
     await expect(fs.access(path.join(dir, BRIEF_PATH))).resolves.toBeUndefined();
+  });
+
+  it("is synchronized before its first public run", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "longwrite-fresh-init-"));
+    dirs.push(dir);
+    await runInit(dir, {
+      mode: "auto_research_agentic", topic: "Fresh workspace synchronization",
+      researchProvider: "seed", researchPaperProfile: "flagship_short_paper",
+      researchWorkflowProfile: "fast", targetLengthWords: "1200",
+      maxUnitMinutes: "5", maxActiveRunMinutes: "30",
+    });
+
+    // A seed workspace remains ineligible as a *live* paper, but its derived
+    // files must already match the brief so the supported public dry-run path
+    // is not rejected before the engine starts.
+    await expect(assertWorkspaceSynchronized(dir)).resolves.toBeUndefined();
+
+    const manifest = (await import("yaml")).parse(await fs.readFile(path.join(dir, "malaclaw.yaml"), "utf-8")) as {
+      workflow: { stages: Array<{ id: string; enabled?: boolean; disabled_reason?: string }>; external_inputs?: string[] };
+    };
+    expect(manifest.workflow.stages.find((stage) => stage.id === "intake")).toMatchObject({
+      enabled: false,
+      disabled_reason: expect.stringContaining("brief-driven"),
+    });
+    expect(manifest.workflow).toMatchObject({ external_inputs: ["project_brief.md"] });
   });
 
   it("lets an edited brief replace derived initialization defaults", async () => {

@@ -45,6 +45,9 @@ export type CompileExecutionDefaults = {
 };
 
 export type CompileResearchPolicy = {
+  /** Survey workspaces receive project_brief.md from the canonical YAML brief
+   * and must not run the legacy intake writer over that generated input. */
+  briefDriven?: boolean;
   workflowProfile?: ResearchWorkflowProfile;
   targetCandidates: number;
   queryBudget: number;

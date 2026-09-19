@@ -50,6 +50,9 @@ export type CompileExecutionDefaults = {
 };
 
 export type CompileResearchPolicy = {
+  /** Survey workspaces obtain their brief from project-brief.yaml.  The
+   * generated Markdown document is an input, not a model-owned draft. */
+  briefDriven?: boolean;
   workflowProfile?: ResearchWorkflowProfile;
   targetCandidates: number;
   queryBudget: number;

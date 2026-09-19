@@ -458,6 +458,7 @@ export async function scaffoldWorkspace(opts: ScaffoldOptions): Promise<string[]
     runLimits: opts.runLimits,
     stageOverrides: {},
     researchPolicy: {
+      briefDriven,
       workflowProfile,
       targetCandidates: opts.researchTargetCandidates ?? defaultResearchCandidates,
       queryBudget: opts.researchQueryBudget ?? defaultResearchQueryBudget,
@@ -494,6 +495,23 @@ export async function scaffoldWorkspace(opts: ScaffoldOptions): Promise<string[]
   created.push(...await writeEvidenceSchemas(targetDir));
   await writeGenerated(targetDir, GENERATED_FILES.find((file) => file.path === "malaclaw.yaml")!, manifestToYaml(manifest));
   created.push("malaclaw.yaml");
+
+  // A brief-driven workspace must be synchronized the moment it is created.
+  // The direct scaffold above is useful for non-brief projects, but it cannot
+  // be allowed to become a second compiler for survey projects: the brief
+  // compiler adds derived limits, execution defaults, and the final manifest
+  // shape.  Before this reconciliation, a brand-new `maliang init` workspace
+  // could fail its first `maliang run` with an "unsynchronized" error even
+  // though its author had changed nothing.  Reuse the same all-or-nothing
+  // publication path as the public `maliang sync` command so the first run
+  // executes exactly what the brief describes.
+  if (briefDriven) {
+    const { syncWorkspace } = await import("./sync.js");
+    const result = await syncWorkspace(targetDir);
+    if (result.conflicts.length > 0) {
+      throw new Error(`New brief-driven workspace could not be synchronized: ${result.conflicts.map((item) => item.path).join(", ")}`);
+    }
+  }
 
   // Compile LongWrite-owned role profiles into roles/<id>.md — MalaClaw injects these
   // into every stage prompt for the matching owner, so owners are real

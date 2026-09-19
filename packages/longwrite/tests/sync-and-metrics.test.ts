@@ -132,9 +132,13 @@ describe("run_limits compile-through", () => {
       const config = parse(await fs.readFile(path.join(ws, "longwrite.yaml"), "utf-8"));
       expect(config.run_limits.max_recorded_tokens).toBe(100_000);
       const manifest = parse(await fs.readFile(path.join(ws, "malaclaw.yaml"), "utf-8"));
-      expect(manifest.workflow.run_limits).toEqual({
+      // A brief-driven initialization states every effective ceiling.  The
+      // caller's two explicit limits are preserved, while the omitted active
+      // time ceiling is safely derived from its effort preset.
+      expect(manifest.workflow.run_limits).toMatchObject({
         max_recorded_tokens: 100_000, max_unit_minutes: 10, on_limit: "pause",
       });
+      expect(manifest.workflow.run_limits.max_active_run_minutes).toBeGreaterThan(0);
 
       // Durable: sync regenerates malaclaw.yaml FROM longwrite.yaml.
       await syncWorkspace(ws);

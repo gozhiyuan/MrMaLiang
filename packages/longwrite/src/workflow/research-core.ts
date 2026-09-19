@@ -37,6 +37,17 @@ export function withResearchScriptStages(
   const workflow = structuredClone(mode.workflow) as Workflow;
   if (!topic || !isResearchMode(mode)) return workflow;
 
+  // `project_brief.md` is present before the flow starts in a brief-driven
+  // survey.  Declare that explicitly rather than pretending the disabled
+  // legacy intake stage can still produce it: MalaClaw then validates the
+  // real dataflow and materializes the document as a normal worker input.
+  if (policy?.briefDriven === true) {
+    const external = Array.isArray(workflow.external_inputs)
+      ? workflow.external_inputs as string[]
+      : [];
+    workflow.external_inputs = [...new Set([...external, "project_brief.md"])].sort();
+  }
+
   const mapStage = (stage: StageRecord, insideLoop = false): StageRecord => {
     if (String(stage.type) === "loop" && Array.isArray(stage.stages)) {
       return {
@@ -66,6 +77,20 @@ export function withResearchScriptStages(
           ...((stage.validator_commands as Array<Record<string, unknown>> | undefined) ?? []),
           longwriteCommand(["validate", "landmarks", "."]),
         ],
+      };
+    }
+    // `project_brief.md` is derived from the author-owned YAML brief in a
+    // survey workspace.  Running the legacy intake writer would overwrite
+    // that generated input, invalidating its provenance and causing every
+    // subsequent public `maliang run` to refuse an otherwise valid resume as
+    // unsynchronized.  The document already exists before the flow starts;
+    // skip the obsolete producer but retain it for non-brief compatibility.
+    if (String(stage.id) === "intake" && policy?.briefDriven === true) {
+      return {
+        ...stage,
+        enabled: false,
+        skippable: true,
+        disabled_reason: "brief-driven workspace supplies project_brief.md from project-brief.yaml",
       };
     }
     if (String(stage.id) === "recall") {

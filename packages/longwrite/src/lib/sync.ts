@@ -83,6 +83,9 @@ export async function compileOptionsFor(
     },
     stageOverrides: config.execution.stage_overrides,
     researchPolicy: {
+      // Survey workspaces are brief-driven by the public initializer.  The
+      // generated Markdown brief must remain a stable input across resumes.
+      briefDriven: config.research.paper_kind === "survey",
       workflowProfile: config.research.workflow_profile,
       targetCandidates: config.research.target_candidates,
       queryBudget: config.research.query_budget,
