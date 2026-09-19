@@ -380,6 +380,77 @@ export const OPERATIONS_WITHOUT_EXTRA_EFFECTS: readonly string[] = [
   "validate visual-review",
 ];
 
+/**
+ * Transitive read/write audit for the deliberately-empty half of the
+ * operation registry.
+ *
+ * `OPERATIONS_WITHOUT_EXTRA_EFFECTS` does **not** mean an operation has no
+ * effects. It means that its complete effect surface is supplied by the
+ * stage declaration itself, rather than needing an additional operation-wide
+ * envelope.  This table records the concrete boundary reviewed for every
+ * such operation.  The companion contract test compiles the real live
+ * topology and checks every variant against these anchors using MalaClaw's
+ * own envelope matcher.
+ *
+ * Keeping this separate from `OPERATION_CONTRACTS` matters: putting these
+ * paths into that registry would make every operation own a union of outputs
+ * which some variants intentionally never produce; leaving only a string
+ * list made the conclusion impossible to inspect or regression-test.
+ */
+export type TransitiveOperationAudit = {
+  /** Command entry point inspected, relative to the LongWrite package. */
+  readonly implementation: string;
+  /** Inputs that are required across every compiled variant. */
+  readonly reads: readonly string[];
+  /** Concrete outputs the stage's own declaration must permit. */
+  readonly writes: readonly string[];
+};
+
+export const TRANSITIVE_OPERATION_AUDIT: Readonly<Record<string, TransitiveOperationAudit>> = {
+  "evidence audit": { implementation: "commands/evidence.ts#runEvidenceAudit", reads: ["evidence/citation-ledger.jsonl"], writes: ["reports/evidence-audit.json", "reports/evidence-audit.md"] },
+  "metrics acquire": { implementation: "commands/metrics.ts#runMetricsAcquire", reads: ["longwrite.yaml"], writes: ["reports/measurements.json"] },
+  "metrics evaluate": { implementation: "commands/metrics.ts#runMetricsEvaluate", reads: ["longwrite.yaml"], writes: ["reports/measurements.json"] },
+  "research assert-evidence-sufficiency": { implementation: "commands/research.ts#runResearchAssertEvidenceSufficiency", reads: ["evidence/active-validated-source-evidence.json"], writes: ["reports/evidence-sufficiency.md"] },
+  "research assess": { implementation: "commands/research.ts#runResearchAssess", reads: ["sources/classified_sources.jsonl"], writes: ["reports/research-assessment.json", "reports/research-assessment.md"] },
+  "research assess-final-release-progress": { implementation: "commands/research.ts#runResearchAssessFinalReleaseProgress", reads: ["reports/final-release-baseline.json", "reports/release-gates.json"], writes: ["reports/final-release-progress.json", "reports/action-acceptance.json"] },
+  "research assess-reachability": { implementation: "commands/research.ts#runResearchAssessReachability", reads: ["sources/**", "outline.json"], writes: ["reports/reachability-verdict.json"] },
+  "research certify-source-evidence": { implementation: "commands/research.ts#runResearchCertifySourceEvidence", reads: ["evidence/source-packets.json", "sources/semantic-screening.json"], writes: ["evidence/validated-source-evidence.json", "reports/source-evidence-certification.json"] },
+  "research citation-repair-packet": { implementation: "commands/research.ts#runResearchCitationRepairPacket", reads: ["evidence/citation-ledger.jsonl", "chapters/*.md"], writes: ["reviews/citation-repair-packet.json"] },
+  "research cited-source-upgrade-packet": { implementation: "commands/research.ts#runResearchCitedSourceUpgradePacket", reads: ["sources/classified_sources.jsonl", "chapters/*.md"], writes: ["reviews/cited-source-upgrade-packet.json"] },
+  "research classify": { implementation: "commands/research.ts#runResearchClassify", reads: ["sources/scored_sources.jsonl"], writes: ["sources/classified_sources.jsonl", "sources/bibliography.bib"] },
+  "research comparison-registry": { implementation: "commands/research.ts#runResearchComparisonRegistry", reads: ["evidence/validated-source-evidence.json"], writes: ["evidence/comparison-dimensions.json"] },
+  "research dispatch-metrics": { implementation: "commands/research.ts#runResearchDispatchMetrics", reads: ["reports/action-dispatch-research.json", "reports/metrics.json"], writes: ["reports/metrics.json"] },
+  "research enrich": { implementation: "commands/research.ts#runResearchEnrich", reads: ["sources/deduped_sources.jsonl"], writes: ["sources/metadata-upgrades.jsonl", "reports/metadata-enrichment.md"] },
+  "research final-release-baseline": { implementation: "commands/research.ts#runResearchFinalReleaseBaseline", reads: ["reports/evidence-audit.json", "reports/release-gates.json"], writes: ["reports/final-release-baseline.json"] },
+  "research gate-reachability": { implementation: "commands/research.ts#runResearchGateReachability", reads: ["sources/classified_sources.jsonl", "outline.json"], writes: ["reports/gate-reachability.json", "reports/gate-reachability.md"] },
+  "research reconcile-identities": { implementation: "commands/research.ts#runResearchReconcileIdentities", reads: ["sources/classified_sources.jsonl"], writes: ["sources/source-identities.jsonl", "reports/source-identities.md"] },
+  "research repair-citation-plan": { implementation: "commands/research.ts#runResearchRepairCitationPlan", reads: ["sources/classified_sources.jsonl", "outline.json"], writes: ["sources/citation_plan.jsonl"] },
+  "research repair-corpus-recovery-plan": { implementation: "commands/research.ts#runResearchRepairCorpusRecoveryPlan", reads: ["reports/corpus-gates.json", "fulltext/manifest.json"], writes: ["reports/corpus-recovery-plan.json"] },
+  "research repair-semantic-screen": { implementation: "commands/research.ts#runResearchRepairSemanticScreen", reads: ["sources/semantic-screening-candidates.json"], writes: ["sources/semantic-screening.json", "reports/semantic-screen-repair.md"] },
+  "research repair-source-evidence": { implementation: "commands/research.ts#runResearchRepairSourceEvidence", reads: ["sources/source-evidence-candidates.json", "evidence/chunks.jsonl"], writes: ["evidence/source-packets.json", "reports/source-evidence-repair.md"] },
+  "research score": { implementation: "commands/research.ts#runResearchScore", reads: ["sources/deduped_sources.jsonl"], writes: ["sources/scored_sources.jsonl"] },
+  "research snowball": { implementation: "commands/research.ts#runResearchSnowball", reads: ["sources/deduped_sources.jsonl"], writes: ["sources/snowball_results.jsonl", "reports/snowball.md"] },
+  "research venue-upgrade": { implementation: "commands/research.ts#runResearchVenueUpgrade", reads: ["sources/deduped_sources.jsonl"], writes: ["sources/venue-upgrades.jsonl", "reports/venue-upgrade.md"] },
+  "review assess-disagreement": { implementation: "lib/ops/adjudication.ts#assessReviewDisagreement", reads: ["reviews/scorecard.json", "reports/metrics.json"], writes: ["reports/review-disagreement.json"] },
+  "review claims": { implementation: "lib/ops/claim-gate.ts#scoreClaimGate", reads: ["reviews/claim-judgments.jsonl", "reports/metrics.json"], writes: ["reports/claim-gate.md"] },
+  "review diagnose-objective": { implementation: "commands/research.ts#runReviewDiagnoseObjective", reads: ["repair/**", ".malaclaw/flow/engine-snapshot/observations.json"], writes: ["repair/diagnosis-packet.json"] },
+  "review outline-approval": { implementation: "lib/ops/outline-review.ts#writeOutlineApprovalBrief", reads: ["outline.json", "reports/outline-readiness.md"], writes: ["reports/outline-approval.md"] },
+  "review repair-artifact-plan": { implementation: "lib/ops/artifact-plan.ts#repairAgenticArtifactPlan", reads: ["outline.json", "evidence/coverage.json"], writes: ["reviews/artifact-plan.json", "reports/artifact-plan-repair.md"] },
+  "review repair-claims": { implementation: "lib/ops/claim-gate.ts#repairClaimJudgments", reads: ["chapters/*.md", "evidence/citation-ledger.jsonl"], writes: ["reviews/claim-judgments.jsonl", "reports/claim-judgment-repair.md"] },
+  "review repair-outline-review": { implementation: "lib/ops/outline-review.ts#repairOutlineReview", reads: ["outline.json", "reports/survey-contract.md"], writes: ["reviews/outline-review.json", "reports/outline-review-repair.md"] },
+  "review score-outline-readiness": { implementation: "lib/ops/outline-review.ts#scoreOutlineReadiness", reads: ["reviews/outline-review.json", "reports/survey-contract.json"], writes: ["reports/outline-readiness.md", "reports/metrics.json"] },
+  "review split-action-plan": { implementation: "lib/ops/action-plan.ts#splitAgenticActionPlan", reads: ["reviews/action-plan.json"], writes: ["reviews/research-action-plan.json", "reviews/outline-action-plan.json", "reviews/revision-action-plan.json"] },
+  "review structure": { implementation: "lib/ops/structure-audit.ts#auditSurveyStructure", reads: ["outline.json"], writes: ["reports/structure-audit.json", "reports/structure-audit.md"] },
+  "review validate-adjudication": { implementation: "lib/ops/adjudication.ts#validateAdjudication", reads: ["reviews/scorecard.json", "reports/review-disagreement.json"], writes: ["reviews/adjudication/review_score.json"] },
+  "review validate-diagnosis": { implementation: "commands/research.ts#runReviewValidateDiagnosis", reads: ["repair/diagnosis-packet.json"], writes: ["reviews/diagnosis.json"] },
+  "review validate-outline-reopen": { implementation: "lib/ops/outline-review.ts#validateOutlineReopen", reads: ["reviews/action-plan.json", "reports/survey-contract.json"], writes: ["reports/outline-reopen.md"] },
+  "validate figures": { implementation: "commands/validate.ts#runValidateFigures", reads: ["figures/**", "paper/**"], writes: ["reports/figures-build.md"] },
+  "validate landmarks": { implementation: "commands/validate.ts#runValidateLandmarks", reads: ["project_brief.md"], writes: ["research/landmark-candidates.json"] },
+  "validate latex": { implementation: "commands/validate.ts#runValidateLatex", reads: ["paper/**", "chapters/**"], writes: ["reports/latex-build.md"] },
+  "validate search-plan": { implementation: "commands/validate.ts#runValidateSearchPlan", reads: ["research/landmark-candidates.json"], writes: ["sources/search-plan.json"] },
+  "validate visual-review": { implementation: "commands/validate.ts#runValidateVisualReview", reads: ["build/manuscript.pdf", "reports/visual-render-manifest.json"], writes: ["reviews/visual-qa.json", "reviews/visual-qa.md"] },
+};
+
 /** The subcommand path an invocation names, e.g. `evidence index`. Values —
  *  topics, limits, the `.` workspace argument — are not part of an
  *  operation's identity, and everything from the first flag on is a flag or a

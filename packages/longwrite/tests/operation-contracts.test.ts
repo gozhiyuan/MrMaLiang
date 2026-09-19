@@ -1,5 +1,8 @@
 import { describe, expect, it, beforeAll } from "vitest";
 import { matchesEnvelope } from "malaclaw/dist/lib/schema.js";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { compileModeToManifest } from "../src/lib/compiler.js";
 import { loadMode } from "../src/lib/modes.js";
 
@@ -51,6 +54,7 @@ function operationOf(stage: Stage): string | undefined {
 }
 
 let stages: Stage[];
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 beforeAll(async () => {
   const mode = await loadMode("auto_research_agentic");
@@ -77,6 +81,18 @@ function stage(id: string): Stage {
 /** Every compiled stage that runs one operation. */
 function running(operation: string): Stage[] {
   const found = stages.filter((item) => operationOf(item) === operation);
+  if (found.length === 0) throw new Error(`no compiled stage runs ${operation}`);
+  return found;
+}
+
+/** Includes post-stage validator commands.  They execute in the same isolated
+ * task workspace and therefore need the same read/write audit as a primary
+ * command, but are deliberately kept out of `running()` so the historical
+ * per-command tests below stay focused on their named primary operation. */
+function runningAny(operation: string): Stage[] {
+  const found = stages.filter((item) => operationOf(item) === operation
+    || ((item as { validator_commands?: Command[] }).validator_commands ?? [])
+      .some((command) => operationOf({ command }) === operation));
   if (found.length === 0) throw new Error(`no compiled stage runs ${operation}`);
   return found;
 }
@@ -360,5 +376,52 @@ describe("the contract registry cannot omit an operation silently", () => {
 
     expect(unaccounted, `these commands have neither a contract nor a reviewed exemption: ${unaccounted.join(", ")}`)
       .toEqual([]);
+  });
+});
+
+describe("transitive audit of the operations with no extra envelope", () => {
+  it("keeps all 42 reviewed operations, their variants, and their boundary anchors in sync", async () => {
+    const { OPERATIONS_WITHOUT_EXTRA_EFFECTS, TRANSITIVE_OPERATION_AUDIT } =
+      await import("../src/workflow/operation-contracts.js");
+
+    // This is deliberately not a mere list-membership test.  Each record is
+    // the implementation inspected, its required data inputs, and the
+    // artifacts it can create.  Check every compiled variant, including
+    // validators: a recovery or quality-loop variant must not receive a
+    // smaller task workspace merely because its stage id differs.
+    expect(Object.keys(TRANSITIVE_OPERATION_AUDIT).sort())
+      .toEqual([...OPERATIONS_WITHOUT_EXTRA_EFFECTS].sort());
+    expect(Object.keys(TRANSITIVE_OPERATION_AUDIT)).toHaveLength(42);
+
+    const permits = (patterns: readonly string[], concrete: string) =>
+      patterns.some((pattern) => pattern === concrete || matchesEnvelope(pattern, concrete));
+
+    for (const [operation, audit] of Object.entries(TRANSITIVE_OPERATION_AUDIT)) {
+      expect(audit.implementation, `${operation} must name the implementation inspected`).toMatch(/^(commands|lib)\/.+#/);
+      const [relativeSource, exportedSymbol] = audit.implementation.split("#") as [string, string];
+      const implementation = await fs.readFile(path.join(packageRoot, "src", relativeSource), "utf-8");
+      expect(implementation, `${operation} audit points at a real command implementation`)
+        .toContain(`function ${exportedSymbol}`);
+      const variants = runningAny(operation);
+      for (const item of variants) {
+        for (const read of audit.reads) {
+          expect(permits(item.reads ?? [], read),
+            `${item.id} (${operation}) omits audited transitive read ${read} from ${audit.implementation}`)
+            .toBe(true);
+        }
+        // Script stages that produce an observation declare it as `outputs`
+        // rather than an owned workspace mutation.  Either envelope is a
+        // valid permission, but a path in neither is a real task-boundary
+        // regression.
+        const outputPaths = (item as Stage & { outputs?: Array<string | { path: string }> }).outputs ?? [];
+        const writable = [...(item.owns ?? []), ...outputPaths.map((output) =>
+          typeof output === "string" ? output : output.path)];
+        for (const write of audit.writes) {
+          expect(permits(writable, write),
+            `${item.id} (${operation}) omits audited transitive write ${write} from ${audit.implementation}`)
+            .toBe(true);
+        }
+      }
+    }
   });
 });
