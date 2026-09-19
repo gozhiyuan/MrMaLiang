@@ -141,6 +141,29 @@ function chunkText(sourceId: string, citationKey: string, markdown: string): Evi
   return chunks;
 }
 
+/**
+ * Which full-text documents ingestion says it retrieved.
+ *
+ * The distinction between "nothing was ever ingested" and "what was ingested
+ * is not here" cannot be made from the fulltext directory alone, because both
+ * look like an empty directory. The manifest is the record of intent.
+ *
+ * A missing or malformed manifest yields an empty list: an unreadable record
+ * is not evidence that documents exist, and this must not turn a first run
+ * that has not ingested anything yet into a hard failure.
+ */
+async function recordedIngestedFulltext(workspaceDir: string): Promise<string[]> {
+  try {
+    const raw = await fs.readFile(path.join(workspaceDir, "fulltext", "manifest.json"), "utf-8");
+    const parsed = JSON.parse(raw) as { results?: Array<{ sourceId?: unknown; status?: unknown }> };
+    return (parsed.results ?? [])
+      .filter((result) => result.status === "ingested" && typeof result.sourceId === "string")
+      .map((result) => result.sourceId as string);
+  } catch {
+    return [];
+  }
+}
+
 async function sourceCatalog(workspaceDir: string): Promise<Map<string, ClassifiedSource>> {
   const sources = await readJsonl<ClassifiedSource>(workspaceDir, "sources/classified_sources.jsonl");
   return new Map(sources.map((source) => [source.id, source]));
@@ -159,8 +182,31 @@ export async function buildEvidenceIndex(workspaceDir: string, opts: {
   let entries: string[] = [];
   try {
     entries = (await fs.readdir(fulltextDir)).filter((entry) => entry.endsWith(".md")).sort();
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     entries = [];
+  }
+
+  // An empty index has two completely different causes, and this used to
+  // report both as success with zero chunks.
+  //
+  // If ingestion RECORDED documents that are not readable here, the corpus
+  // this stage was configured to index is missing — in practice because the
+  // stage never declared `fulltext/*.md`, so its task workspace contained the
+  // manifest and none of the bodies. Indexing nothing and returning success
+  // let allocation, gates and drafting proceed on evidence that does not
+  // exist.
+  //
+  // If the manifest records nothing ingested, an empty index is the truth,
+  // and it stays an ordinary result: the corpus recovery loop needs a
+  // reportable outcome to act on, not an exception.
+  const ingested = await recordedIngestedFulltext(workspaceDir);
+  if (ingested.length > 0 && entries.length === 0) {
+    throw new Error(
+      `${MANIFEST_PATH.replace("manifest.json", "")}: fulltext/manifest.json records ${ingested.length} ingested full-text document(s) ` +
+      `(${ingested.slice(0, 3).join(", ")}${ingested.length > 3 ? ", …" : ""}), but no fulltext/*.md body is readable in this workspace. ` +
+      "Indexing would silently produce zero evidence chunks. If this is an isolated task workspace, the stage must declare fulltext/*.md as a read.",
+    );
   }
 
   const chunks: EvidenceChunk[] = [];

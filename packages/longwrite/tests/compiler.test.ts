@@ -511,16 +511,17 @@ describe("compileModeToManifest", () => {
     expect(initialDraft.steps.find((step) => step.id === "draft")?.inputs).toEqual(expect.arrayContaining(["reviews/artifact-plan.json"]));
     const loop = workflow.stages.find((stage) => stage.id === "improve") as { stages: Array<Record<string, unknown>> };
     expect(loop.stages.slice(0, 4).map((stage) => stage.id)).toEqual(["final_release_baseline", "final_release_plan", "action_plan_split", "research_action_dispatch"]);
-    expect(loop.stages.slice(4, 15).map((stage) => stage.id)).toEqual([
+    expect(loop.stages.slice(4, 14).map((stage) => stage.id)).toEqual([
       "quality_dispatch_metrics", "quality_semantic_screen", "quality_fulltext_refresh",
       "quality_evidence_index_refresh", "quality_source_evidence_candidate_select", "quality_source_evidence_extract",
-      // Backfill restores earlier checkpoints; certification re-verifies them
-      // against the text now in the workspace, so it runs after the restore
-      // and before anything reads the history as settled.
-      "quality_backfill_validated_evidence_history", "quality_certify_source_evidence",
+      // No checkpoint backfill: recovering evidence from `.malaclaw/flow/
+      // checkpoints/**` needed artifact bodies a worker can never be given,
+      // and certification already carries every certified entry forward
+      // across rounds and re-verifies it against the current text and policy.
+      "quality_certify_source_evidence",
       "quality_finalize_evidence_depth", "quality_corpus_gates", "quality_allocate_evidence",
     ]);
-    expect(loop.stages.slice(15, 20).map((stage) => stage.id)).toEqual([
+    expect(loop.stages.slice(14, 19).map((stage) => stage.id)).toEqual([
       "outline_action_dispatch",
       "quality_outline_survey_contract", "quality_outline_structure_audit",
       "quality_outline_reopen_validate", "quality_reallocate_outline_evidence",
@@ -536,9 +537,10 @@ describe("compileModeToManifest", () => {
       .not.toContain("evidence/validated-source-evidence.json");
     expect(outputPaths(loop.stages.find((stage) => stage.id === "quality_certify_source_evidence")))
       .toContain("evidence/validated-source-evidence.json");
-    expect(loop.stages.find((stage) => stage.id === "quality_backfill_validated_evidence_history")?.command).toMatchObject({
-      args: expect.arrayContaining(["research", "backfill-validated-evidence-history", "."]),
-    });
+    // The backfill command remains an operator tool on a canonical workspace;
+    // it is no longer scheduled as an isolated stage, because it cannot read
+    // checkpoints from inside a task workspace.
+    expect(loop.stages.find((stage) => stage.id === "quality_backfill_validated_evidence_history")).toBeUndefined();
     expect(loop.stages.find((stage) => stage.id === "final_release_plan")?.command).toMatchObject({
       args: expect.arrayContaining(["research", "generate-final-release-plan", "."]),
     });

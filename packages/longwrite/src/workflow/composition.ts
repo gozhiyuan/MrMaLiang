@@ -5,6 +5,7 @@ import { verifierIds } from "../lib/registry/verifiers.js";
 import { renderPlannerInstructions } from "../lib/registry/render.js";
 import { metricDefinition, metricsOfTier } from "../lib/registry/metrics.js";
 import { metricId } from "../lib/registry/ids.js";
+import { mergedStateReads, stageOperationContract } from "./operation-contracts.js";
 import { action, agentStage, foreachStage, loopStage, scriptStage } from "malaclaw/sdk";
 import path from "node:path";
 import type { LongWriteModeDef } from "../lib/mode-schema.js";
@@ -1121,18 +1122,23 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
         ...evidenceDomainInstructions,
       ],
     }),
-    scriptStage({
-      id: "quality_backfill_validated_evidence_history",
-      title: "Retain validated evidence from earlier successful recovery rounds",
-      owner: "source-curator",
-      inputs: ["evidence/validated-source-evidence.json"],
-      optional_inputs: [".malaclaw/flow/checkpoints/**/evidence/source-packets.json", ".malaclaw/flow/checkpoints/**/sources/semantic-screening.json"],
-      outputs: ["evidence/validated-source-evidence.json", "reports/validated-evidence-history-backfill.md"], validators: ["required_output_exists"], runtime: "script",
-      command: longwriteCommand(["research", "backfill-validated-evidence-history", "."]),
-    }),
-    // Backfill restores entries from earlier checkpoints; certification is
-    // what re-verifies them against the text that is actually in the
-    // workspace now, so it must run after the restore, not before it.
+    // Checkpoint backfill is deliberately NOT scheduled here.
+    //
+    // It recovered earlier rounds' evidence by reading artifact bodies stored
+    // inside `.malaclaw/flow/checkpoints/**`. That directory is excluded from
+    // materialization before declared reads are matched, so the stage threw
+    // "No flow checkpoints are available" on a workspace that had them — and
+    // the only ways to make it work are to hand a worker engine state or to
+    // teach the engine what `evidence/source-packets.json` means. Neither is
+    // acceptable: the first dissolves the isolation boundary, the second puts
+    // manuscript vocabulary in the runtime.
+    //
+    // Nothing is lost. Certification is the durable record: it carries every
+    // certified entry forward across rounds, refuses to restart from zero on
+    // a malformed history, and re-verifies what it carries against the text
+    // and policy in force now. `longwrite research backfill-validated-
+    // evidence-history` remains available to an operator on a canonical
+    // workspace for the one case this served — a history file lost outright.
     certifySourceEvidenceStage({ prefix: "quality_" }),
     finalizeEvidenceDepthStage({ prefix: "quality_" }, {
       title: "Finalize refreshed citation depth from source evidence",
@@ -1496,7 +1502,11 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
       kind: "mutation",
       owns: ["repair/**"],
       writes: ["repair/diagnosis-packet.json"],
-      reads: [configRead, "repair/**", "reviews/**", "reports/**", ".malaclaw/observations/**"],
+      // The engine's published observation snapshot, NOT the observation
+      // store. `.malaclaw` is excluded from materialization before declared
+      // reads are matched, so declaring the store named zero files and
+      // diagnosis silently assembled an empty measured history.
+      reads: [configRead, "repair/**", "reviews/**", "reports/**", ".malaclaw/flow/engine-snapshot/observations.json"],
       outputs: ["repair/diagnosis-packet.json"],
       validators: ["required_output_exists"],
       runtime: "script",
@@ -2147,6 +2157,41 @@ function applyStageOverrides(
   return next;
 }
 
+/**
+ * Widen a hand-authored envelope by its own normalization backups.
+ *
+ * Owning a path is an allowance, not an obligation: a stage whose validator
+ * never normalizes simply never writes one. Declaring it costs nothing and
+ * removes a whole class of "the repair worked and the commit threw it away".
+ */
+function withNormalizationBackups(stage: Record<string, unknown>): Record<string, unknown> {
+  const owns = Array.isArray(stage.owns) ? stage.owns.filter((v): v is string => typeof v === "string") : [];
+  const backups = normalizationBackupPaths(stage, owns);
+  if (backups.length === 0) return stage;
+  const writes = Array.isArray(stage.writes) ? stage.writes.filter((v): v is string => typeof v === "string") : [];
+  return {
+    ...stage,
+    owns: [...new Set([...owns, ...backups])].sort(),
+    ...(writes.length > 0 ? { writes: [...new Set([...writes, ...backups])].sort() } : {}),
+  };
+}
+
+/**
+ * Backup paths a stage's repair validator may write beside its outputs.
+ *
+ * Only for units that actually run a validator command — a stage with no
+ * repair pass never normalizes anything, and widening its envelope for a
+ * file it cannot produce would weaken the isolation check for no reason.
+ */
+function normalizationBackupPaths(stage: Record<string, unknown>, outputs: string[]): string[] {
+  const validators = stage.validator_commands;
+  if (!Array.isArray(validators) || validators.length === 0) return [];
+  return outputs
+    .filter((output) => !output.includes("*") && !output.includes("{{"))
+    .filter((output) => /\.(json|jsonl|md)$/.test(output))
+    .flatMap((output) => [`${output}.pre-normalization.md`, `${output}.pre-normalization.json`]);
+}
+
 /** Complete the declared-effects migration at the only authoritative boundary:
  * the compiler that emits the executable MalaClaw IR.  Mode files describe
  * stage intent and outputs; this pass makes that intent an isolation envelope
@@ -2165,7 +2210,12 @@ function declareProductionEffects(workflow: Record<string, unknown>): Record<str
       return { ...stage, steps: stage.steps.map((step) => envelope(step as Record<string, unknown>)) };
     }
     // Dispatch is kernel-owned orchestration, not a workspace mutation.
-    if (String(stage.type) === "action_dispatch" || stage.kind !== undefined) return stage;
+    if (String(stage.type) === "action_dispatch") return stage;
+    // A stage with a hand-authored envelope keeps it — that narrowness is
+    // audited — but it still needs room for a backup its own repair
+    // validator may write beside an artifact it already owns. Derived from
+    // that envelope, so this cannot reach a path the stage did not have.
+    if (stage.kind !== undefined) return withNormalizationBackups(stage);
     // An output may be a bare path or `{ path, schema_ref }`. Both are real
     // writes, so both must enter the isolation envelope: filtering the object
     // form out would leave a schema-contracted artifact undeclared, and the
@@ -2185,30 +2235,31 @@ function declareProductionEffects(workflow: Record<string, unknown>): Record<str
       stage = { ...stage, outputs: [...new Set([...outputs, ...buildReports])] };
       outputs.push(...buildReports.filter((report) => !outputs.includes(report)));
     }
+    // What the COMMANDS this stage runs actually touch.
+    //
+    // Derived from the operation, not the stage id. The same command is
+    // scheduled under an initial id, a corpus-recovery id, a quality-refresh
+    // id and a final-release id; substring rules over those names gave each
+    // variant a different envelope, and silently gave none at all to a
+    // variant whose name did not contain the expected fragment.
+    const contract = stageOperationContract(stage);
     const owns = [...new Set([
       ...outputs,
-      ...(id.includes("fulltext") ? ["fulltext/**", "sources/documents/**"] : []),
-      ...(id.includes("allocate_evidence") ? ["evidence/**"] : []),
-      // A manuscript build first consolidates citation provenance, then emits
-      // several generated figure/LaTeX surfaces beyond its validator-facing
-      // output list. All belong to the same atomic build transaction.
-      ...(["build", "initial_build", "rebuild"].includes(id)
-        ? ["evidence/citation-ledger.jsonl", "figures/**", "paper/**", "build/**", "data/**", "scripts/plot_source_years.py",
-          "reports/figures-build.md", "reports/latex-build.md", "reports/visual-plan-repair.md"] : []),
-      // The deterministic corpus-gate command also publishes the current
-      // metric snapshot used by downstream dispatch; it is not merely a
-      // report-local side effect.
-      ...(id.includes("corpus_gates") ? ["reports/metrics.json"] : []),
-      // Rendering computes whether a page set is reviewable and records that
-      // guard in the shared metric snapshot consumed by visual-review stages.
-      ...(id === "render_visual_review" ? ["reports/metrics.json"] : []),
-      // Scorecard validation records the deterministic score snapshot and
-      // history alongside the model's review output.
-      ...(["baseline_review", "review"].includes(id)
-        ? ["reports/metrics.json", "reports/score-history.json"] : []),
+      ...(contract.owns ?? []),
       ...(id === "final_release_plan"
         ? ["reviews/action-plan.json.pre-final-release-enrichment.json"] : []),
       ...(id === "citation_repair_packet" ? ["evidence/citation-ledger.jsonl"] : []),
+      // A repair validator that unwraps a fenced envelope keeps the bytes it
+      // replaced, as `<artifact>.pre-normalization.{md,json}` beside the
+      // artifact. That backup is a real write, and an undeclared one fails
+      // the whole commit — so a normalization that SUCCEEDED was rejected as
+      // `undeclared_write` and the stage lost its repaired output.
+      //
+      // Derived from the unit's own outputs rather than listed per stage:
+      // seven commands write these backups and exactly one stage had been
+      // patched to allow it. Owning a path that is never written costs
+      // nothing; not owning one that is costs the attempt.
+      ...normalizationBackupPaths(stage, outputs),
     ])].sort();
     const reads = [...new Set([
       // Every LongWrite command resolves the durable project contract from
@@ -2222,20 +2273,20 @@ function declareProductionEffects(workflow: Record<string, unknown>): Record<str
       // outputs so this holds for every schema-contracted stage, not just
       // the ones someone remembered to annotate.
       ...declaredOutputSchemaRefs(stage),
-      // Ledger consolidation resolves each marker through the classified
-      // source catalog; its historical stage definition listed prose and
-      // coverage but omitted this load-bearing read.
-      ...(["citation_ledger", "consolidate_citations"].includes(id)
-        ? ["sources/classified_sources.jsonl", "evidence/section-*.json"] : []),
-      ...(["build", "initial_build", "rebuild"].includes(id)
-        ? ["chapters/**", "sources/**", "evidence/**", "figures/**", "paper/**"] : []),
+      // The operation's own transitive reads — the catalog a consolidation
+      // resolves markers through, the full-text bodies an index chunks, the
+      // artifact families the release validator inspects. Stated once per
+      // command so every variant of it is staged the same way.
+      ...(contract.reads ?? []),
+      // A read-modify-write artifact must be READ as well as owned. `owns`
+      // permits a write; it does not copy the previous file into the task
+      // workspace, so a command that MERGES into a shared artifact saw an
+      // empty one and replaced values other stages had put there. Applied to
+      // everything the unit owns, including its own declared outputs: a stage
+      // that names `reports/metrics.json` as an output merges into it exactly
+      // like one that acquires it through an operation contract.
+      ...mergedStateReads(owns),
       ...(id === "citation_repair_packet" ? ["sources/classified_sources.jsonl"] : []),
-      // Final-release assessment runs the whole domain validator rather than
-      // a report-local check. Its task workspace must therefore contain every
-      // artifact family that validator inspects; otherwise it diagnoses files
-      // that exist in the canonical workspace as missing.
-      ...(id.includes("final_release")
-        ? ["chapters/**", "sources/**", "evidence/**", "reports/**", "research/**", "outline.json", "outline.md", "paper/**", "figures/**", "build/**"] : []),
       ...((stage.reads as string[] | undefined) ?? []),
       ...((stage.inputs as string[] | undefined) ?? []),
       ...((stage.optional_inputs as string[] | undefined) ?? []),

@@ -3,10 +3,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { PaperBrief, BRIEF_PATH } from "../src/lib/brief/schema.js";
-import { applyAdvancedOverrides, compileBrief } from "../src/lib/brief/compile.js";
+import { applyAdvancedOverrides, applyDerivedDefaults, compileBrief } from "../src/lib/brief/compile.js";
 import { findBudgetViolations } from "../src/lib/brief/budget-guard.js";
 import { briefFromScaffoldOptions } from "../src/lib/brief/from-init.js";
-import { compileBriefBodies, writeBrief } from "../src/lib/brief/sync.js";
+import { compileBriefBodies, loadBrief, writeBrief } from "../src/lib/brief/sync.js";
 import { buildProjectConfigDocument, type ScaffoldOptions } from "../src/lib/scaffold.js";
 import { LongWriteProjectConfig } from "../src/lib/project-config.js";
 import { loadMode } from "../src/lib/modes.js";
@@ -35,7 +35,10 @@ async function effectiveConfig(value: PaperBrief): Promise<LongWriteProjectConfi
   const document = await buildProjectConfigDocument({
     ...compileBrief(value).scaffold, mode, targetDir: "/tmp/brief-fidelity",
   });
-  return LongWriteProjectConfig.parse(applyAdvancedOverrides(document, value.advanced));
+  return LongWriteProjectConfig.parse(applyAdvancedOverrides(
+    applyDerivedDefaults(document, value),
+    value.advanced,
+  ));
 }
 
 describe("brief preferences reach the executable configuration", () => {
@@ -144,6 +147,23 @@ describe("page floor and page ceiling are different requests", () => {
 
     expect(compiled.unsupported.join(" ")).toContain("cannot be both longer than and shorter than");
   });
+
+  it("rejects an inherited floor above an explicit ceiling after merge", async () => {
+    const value = brief({ length: { max_pages: 8, formats: ["pdf"] } });
+    const config = await effectiveConfig(value);
+    expect(config.publication.min_pages).toBeGreaterThan(8);
+    expect(config.publication.page_limit).toBe(8);
+
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "longwrite-page-constraints-"));
+    dirs.push(dir);
+    await runInit(dir, { mode: "auto_research_agentic", topic: "Long-horizon agent memory", researchProvider: "multi" });
+    await writeBrief(dir, value);
+
+    await expect(syncWorkspace(dir, { force: true })).rejects.toThrow(/contradictory publication constraints/);
+    const checked = await checkWorkspace(dir);
+    expect(checked.ok).toBe(false);
+    expect(checked.problems.join(" ")).toContain("publication.min_pages");
+  });
 });
 
 describe("init to brief round trip", () => {
@@ -231,5 +251,34 @@ describe("init to brief round trip", () => {
     expect(after.research.query_budget).toBe(7);
     expect(after).toEqual(before);
     await expect(fs.access(path.join(dir, BRIEF_PATH))).resolves.toBeUndefined();
+  });
+
+  it("lets an edited brief replace derived initialization defaults", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "longwrite-init-edit-sync-"));
+    dirs.push(dir);
+    await runInit(dir, {
+      mode: "auto_research_agentic", topic: "Long-horizon agent memory", researchProvider: "multi",
+    });
+
+    const initial = await loadBrief(dir);
+    // Defaults selected by the long-paper profile are not preservation
+    // overrides. If they were, this edit would appear to sync while keeping
+    // 24,000 words and 50 queries from `advanced`.
+    expect(initial.advanced.writing).toBeUndefined();
+    expect(initial.advanced.research).toBeUndefined();
+    await writeBrief(dir, PaperBrief.parse({
+      ...initial,
+      effort: "quick",
+      length: { ...initial.length, target_words: 5_000 },
+    }));
+
+    const result = await syncWorkspace(dir);
+    expect(result.conflicts).toEqual([]);
+    const config = LongWriteProjectConfig.parse((await import("yaml")).parse(
+      await fs.readFile(path.join(dir, "longwrite.yaml"), "utf-8"),
+    ));
+    expect(config.writing.target_length_words).toBe(5_000);
+    expect(config.research.target_candidates).toBe(60);
+    expect(config.research.query_budget).toBe(10);
   });
 });

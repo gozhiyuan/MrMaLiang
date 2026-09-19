@@ -42,6 +42,21 @@ maliang check agent-survey   # configuration, workflow topology, local prerequis
 Neither contacts a provider. A successful `check` means the project is
 runnable; it is not permission to run it.
 
+`check` also compares the generated files on disk against what the brief
+compiles to today, because `run` executes `malaclaw.yaml` rather than the
+brief. A manifest that is missing, hand-edited, or simply older than the brief
+is reported, and `run` refuses to start until `maliang sync` reconciles it —
+otherwise editing `budget:` and running without syncing would launch the
+previous, higher budget while you believed the edit was in force. Nothing is
+regenerated for you: an edit you meant to keep is never overwritten to make a
+run start.
+
+`check` answers a second question too: whether this is a runnable *real paper*.
+A `--research-provider seed` workspace is an offline rehearsal of the control
+plane, so `check` reports it as ineligible — and that is not a synchronization
+problem, so it does not block the dry-run rehearsal that `init` suggests. Only
+the generation and budget findings stop `run`.
+
 If you would rather describe the paper in conversation than edit YAML, the
 `paper-brief` skill interviews you and writes the brief — then hands off to
 these same deterministic commands.

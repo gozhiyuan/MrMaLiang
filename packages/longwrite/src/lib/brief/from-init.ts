@@ -2,6 +2,7 @@ import { EFFORT_LIMITS, compileBrief } from "./compile.js";
 import { PaperBrief } from "./schema.js";
 import type { EffortPreset } from "./schema.js";
 import { buildProjectConfigDocument, type ScaffoldOptions } from "../scaffold.js";
+import { paperProfile } from "../paper-profiles.js";
 
 /**
  * Derive a starting brief from `longwrite init` flags.
@@ -48,6 +49,11 @@ function baseBrief(opts: ScaffoldOptions): PaperBrief {
     version: 1,
     topic: opts.topic ?? "TODO: describe the paper you want written.",
     kind: opts.researchPaperKind ?? "survey",
+    project_id: opts.projectId,
+    // `longwrite init` has always selected the long-paper profile when no
+    // flag is supplied. State that choice in the brief instead of letting a
+    // later sync re-infer a short profile from an otherwise empty length.
+    paper_profile: opts.researchPaperProfile ?? "flagship_long_paper",
     ...(opts.researchProvider ? { provider: opts.researchProvider } : {}),
     scope: { include: opts.taxonomy ?? [], exclude: [] },
     ...(opts.audience ? { audience: opts.audience } : {}),
@@ -105,6 +111,132 @@ function preservationOverrides(target: unknown, derived: unknown): unknown | und
   return JSON.stringify(target) === JSON.stringify(derived) ? undefined : target;
 }
 
+/** Remove an object path and prune the now-empty parent objects. */
+function removePath(value: Record<string, unknown>, parts: string[]): void {
+  const [head, ...tail] = parts;
+  if (!head) return;
+  if (tail.length === 0) {
+    delete value[head];
+    return;
+  }
+  const child = value[head];
+  if (!isPlainObject(child)) return;
+  removePath(child, tail);
+  if (Object.keys(child).length === 0) delete value[head];
+}
+
+function valueAt(value: Record<string, unknown>, parts: string[]): unknown {
+  let current: unknown = value;
+  for (const part of parts) {
+    if (!isPlainObject(current) || !(part in current)) return undefined;
+    current = current[part];
+  }
+  return current;
+}
+
+function setPath(value: Record<string, unknown>, parts: string[], leaf: unknown): void {
+  const [head, ...tail] = parts;
+  if (!head) return;
+  if (tail.length === 0) {
+    value[head] = leaf;
+    return;
+  }
+  const child = isPlainObject(value[head]) ? value[head] : {};
+  value[head] = child;
+  setPath(child, tail, leaf);
+}
+
+/**
+ * Generated initialization values whose lifetime is tied to a brief field.
+ * They give an untouched workspace an exact round trip, but are never merged
+ * as `advanced` author overrides.
+ */
+function derivedDefaultOverrides(
+  preserved: Record<string, unknown>,
+  opts: ScaffoldOptions,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const keep = (...parts: string[]) => {
+    const value = valueAt(preserved, parts);
+    if (value !== undefined) setPath(out, parts, value);
+  };
+
+  if (opts.projectName === undefined) keep("project", "name");
+  if (opts.researchTargetCandidates === undefined) keep("research", "target_candidates");
+  if (opts.researchQueryBudget === undefined) keep("research", "query_budget");
+  if (opts.fulltextMaxSources === undefined) keep("research", "fulltext", "max_core_sources");
+  if (opts.maxScreeningCandidates === undefined) keep("research", "semantic_screen", "max_candidates");
+  if (opts.maxEvidenceSources === undefined) keep("research", "semantic_screen", "max_evidence_sources");
+  if (opts.improvementMaxRounds === undefined) keep("research", "quality_control", "max_improvement_rounds");
+  if (opts.outlineReviewMaxRounds === undefined) keep("research", "outline_review", "max_rounds");
+  if (opts.verificationMaxSources === undefined) keep("research", "verification", "max_sources");
+  keep("run_limits");
+  if (opts.publication?.citationStyle === undefined) keep("publication", "presentation", "citation_style");
+
+  const profileDefault = opts.researchPaperProfile
+    ? paperProfile(opts.researchPaperProfile).defaultWorkflowProfile
+    : undefined;
+  if (opts.researchWorkflowProfile === undefined || opts.researchWorkflowProfile === profileDefault) {
+    keep("research", "workflow_profile");
+  }
+  return out;
+}
+
+/**
+ * Keep only values the initializer actually chose outside the brief contract.
+ *
+ * `buildProjectConfigDocument` fills a paper profile's defaults. Those values
+ * used to be copied into `advanced`, where they silently overrode an author
+ * editing `effort` or `length` later. A default is not a preserved choice:
+ * first-class brief fields must remain the source of truth for their dependent
+ * limits. Explicit init options that the brief cannot express still survive.
+ */
+function removeDerivedDefaults(
+  preserved: Record<string, unknown>,
+  opts: ScaffoldOptions,
+): Record<string, unknown> {
+  const out = structuredClone(preserved);
+  const remove = (...parts: string[]) => removePath(out, parts);
+
+  if (opts.projectName === undefined) remove("project", "name");
+
+  // These are the executable expansion of `effort`, not independent author
+  // choices when init supplied no corresponding flag.
+  if (opts.researchTargetCandidates === undefined) remove("research", "target_candidates");
+  if (opts.researchQueryBudget === undefined) remove("research", "query_budget");
+  if (opts.fulltextMaxSources === undefined) remove("research", "fulltext", "max_core_sources");
+  if (opts.maxScreeningCandidates === undefined) remove("research", "semantic_screen", "max_candidates");
+  if (opts.maxEvidenceSources === undefined) remove("research", "semantic_screen", "max_evidence_sources");
+  if (opts.improvementMaxRounds === undefined) remove("research", "quality_control", "max_improvement_rounds");
+  if (opts.outlineReviewMaxRounds === undefined) remove("research", "outline_review", "max_rounds");
+  if (opts.verificationMaxSources === undefined) remove("research", "verification", "max_sources");
+
+  // Release and corpus gates are selected by the first-class paper profile.
+  // There is no separate init option for a partial override, so preserving a
+  // profile's generated object would only freeze a default in `advanced`.
+  remove("research", "release_gates");
+  remove("research", "corpus_gates");
+
+  // A workflow profile equal to the selected paper profile's default is also
+  // derived. A genuinely different explicit profile is retained because the
+  // brief has no direct field for that advanced scheduling choice.
+  const profileDefault = opts.researchPaperProfile
+    ? paperProfile(opts.researchPaperProfile).defaultWorkflowProfile
+    : undefined;
+  if (opts.researchWorkflowProfile === undefined || opts.researchWorkflowProfile === profileDefault) {
+    remove("research", "workflow_profile");
+  }
+
+  if (opts.publication?.minPages === undefined) remove("publication", "min_pages");
+  if (opts.publication?.citationStyle === undefined) remove("publication", "presentation", "citation_style");
+  // `budget` is the first-class expression of these ceilings. Retaining the
+  // initializer's resolved run_limits in `advanced` would let an old default
+  // widen a later `effort: quick` selection even though the brief displays a
+  // perfectly valid cap.
+  remove("run_limits");
+  return out;
+}
+
 /**
  * A brief that compiles back to exactly the configuration the init options
  * describe.
@@ -142,9 +274,26 @@ export async function briefFromScaffoldOptions(opts: ScaffoldOptions): Promise<P
     targetDir: opts.targetDir,
   });
 
-  // `run_limits` is the one key intentionally allowed to appear where init
-  // had none; every other key must round-trip exactly.
+  // Differences fall into two distinct classes. Explicit, unmodelled choices
+  // remain `advanced`; values the initializer derived from its defaults are
+  // recorded as provenance so they can disappear when their controlling brief
+  // field changes.
   const preserved = preservationOverrides(fromInit, fromBrief);
   if (!isPlainObject(preserved)) return brief;
-  return PaperBrief.parse({ ...brief, advanced: preserved });
+  const derivedDefaults = derivedDefaultOverrides(preserved, opts);
+  const explicitPreserved = removeDerivedDefaults(preserved, opts);
+  return PaperBrief.parse({
+    ...brief,
+    ...(Object.keys(explicitPreserved).length > 0 ? { advanced: explicitPreserved } : {}),
+    ...(Object.keys(derivedDefaults).length > 0
+      ? {
+        derived_defaults: {
+          effort: brief.effort,
+          topic: brief.topic,
+          ...(brief.paper_profile ? { paper_profile: brief.paper_profile } : {}),
+          overrides: derivedDefaults,
+        },
+      }
+      : {}),
+  });
 }

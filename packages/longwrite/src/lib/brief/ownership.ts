@@ -114,6 +114,79 @@ export async function findOwnershipConflict(
   return undefined;
 }
 
+export type GenerationDrift = {
+  path: string;
+  status: "missing" | "stale" | "edited_by_hand" | "not_generated" | "unreadable";
+  message: string;
+  action: string;
+};
+
+/**
+ * Whether the generated files on disk are the ones this brief compiles to.
+ *
+ * Deliberately NOT `findOwnershipConflicts`. That answers a different
+ * question — "would regenerating destroy someone's work?" — and it is right to
+ * stay silent about a file that is merely absent or merely out of date,
+ * because `sync` is about to write it.
+ *
+ * `check` is asked something else: will `run` execute what this brief says?
+ * `run` executes `malaclaw.yaml` from disk. A manifest that is missing,
+ * unparseable, or simply older than the brief is invisible to an ownership
+ * check and fatal to that question, which is how "Ready to run" came to be
+ * printed for a workspace whose execution config still carried the previous
+ * topic and the previous budget.
+ */
+export async function findGenerationDrift(
+  workspaceDir: string,
+  expected: Partial<Record<string, string>>,
+): Promise<GenerationDrift[]> {
+  const drift: GenerationDrift[] = [];
+  for (const file of GENERATED_FILES) {
+    const expectedBody = expected[file.path];
+    if (expectedBody === undefined) continue;
+
+    let raw: string;
+    try {
+      raw = await fs.readFile(path.join(workspaceDir, file.path), "utf-8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      drift.push({
+        path: file.path, status: "missing",
+        message: `${file.path} does not exist, so there is nothing for this workspace to run.`,
+        action: "Run `maliang sync <workspace>` to generate it from project-brief.yaml.",
+      });
+      continue;
+    }
+
+    const { bodyDigest, body } = splitGenerated(file, raw);
+    if (body === expectedBody) continue;
+    if (bodyDigest === undefined) {
+      drift.push({
+        path: file.path, status: "not_generated",
+        message: `${file.path} has no generation provenance and differs from what the brief compiles to, so it may contain hand-written content.`,
+        action: "Move anything you want to keep into project-brief.yaml, then re-run `maliang sync --force-regenerate`.",
+      });
+      continue;
+    }
+    if (digestBody(body) !== bodyDigest) {
+      drift.push({
+        path: file.path, status: "edited_by_hand",
+        message: `${file.path} was edited after it was generated; running would execute those edits rather than the brief.`,
+        action: "Move the change into project-brief.yaml (or its advanced: block), then re-run `maliang sync`.",
+      });
+      continue;
+    }
+    // Intact, generated, and no longer what the brief produces: the brief was
+    // edited and never synced.
+    drift.push({
+      path: file.path, status: "stale",
+      message: `${file.path} is older than project-brief.yaml; it was generated from an earlier version of the brief, so running would execute the previous configuration.`,
+      action: "Run `maliang sync <workspace>` to regenerate it, then check again.",
+    });
+  }
+  return drift;
+}
+
 /** Check every generated file whose regenerated body is known. */
 export async function findOwnershipConflicts(
   workspaceDir: string,

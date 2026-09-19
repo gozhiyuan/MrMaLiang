@@ -1,6 +1,7 @@
 import { paperProfile, type PaperProfileId } from "../paper-profiles.js";
 import type { ScaffoldOptions } from "../scaffold.js";
 import type { EffortPreset, PaperBrief } from "./schema.js";
+import { budgetCeilings } from "./budget-guard.js";
 
 /**
  * Turn a paper brief into a bounded, valid component configuration.
@@ -93,6 +94,7 @@ export function resolveEffort(brief: PaperBrief): EffortLimits {
 
 /** A repository-backed brief needs a profile whose gates expect code evidence. */
 export function resolvePaperProfile(brief: PaperBrief): PaperProfileId {
+  if (brief.paper_profile) return brief.paper_profile;
   const long = (brief.length.target_words ?? 0) >= 20_000 || (brief.length.min_pages ?? 0) >= 25;
   const repository = brief.materials.repositories.length > 0;
   if (repository) return long ? "flagship_long_github_paper" : "flagship_short_github_paper";
@@ -101,6 +103,7 @@ export function resolvePaperProfile(brief: PaperBrief): PaperProfileId {
 
 /** A project id derived from the topic, so a brief alone is enough to start. */
 export function deriveProjectId(brief: PaperBrief): string {
+  if (brief.project_id) return brief.project_id;
   const slug = (brief.research_question ?? brief.topic)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -270,6 +273,118 @@ export function applyAdvancedOverrides(
       : value;
   }
   return out;
+}
+
+/**
+ * Apply generated init defaults only while the brief values that controlled
+ * them remain unchanged. This is deliberately separate from `advanced`:
+ * otherwise a profile's old 24,000-word/50-query defaults become permanent
+ * overrides that defeat a later `effort: quick` or length edit.
+ */
+export function applyDerivedDefaults(
+  config: Record<string, unknown>,
+  brief: PaperBrief,
+): Record<string, unknown> {
+  const derived = brief.derived_defaults;
+  if (!derived) return config;
+  const active: Record<string, unknown> = {};
+  if (derived.effort === brief.effort) {
+    const research = derived.overrides.research;
+    const limits = derived.overrides.run_limits;
+    // Retrieval defaults are shaped by the PROFILE as well as the effort. A
+    // profile change at the same effort used to keep the old profile's
+    // retrieval shape, so a short paper inherited a flagship's source counts.
+    if (isPlainObject(research)
+      && (derived.paper_profile === undefined || derived.paper_profile === brief.paper_profile)) {
+      active.research = research;
+    }
+    if (isPlainObject(limits)) active.run_limits = limits;
+  }
+  if (derived.topic === brief.topic) {
+    const project = derived.overrides.project;
+    if (isPlainObject(project)) active.project = project;
+  }
+  // Citation style is profile-derived during initialization. It does not
+  // depend on effort, but it must yield if the author selects a new profile.
+  const publication = derived.overrides.publication;
+  if (isPlainObject(publication)
+    && (derived.paper_profile === undefined || derived.paper_profile === brief.paper_profile)) {
+    active.publication = publication;
+  }
+  return applyAdvancedOverrides(config, withoutSupersededCeilings(active, brief));
+}
+
+/**
+ * Drop any generated value that exceeds a ceiling the brief now states.
+ *
+ * `effort` is not the only input controlling the limits init derived. Lowering
+ * `budget.max_recorded_tokens` alone left the generated 10,000,000 in force,
+ * and the budget guard then reported it as "advanced override sets
+ * run_limits.max_recorded_tokens to 10,000,000" — blaming the author for an
+ * override they never wrote, in order to refuse the budget cut they did.
+ *
+ * Dropping rather than clamping, because the correct value is already in
+ * hand: `resolveEffort` resolved the preset against this brief's budget
+ * before these defaults were merged over it, so removing the stale entry
+ * leaves min(preset, stated) standing. Clamping would recompute a number the
+ * compiler had already computed properly.
+ *
+ * This is the invariant `Budget` states: a preset may lower a hard ceiling,
+ * never raise it — and a generated default is a preset.
+ */
+function withoutSupersededCeilings(
+  active: Record<string, unknown>,
+  brief: PaperBrief,
+): Record<string, unknown> {
+  let pruned = active;
+  for (const ceiling of budgetCeilings(brief)) {
+    if (ceiling.stated === undefined) continue;
+    const current = valueAt(pruned, ceiling.path);
+    if (typeof current !== "number" || current <= ceiling.stated) continue;
+    pruned = withoutPath(pruned, ceiling.path);
+  }
+  return pruned;
+}
+
+function valueAt(source: Record<string, unknown>, path: readonly string[]): unknown {
+  let cursor: unknown = source;
+  for (const key of path) {
+    if (!isPlainObject(cursor)) return undefined;
+    cursor = cursor[key];
+  }
+  return cursor;
+}
+
+/** A copy without `path`, leaving every sibling branch untouched. */
+function withoutPath(source: Record<string, unknown>, path: readonly string[]): Record<string, unknown> {
+  const [head, ...rest] = path;
+  if (head === undefined) return source;
+  if (!(head in source)) return source;
+  if (rest.length === 0) {
+    const { [head]: _removed, ...remaining } = source;
+    return remaining;
+  }
+  const child = source[head];
+  if (!isPlainObject(child)) return source;
+  return { ...source, [head]: withoutPath(child, rest) };
+}
+
+/**
+ * Validate page constraints after every profile default and advanced override
+ * has been merged. Checking only `PaperBrief.length` misses a profile floor:
+ * a brief with `max_pages: 8` can otherwise inherit `min_pages: 20` (or 60)
+ * and still be approved for execution.
+ */
+export function findFinalPageConstraintViolations(config: Record<string, unknown>): string[] {
+  const publication = config.publication;
+  if (!isPlainObject(publication)) return [];
+  const minPages = publication.min_pages;
+  const pageLimit = publication.page_limit;
+  if (typeof minPages !== "number" || typeof pageLimit !== "number" || minPages <= pageLimit) return [];
+  return [
+    `publication.min_pages (${minPages}) exceeds publication.page_limit (${pageLimit}); `
+    + "the final merged configuration cannot require more pages than it permits.",
+  ];
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

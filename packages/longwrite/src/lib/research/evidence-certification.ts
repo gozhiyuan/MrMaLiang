@@ -11,6 +11,7 @@ import {
   SemanticScreen,
   SourceEvidencePackets,
   VALIDATED_SOURCE_EVIDENCE_HISTORY_PATH,
+  type EvidenceCertificationPolicy,
   ValidatedSourceEvidenceHistory,
   type ValidatedSourceEvidenceEntry,
   isClaimBearingEvidenceExcerpt,
@@ -50,6 +51,8 @@ export type CertificationResult = {
   carriedForward: number;
   /** Carried entries whose full text changed but whose excerpts still match. */
   refreshed: number;
+  /** Carried entries re-verified because the certification policy changed. */
+  recertifiedUnderNewPolicy: number;
   /** Carried entries dropped because their source text no longer supports them. */
   invalidated: Array<{ source_id: string; reason: string }>;
   /** Pre-provenance entries retained without re-verification (legacy runs). */
@@ -93,6 +96,37 @@ export function packetRejectionReason(
     if (!isClaimBearingEvidenceExcerpt(claim.supporting_excerpt, sourceTitle)) {
       return `excerpt is bibliographic/provider metadata rather than claim-bearing evidence from ${fulltextLabel}`;
     }
+    const domainRejection = domain.claimRejection(claim, packet.recommended_depth);
+    if (domainRejection) return `[${domain.id} v${domain.version}] ${domainRejection}`;
+  }
+  // Domain claim rejections are raised per claim above, so that a claim-level
+  // reason names the first offending claim rather than the packet as a whole.
+  // Only the depth minimum is left to check.
+  const minimum = packet.recommended_depth === "A" ? minimums.a : packet.recommended_depth === "B" ? minimums.b : 1;
+  if (packet.claims.length < minimum) {
+    return `${packet.claims.length} supported claims; ${minimum} required for depth ${packet.recommended_depth}`;
+  }
+  return undefined;
+}
+
+/**
+ * The part of the contract that does not depend on the retrieved text.
+ *
+ * Domain-required claim fields and the A/B claim minimums are properties of
+ * the packet alone, so a carried entry can still be re-judged against a
+ * changed policy when its cached full text has been pruned. Certifying such
+ * an entry unchecked is what let a tightened domain inherit evidence it would
+ * have refused.
+ */
+export function policyRejectionReason(
+  packet: {
+    recommended_depth: "A" | "B" | "C";
+    claims: Array<{ later_use?: string; cross_task_transfer?: string; meta_improvement?: string }>;
+  },
+  minimums: { a: number; b: number },
+  domain: EvidenceDomain,
+): string | undefined {
+  for (const claim of packet.claims) {
     const domainRejection = domain.claimRejection(claim, packet.recommended_depth);
     if (domainRejection) return `[${domain.id} v${domain.version}] ${domainRejection}`;
   }
@@ -154,9 +188,30 @@ export async function certifyValidatedEvidence(workspaceDir: string): Promise<Ce
   const history = await readValidatedEvidenceHistory(workspaceDir);
 
   const certifiedAt = new Date().toISOString();
+  // The acceptance contract this round judges by. Stamped onto every entry it
+  // certifies so a later round can tell whether the rules have moved, instead
+  // of inferring "still valid" from an unchanged file hash.
+  const policy: EvidenceCertificationPolicy = {
+    domain_id: domain.id,
+    domain_version: domain.version,
+    min_supported_claims_for_a: minimums.a,
+    min_supported_claims_for_b: minimums.b,
+  };
+  const certifiedUnderCurrentPolicy = (recorded: EvidenceCertificationPolicy | undefined): boolean =>
+    recorded !== undefined
+    && recorded.domain_id === policy.domain_id
+    && recorded.domain_version === policy.domain_version
+    && recorded.min_supported_claims_for_a === policy.min_supported_claims_for_a
+    && recorded.min_supported_claims_for_b === policy.min_supported_claims_for_b;
+  const describePolicy = (recorded: EvidenceCertificationPolicy | undefined): string =>
+    recorded === undefined
+      ? "an unrecorded policy (pre-policy run)"
+      : `${recorded.domain_id} v${recorded.domain_version} (A>=${recorded.min_supported_claims_for_a}, B>=${recorded.min_supported_claims_for_b})`;
+
   const merged = new Map<string, ValidatedSourceEvidenceEntry>();
   const invalidated: CertificationResult["invalidated"] = [];
   let refreshed = 0;
+  let recertifiedUnderNewPolicy = 0;
   let unverifiedLegacy = 0;
 
   // 1. Carry earlier rounds forward, re-verifying anything whose source text
@@ -165,6 +220,26 @@ export async function certifyValidatedEvidence(workspaceDir: string): Promise<Ce
   for (const entry of history.entries) {
     const recordedPath = entry.provenance?.fulltext_path ?? candidates.get(entry.packet.source_id)?.path;
     if (!recordedPath) {
+      // No text to re-read: a pre-provenance entry whose source is no longer
+      // in the bounded workset. That is a reason this entry cannot be
+      // re-verified against its excerpts — it is NOT a reason to stop asking
+      // whether the packet satisfies the contract in force now. The claim
+      // fields a domain requires, and the minimum a depth needs, are
+      // properties of the packet alone, so a tightened policy still applies.
+      //
+      // The sibling branch below (text recorded but missing) already did this
+      // check; skipping it here let the oldest, least verifiable entries be
+      // the only ones exempt from current policy.
+      if (!certifiedUnderCurrentPolicy(entry.provenance?.policy)) {
+        const policyReason = policyRejectionReason(entry.packet, minimums, domain);
+        if (policyReason) {
+          invalidated.push({
+            source_id: entry.packet.source_id,
+            reason: `certified under ${describePolicy(entry.provenance?.policy)} with no recorded full text to re-verify, and it does not satisfy the current ${describePolicy(policy)}: ${policyReason}`,
+          });
+          continue;
+        }
+      }
       unverifiedLegacy += 1;
       merged.set(entry.packet.source_id, entry);
       continue;
@@ -179,24 +254,50 @@ export async function certifyValidatedEvidence(workspaceDir: string): Promise<Ce
       // The retrieved file is gone (a pruned workspace, a rotated cache).
       // The evidence was certified once against real text; keep it and say so
       // rather than deleting an earlier round's validated work.
+      //
+      // The text is unavailable, but the packet is not: domain-required claim
+      // fields and the depth minimums can still be re-judged. Under a changed
+      // policy that check is the only thing standing between a tightened
+      // contract and evidence it would have refused, so it runs here too.
+      if (!certifiedUnderCurrentPolicy(entry.provenance?.policy)) {
+        const policyReason = policyRejectionReason(entry.packet, minimums, domain);
+        if (policyReason) {
+          invalidated.push({
+            source_id: entry.packet.source_id,
+            reason: `certified under ${describePolicy(entry.provenance?.policy)}, and its full text is no longer present to re-verify against the current ${describePolicy(policy)}: ${policyReason}`,
+          });
+          continue;
+        }
+      }
       unverifiedLegacy += entry.provenance ? 0 : 1;
       merged.set(entry.packet.source_id, entry);
       continue;
     }
-    if (entry.provenance && entry.provenance.fulltext_sha256 === digest) {
+    // Both halves of "still certified" must hold: the same text, AND the same
+    // contract judging it. Comparing only the digest is what carried entries
+    // across a policy change unexamined.
+    const textUnchanged = entry.provenance !== undefined && entry.provenance.fulltext_sha256 === digest;
+    const policyUnchanged = certifiedUnderCurrentPolicy(entry.provenance?.policy);
+    if (textUnchanged && policyUnchanged) {
       merged.set(entry.packet.source_id, entry);
       continue;
     }
     const title = candidates.get(entry.packet.source_id)?.title ?? "";
     const reason = packetRejectionReason(entry.packet, normalizeEvidenceText(text), title, minimums, recordedPath, domain);
     if (reason) {
-      invalidated.push({ source_id: entry.packet.source_id, reason: `source text changed and no longer supports the packet: ${reason}` });
+      invalidated.push({
+        source_id: entry.packet.source_id,
+        reason: textUnchanged
+          ? `certified under ${describePolicy(entry.provenance?.policy)} and does not satisfy the current ${describePolicy(policy)}: ${reason}`
+          : `source text changed and no longer supports the packet: ${reason}`,
+      });
       continue;
     }
-    if (entry.provenance) refreshed += 1;
+    if (entry.provenance && !textUnchanged) refreshed += 1;
+    if (textUnchanged && !policyUnchanged) recertifiedUnderNewPolicy += 1;
     merged.set(entry.packet.source_id, {
       ...entry,
-      provenance: { fulltext_path: recordedPath, fulltext_sha256: digest, certified_at: certifiedAt },
+      provenance: { fulltext_path: recordedPath, fulltext_sha256: digest, certified_at: certifiedAt, policy },
     });
   }
 
@@ -240,7 +341,7 @@ export async function certifyValidatedEvidence(workspaceDir: string): Promise<Ce
     merged.set(packet.source_id, {
       screening,
       packet,
-      provenance: { fulltext_path: candidate.path, fulltext_sha256: digest, certified_at: certifiedAt },
+      provenance: { fulltext_path: candidate.path, fulltext_sha256: digest, certified_at: certifiedAt, policy },
     });
   }
 
@@ -265,6 +366,8 @@ export async function certifyValidatedEvidence(workspaceDir: string): Promise<Ce
     certified_this_round: certifiedThisRound,
     carried_forward: carriedForward,
     refreshed_after_source_change: refreshed,
+    recertified_after_policy_change: recertifiedUnderNewPolicy,
+    certification_policy: policy,
     unverified_legacy_entries: unverifiedLegacy,
     rejected_this_round: rejectedThisRound,
     invalidated_by_source_change: invalidated,
@@ -280,6 +383,7 @@ export async function certifyValidatedEvidence(workspaceDir: string): Promise<Ce
     `- Certified this round: ${certifiedThisRound}`,
     `- Carried forward from earlier rounds: ${carriedForward}`,
     `- Re-verified after the source text changed: ${refreshed}`,
+    `- Re-verified after the certification policy changed: ${recertifiedUnderNewPolicy}`,
     `- Retained without provenance (pre-certification runs): ${unverifiedLegacy}`,
     `- Total validated sources: ${artifact.entries.length}`,
     `- Evidence domain: ${domain.id} v${domain.version} (${domain.title})`,
@@ -312,6 +416,7 @@ export async function certifyValidatedEvidence(workspaceDir: string): Promise<Ce
     rejectedThisRound,
     carriedForward,
     refreshed,
+    recertifiedUnderNewPolicy,
     invalidated,
     unverifiedLegacy,
     total: artifact.entries.length,

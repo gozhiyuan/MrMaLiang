@@ -178,10 +178,34 @@ function normalizeSourceEvidencePacketShape(value: unknown): { value: unknown; n
  * make a schema tidy. They are retained, counted, and reported separately as
  * unverified rather than being treated as freshly certified.
  */
+/**
+ * Which acceptance contract certified an entry.
+ *
+ * A digest records what text was read. It says nothing about the rules that
+ * judged it, and those rules are configurable: `evidence_domain` adds
+ * required claim fields, and the A/B claim minimums set how much support a
+ * depth needs. Without this, the carry-forward shortcut compared hashes and
+ * stopped there, so tightening either one left every earlier entry certified
+ * under a contract it had never been checked against.
+ *
+ * Optional for the same reason provenance itself is: entries written before
+ * policy identity existed are real validated work. An entry whose policy is
+ * absent is treated as certified under an unknown contract and revalidated
+ * against the current one, rather than being discarded or trusted.
+ */
+export const EvidenceCertificationPolicy = z.object({
+  domain_id: z.string().min(1),
+  domain_version: z.number().int().min(0),
+  min_supported_claims_for_a: z.number().int().min(1).max(10),
+  min_supported_claims_for_b: z.number().int().min(1).max(10),
+}).strict();
+export type EvidenceCertificationPolicy = z.infer<typeof EvidenceCertificationPolicy>;
+
 export const EvidenceProvenance = z.object({
   fulltext_path: z.string().min(1),
   fulltext_sha256: z.string().regex(/^[a-f0-9]{64}$/),
   certified_at: z.string().min(1),
+  policy: EvidenceCertificationPolicy.optional(),
 }).strict();
 
 const ValidatedSourceEvidenceEntry = z.object({
@@ -316,18 +340,7 @@ export async function restoreRecoveryCorpusFromCheckpoints(workspaceDir: string)
   return { restored: beforeCurrent, total: merged.size, reportPath };
 }
 
-async function readOptionalCurrentEvidence(workspaceDir: string): Promise<{ screen: SemanticScreen; packets: SourceEvidencePackets } | null> {
-  try {
-    const [screen, packets] = await Promise.all([
-      fs.readFile(path.join(workspaceDir, SEMANTIC_SCREEN_PATH), "utf-8").then((value) => SemanticScreen.parse(JSON.parse(value))),
-      fs.readFile(path.join(workspaceDir, SOURCE_EVIDENCE_PATH), "utf-8").then((value) => SourceEvidencePackets.parse(JSON.parse(value))),
-    ]);
-    return { screen, packets };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
+
 
 /** The one definition of "same text" for excerpt matching. Exported so the
  * certification stage cannot drift from the extraction validator. */
@@ -591,21 +604,30 @@ export async function finalizeEvidenceBackedDepth(
   opts: { withCitationPlan?: boolean } = {},
 ): Promise<string[]> {
   const config = await loadProjectConfig(workspaceDir);
-  const [metadata, history, current] = await Promise.all([
+  const [metadata, history] = await Promise.all([
     readClassified(workspaceDir, METADATA_CLASSIFIED_PATH),
     readValidatedEvidenceHistory(workspaceDir),
-    readOptionalCurrentEvidence(workspaceDir),
   ]);
+  // Certified history is the ONLY source of depth here.
+  //
+  // Two things used to leak in from the current round. First the raw PACKET,
+  // whenever its source id already appeared in history — but sharing a source
+  // id is not evidence that the new packet was certified, so a proposal
+  // certification had just refused still set the citation depth. Then, after
+  // the packet was pinned to the accepted one, the current SCREENING: and
+  // depth is read from `screening.recommended_depth`, so re-screening a
+  // certified B source as an A protagonist promoted it even when
+  // certification rejected that very round. Packet equality is not screening
+  // acceptance.
+  //
+  // Both halves of an entry are therefore the accepted pair, which is the
+  // same pair `activeEvidence` below is filtered from. A published depth can
+  // never outrun the evidence backing it, because they are one record.
+  //
+  // A re-screening that SHOULD change depth reaches this through
+  // certification, which records the screening it accepted alongside the
+  // packet. There is no second path.
   const evidence = new Map(history.entries.map((entry) => [entry.packet.source_id, entry]));
-  // Prefer a validated current packet only when present in history. This
-  // protects callers that invoke finalization before the repair stage.
-  if (current) {
-    const currentScreenings = new Map(current.screen.screenings.map((item) => [item.source_id, item]));
-    for (const packet of current.packets.packets) {
-      const screening = currentScreenings.get(packet.source_id);
-      if (screening && evidence.has(packet.source_id)) evidence.set(packet.source_id, { screening, packet });
-    }
-  }
   const finalized = metadata.map((source) => {
     const validated = evidence.get(source.id);
     const screening = validated?.screening;

@@ -220,6 +220,12 @@ maliang run survey-smoke --runtime dry-run
 
 A live run uses the same lifecycle with `--runtime codex` or `--runtime claude-code`.
 
+`maliang run` returning is not the same as the paper being finished. As the
+outline gate above shows, a run legitimately stops to wait for a person, and
+the engine reports that as a pause rather than a failure. The writing phase is
+recorded from the engine's own flow status — `awaiting_approval`, `blocked` or
+`completed` — so only a genuinely completed flow is reported as complete.
+
 > **What the rehearsal does not prove.** It validates installation, manifest topology, script contracts, and
 > resume/approval mechanics. It does not exercise live-provider recall, open-access retrieval, semantic evidence
 > recovery, or the scholarly judgment in an outline review. Don't convert a smoke workspace into a real project.
@@ -359,7 +365,7 @@ maliang init <workspace> --blueprint <id>      # materialize a flagship configur
 maliang preflight <workspace> --runtime codex  # check every declared capability
 maliang run <workspace> --runtime codex        # advance from wherever state left off
 maliang run <workspace> --reset                # restart component flow state
-maliang status <workspace>
+maliang status <workspace>                     # phase status, read from engine flow state
 maliang provenance <workspace>
 
 # components

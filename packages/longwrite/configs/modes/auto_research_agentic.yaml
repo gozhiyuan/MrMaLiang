@@ -791,7 +791,11 @@ workflow:
         - build/manuscript.pdf
         - reports/longwrite-validation.json
         - reports/release-gates.json
+      # `build/submission/<target>/…` — the target is chosen by
+      # publication.target at run time, so the path cannot be named at
+      # compile time. A mid-path wildcard matches nothing in an effect
+      # envelope, which left this stage with an empty task workspace.
       outputs:
-        - build/submission/*/longwrite-submission-manifest.json
+        - build/submission/**
       validators:
         - required_output_exists

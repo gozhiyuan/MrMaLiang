@@ -31,7 +31,6 @@ resulting manifests still invoke the same subcommands.
 | `research assess` | — | `assess`, `final_release_assess_research` |
 | `research assess-final-release-progress` | — | `final_release_progress` |
 | `research assess-reachability` | — | `assess_reachability` |
-| `research backfill-validated-evidence-history` | — | `quality_backfill_validated_evidence_history` |
 | `research certify-source-evidence` | — | `certify_source_evidence`, `corpus_recovery_certify_source_evidence`, `quality_certify_source_evidence` |
 | `research citation-repair-packet` | — | `citation_repair_packet` |
 | `research cited-source-upgrade-packet` | — | `cited_source_upgrade_packet` |

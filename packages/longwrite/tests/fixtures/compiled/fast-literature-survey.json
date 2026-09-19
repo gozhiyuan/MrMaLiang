@@ -116,10 +116,14 @@
         "phase": "research",
         "kind": "mutation",
         "owns": [
-          "research/landmark-candidates.json"
+          "research/landmark-candidates.json",
+          "research/landmark-candidates.json.pre-normalization.json",
+          "research/landmark-candidates.json.pre-normalization.md"
         ],
         "writes": [
-          "research/landmark-candidates.json"
+          "research/landmark-candidates.json",
+          "research/landmark-candidates.json.pre-normalization.json",
+          "research/landmark-candidates.json.pre-normalization.md"
         ],
         "reads": [
           "longwrite.yaml",
@@ -159,10 +163,14 @@
         "phase": "specify",
         "kind": "mutation",
         "owns": [
-          "sources/search-plan.json"
+          "sources/search-plan.json",
+          "sources/search-plan.json.pre-normalization.json",
+          "sources/search-plan.json.pre-normalization.md"
         ],
         "writes": [
-          "sources/search-plan.json"
+          "sources/search-plan.json",
+          "sources/search-plan.json.pre-normalization.json",
+          "sources/search-plan.json.pre-normalization.md"
         ],
         "reads": [
           "longwrite.yaml",
@@ -213,12 +221,14 @@
         "phase": "research",
         "kind": "mutation",
         "owns": [
+          "reports/recall-plan.md",
           "reports/reference-seeds.md",
           "sources/deduped_sources.jsonl",
           "sources/raw_results.jsonl",
           "sources/reference-seeds.json"
         ],
         "writes": [
+          "reports/recall-plan.md",
           "reports/reference-seeds.md",
           "sources/deduped_sources.jsonl",
           "sources/raw_results.jsonl",
@@ -226,7 +236,9 @@
         ],
         "reads": [
           "longwrite.yaml",
-          "project_brief.md"
+          "project_brief.md",
+          "research/landmark-candidates.json",
+          "sources/search-plan.json"
         ]
       },
       {
@@ -544,6 +556,8 @@
         "reads": [
           "longwrite.yaml",
           "research/landmark-candidates.json",
+          "research/retrieval-brief.json",
+          "research/target-ledger.json",
           "sources/classified_sources.jsonl"
         ]
       },
@@ -585,7 +599,11 @@
           "reports/metrics.json"
         ],
         "reads": [
+          "evidence/**",
           "longwrite.yaml",
+          "reports/metrics.json",
+          "research/**",
+          "sources/**",
           "sources/classified_sources.jsonl",
           "sources/source-identities.jsonl"
         ]
@@ -623,17 +641,29 @@
           "fulltext/**",
           "fulltext/manifest.json",
           "reports/fulltext.md",
-          "sources/documents/**"
+          "research/target-ledger.json",
+          "sources/documents/**",
+          "sources/selector-exclusions.json"
         ],
         "writes": [
           "fulltext/**",
           "fulltext/manifest.json",
           "reports/fulltext.md",
-          "sources/documents/**"
+          "research/target-ledger.json",
+          "sources/documents/**",
+          "sources/selector-exclusions.json"
         ],
         "reads": [
+          "evidence/active-validated-source-evidence.json",
+          "evidence/citation-ledger.jsonl",
+          "fulltext/*.md",
+          "fulltext/manifest.json",
           "longwrite.yaml",
-          "sources/classified_sources.jsonl"
+          "research/target-ledger.json",
+          "sources/classified_sources.jsonl",
+          "sources/documents/**",
+          "sources/selector-exclusions.json",
+          "sources/semantic-screening.json"
         ]
       },
       {
@@ -666,15 +696,19 @@
         "kind": "mutation",
         "owns": [
           "evidence/chunks.jsonl",
+          "evidence/embeddings.jsonl",
           "evidence/index.sqlite",
           "evidence/manifest.json"
         ],
         "writes": [
           "evidence/chunks.jsonl",
+          "evidence/embeddings.jsonl",
           "evidence/index.sqlite",
           "evidence/manifest.json"
         ],
         "reads": [
+          "evidence/manifest.json",
+          "fulltext/*.md",
           "fulltext/manifest.json",
           "longwrite.yaml",
           "sources/classified_sources.jsonl"
@@ -751,16 +785,21 @@
         "phase": "synthesize",
         "kind": "mutation",
         "owns": [
+          "figures/placement-plan.json",
+          "outline.json",
           "reports/survey-contract.json",
           "reports/survey-contract.md",
           "tables/related-work-matrix.md"
         ],
         "writes": [
+          "figures/placement-plan.json",
+          "outline.json",
           "reports/survey-contract.json",
           "reports/survey-contract.md",
           "tables/related-work-matrix.md"
         ],
         "reads": [
+          "chapters/**",
           "longwrite.yaml",
           "outline.json",
           "sources/classified_sources.jsonl"
@@ -839,18 +878,30 @@
         "owns": [
           "evidence/**",
           "evidence/coverage.json",
-          "evidence/section-*.json"
+          "evidence/section-*.json",
+          "research/target-ledger.json",
+          "sources/selector-exclusions.json"
         ],
         "writes": [
           "evidence/**",
           "evidence/coverage.json",
-          "evidence/section-*.json"
+          "evidence/section-*.json",
+          "research/target-ledger.json",
+          "sources/selector-exclusions.json"
         ],
         "reads": [
+          "evidence/active-validated-source-evidence.json",
+          "evidence/chunks.jsonl",
+          "evidence/citation-ledger.jsonl",
+          "evidence/embeddings.jsonl",
           "evidence/index.sqlite",
+          "evidence/manifest.json",
+          "fulltext/*.md",
           "longwrite.yaml",
           "outline.json",
-          "sources/classified_sources.jsonl"
+          "research/target-ledger.json",
+          "sources/classified_sources.jsonl",
+          "sources/selector-exclusions.json"
         ]
       },
       {
@@ -949,12 +1000,15 @@
               "chapters/{{section.id}}.md"
             ],
             "reads": [
+              "evidence/section-*.json",
               "evidence/section-{{section.id}}.json",
               "fulltext/*.md",
               "longwrite.yaml",
               "outline.json",
               "outline.md",
               "project_brief.md",
+              "reviews/artifact-plan.json",
+              "sources/citation_plan.jsonl",
               "sources/classified_sources.jsonl"
             ]
           }
@@ -994,7 +1048,9 @@
           "evidence/citation-ledger.jsonl"
         ],
         "reads": [
+          "chapters/**",
           "chapters/*.md",
+          "evidence/citation-ledger.jsonl",
           "evidence/coverage.json",
           "evidence/section-*.json",
           "longwrite.yaml",
@@ -1149,7 +1205,11 @@
           "figures/**",
           "figures/*.svg",
           "figures/figure-plan.md",
+          "figures/figure-plan.md.pre-normalization.json",
+          "figures/figure-plan.md.pre-normalization.md",
           "figures/manifest.json",
+          "figures/manifest.json.pre-normalization.json",
+          "figures/manifest.json.pre-normalization.md",
           "paper/**",
           "paper/figures/*.tex",
           "paper/main.tex",
@@ -1157,9 +1217,15 @@
           "paper/sections/*.tex",
           "paper/tables/*.tex",
           "reports/figures-build.md",
+          "reports/figures-build.md.pre-normalization.json",
+          "reports/figures-build.md.pre-normalization.md",
           "reports/latex-build.md",
+          "reports/latex-build.md.pre-normalization.json",
+          "reports/latex-build.md.pre-normalization.md",
           "reports/visual-plan-repair.md",
-          "scripts/plot_source_years.py"
+          "scripts/plot_source_years.py",
+          "tables/**",
+          "tables/*.md"
         ],
         "writes": [
           "build/**",
@@ -1169,7 +1235,11 @@
           "figures/**",
           "figures/*.svg",
           "figures/figure-plan.md",
+          "figures/figure-plan.md.pre-normalization.json",
+          "figures/figure-plan.md.pre-normalization.md",
           "figures/manifest.json",
+          "figures/manifest.json.pre-normalization.json",
+          "figures/manifest.json.pre-normalization.md",
           "paper/**",
           "paper/figures/*.tex",
           "paper/main.tex",
@@ -1177,20 +1247,33 @@
           "paper/sections/*.tex",
           "paper/tables/*.tex",
           "reports/figures-build.md",
+          "reports/figures-build.md.pre-normalization.json",
+          "reports/figures-build.md.pre-normalization.md",
           "reports/latex-build.md",
+          "reports/latex-build.md.pre-normalization.json",
+          "reports/latex-build.md.pre-normalization.md",
           "reports/visual-plan-repair.md",
-          "scripts/plot_source_years.py"
+          "scripts/plot_source_years.py",
+          "tables/**",
+          "tables/*.md"
         ],
         "reads": [
           "chapters/**",
           "chapters/*.md",
+          "data/**",
           "evidence/**",
+          "evidence/citation-ledger.jsonl",
           "figures/**",
           "longwrite.yaml",
+          "outline.json",
           "paper/**",
           "paper/abstract.md",
+          "references/**",
+          "reports/**",
+          "reviews/artifact-plan.json",
           "sources/**",
-          "sources/bibliography.bib"
+          "sources/bibliography.bib",
+          "tables/**"
         ]
       },
       {
@@ -1225,16 +1308,22 @@
         "owns": [
           "reports/metrics.json",
           "reports/visual-render-manifest.json",
-          "reports/visual-review/*.png"
+          "reports/visual-review/*.png",
+          "reviews/**"
         ],
         "writes": [
           "reports/metrics.json",
           "reports/visual-render-manifest.json",
-          "reports/visual-review/*.png"
+          "reports/visual-review/*.png",
+          "reviews/**"
         ],
         "reads": [
+          "build/**",
           "build/manuscript.pdf",
-          "longwrite.yaml"
+          "figures/**",
+          "longwrite.yaml",
+          "paper/**",
+          "reports/metrics.json"
         ]
       },
       {
@@ -1289,11 +1378,19 @@
         "kind": "mutation",
         "owns": [
           "reviews/visual-qa.json",
-          "reviews/visual-qa.md"
+          "reviews/visual-qa.json.pre-normalization.json",
+          "reviews/visual-qa.json.pre-normalization.md",
+          "reviews/visual-qa.md",
+          "reviews/visual-qa.md.pre-normalization.json",
+          "reviews/visual-qa.md.pre-normalization.md"
         ],
         "writes": [
           "reviews/visual-qa.json",
-          "reviews/visual-qa.md"
+          "reviews/visual-qa.json.pre-normalization.json",
+          "reviews/visual-qa.json.pre-normalization.md",
+          "reviews/visual-qa.md",
+          "reviews/visual-qa.md.pre-normalization.json",
+          "reviews/visual-qa.md.pre-normalization.md"
         ],
         "reads": [
           "build/manuscript.pdf",
@@ -1375,13 +1472,21 @@
           "reports/metrics.json",
           "reports/score-history.json",
           "reviews/review-round-001.md",
-          "reviews/scorecard.json"
+          "reviews/review-round-001.md.pre-normalization.json",
+          "reviews/review-round-001.md.pre-normalization.md",
+          "reviews/scorecard.json",
+          "reviews/scorecard.json.pre-normalization.json",
+          "reviews/scorecard.json.pre-normalization.md"
         ],
         "writes": [
           "reports/metrics.json",
           "reports/score-history.json",
           "reviews/review-round-001.md",
-          "reviews/scorecard.json"
+          "reviews/review-round-001.md.pre-normalization.json",
+          "reviews/review-round-001.md.pre-normalization.md",
+          "reviews/scorecard.json",
+          "reviews/scorecard.json.pre-normalization.json",
+          "reviews/scorecard.json.pre-normalization.md"
         ],
         "reads": [
           "build/manuscript.pdf",
@@ -1395,7 +1500,10 @@
           "outline.md",
           "project_brief.md",
           "reports/evidence-audit.md",
+          "reports/metrics.json",
+          "reports/score-history.json",
           "reports/word-metrics.md",
+          "reviews/**",
           "reviews/visual-qa.json",
           "reviews/visual-qa.md"
         ]
@@ -1431,16 +1539,22 @@
         "phase": "improve",
         "kind": "mutation",
         "owns": [
+          "reports/source-verification-*.md",
           "reports/source-verification.md",
+          "sources/citation-verification-*.jsonl",
           "sources/citation-verification.jsonl"
         ],
         "writes": [
+          "reports/source-verification-*.md",
           "reports/source-verification.md",
+          "sources/citation-verification-*.jsonl",
           "sources/citation-verification.jsonl"
         ],
         "reads": [
+          "chapters/**",
           "chapters/*.md",
           "longwrite.yaml",
+          "sources/bibliography.bib",
           "sources/classified_sources.jsonl"
         ]
       },
@@ -1556,7 +1670,7 @@
           "repair/**",
           "reviews/**",
           "reports/**",
-          ".malaclaw/observations/**"
+          ".malaclaw/flow/engine-snapshot/observations.json"
         ],
         "outputs": [
           "repair/diagnosis-packet.json"
@@ -1748,10 +1862,14 @@
         "title": "Resolve a material disagreement between persona reviews",
         "when": "review_score_disagreement >= 1",
         "owns": [
-          "reviews/adjudication/review_score.json"
+          "reviews/adjudication/review_score.json",
+          "reviews/adjudication/review_score.json.pre-normalization.json",
+          "reviews/adjudication/review_score.json.pre-normalization.md"
         ],
         "writes": [
-          "reviews/adjudication/review_score.json"
+          "reviews/adjudication/review_score.json",
+          "reviews/adjudication/review_score.json.pre-normalization.json",
+          "reviews/adjudication/review_score.json.pre-normalization.md"
         ],
         "reads": [
           "chapters/**",
@@ -2009,6 +2127,7 @@
           "build/**",
           "chapters/**",
           "chapters/*.md",
+          "data/**",
           "evidence/**",
           "figures/**",
           "longwrite.yaml",
@@ -2016,11 +2135,14 @@
           "outline.md",
           "paper/**",
           "reports/**",
+          "reports/metrics.json",
           "research/**",
+          "reviews/**",
           "reviews/scorecard.json",
           "sources/**",
           "sources/bibliography.bib",
-          "sources/classified_sources.jsonl"
+          "sources/classified_sources.jsonl",
+          "tables/**"
         ]
       },
       {
@@ -2030,10 +2152,14 @@
         "phase": "improve",
         "kind": "mutation",
         "owns": [
-          "reviews/diagnosis.json"
+          "reviews/diagnosis.json",
+          "reviews/diagnosis.json.pre-normalization.json",
+          "reviews/diagnosis.json.pre-normalization.md"
         ],
         "writes": [
-          "reviews/diagnosis.json"
+          "reviews/diagnosis.json",
+          "reviews/diagnosis.json.pre-normalization.json",
+          "reviews/diagnosis.json.pre-normalization.md"
         ],
         "reads": [
           "longwrite.yaml",
@@ -2117,20 +2243,10 @@
               "reports/final-release-baseline.json"
             ],
             "reads": [
-              "build/**",
-              "chapters/**",
-              "evidence/**",
-              "figures/**",
               "longwrite.yaml",
-              "outline.json",
-              "outline.md",
-              "paper/**",
-              "reports/**",
               "reports/evidence-audit.json",
               "reports/metrics.json",
-              "reports/release-gates.json",
-              "research/**",
-              "sources/**"
+              "reports/release-gates.json"
             ]
           },
           {
@@ -2177,20 +2293,14 @@
               "reviews/action-plan.json.pre-final-release-enrichment.json"
             ],
             "reads": [
-              "build/**",
-              "chapters/**",
               "evidence/**",
-              "figures/**",
               "longwrite.yaml",
-              "outline.json",
-              "outline.md",
-              "paper/**",
-              "reports/**",
               "reports/action-acceptance.json",
               "reports/final-release-progress.json",
               "reports/longwrite-validation.json",
+              "reports/metrics.json",
               "reports/release-gates.json",
-              "research/**",
+              "reviews/**",
               "reviews/scorecard.json",
               "sources/**"
             ]
@@ -2443,7 +2553,9 @@
               "evidence/citation-ledger.jsonl"
             ],
             "reads": [
+              "chapters/**",
               "chapters/*.md",
+              "evidence/citation-ledger.jsonl",
               "evidence/coverage.json",
               "evidence/section-*.json",
               "longwrite.yaml",
@@ -2534,13 +2646,23 @@
             "kind": "mutation",
             "owns": [
               "reports/claim-judgment-repair.md",
+              "reports/claim-judgment-repair.md.pre-normalization.json",
+              "reports/claim-judgment-repair.md.pre-normalization.md",
               "reviews/claim-judgments.jsonl",
-              "reviews/claim-judgments.jsonl.pre-normalization.json"
+              "reviews/claim-judgments.jsonl.pre-normalization.json",
+              "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.json",
+              "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.md",
+              "reviews/claim-judgments.jsonl.pre-normalization.md"
             ],
             "writes": [
               "reports/claim-judgment-repair.md",
+              "reports/claim-judgment-repair.md.pre-normalization.json",
+              "reports/claim-judgment-repair.md.pre-normalization.md",
               "reviews/claim-judgments.jsonl",
-              "reviews/claim-judgments.jsonl.pre-normalization.json"
+              "reviews/claim-judgments.jsonl.pre-normalization.json",
+              "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.json",
+              "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.md",
+              "reviews/claim-judgments.jsonl.pre-normalization.md"
             ],
             "reads": [
               "chapters/*.md",
@@ -2586,6 +2708,7 @@
             ],
             "reads": [
               "longwrite.yaml",
+              "reports/metrics.json",
               "reviews/claim-judgments.jsonl"
             ]
           },
@@ -2662,16 +2785,25 @@
               "figures/**",
               "figures/*.svg",
               "figures/figure-plan.md",
+              "figures/figure-plan.md.pre-normalization.json",
+              "figures/figure-plan.md.pre-normalization.md",
               "figures/manifest.json",
+              "figures/manifest.json.pre-normalization.json",
+              "figures/manifest.json.pre-normalization.md",
               "paper/**",
               "paper/figures/*.tex",
               "paper/main.tex",
               "paper/sections/*.tex",
               "paper/tables/*.tex",
               "reports/figures-build.md",
+              "reports/figures-build.md.pre-normalization.json",
+              "reports/figures-build.md.pre-normalization.md",
               "reports/latex-build.md",
+              "reports/latex-build.md.pre-normalization.json",
+              "reports/latex-build.md.pre-normalization.md",
               "reports/visual-plan-repair.md",
               "scripts/plot_source_years.py",
+              "tables/**",
               "tables/*.md"
             ],
             "writes": [
@@ -2683,31 +2815,46 @@
               "figures/**",
               "figures/*.svg",
               "figures/figure-plan.md",
+              "figures/figure-plan.md.pre-normalization.json",
+              "figures/figure-plan.md.pre-normalization.md",
               "figures/manifest.json",
+              "figures/manifest.json.pre-normalization.json",
+              "figures/manifest.json.pre-normalization.md",
               "paper/**",
               "paper/figures/*.tex",
               "paper/main.tex",
               "paper/sections/*.tex",
               "paper/tables/*.tex",
               "reports/figures-build.md",
+              "reports/figures-build.md.pre-normalization.json",
+              "reports/figures-build.md.pre-normalization.md",
               "reports/latex-build.md",
+              "reports/latex-build.md.pre-normalization.json",
+              "reports/latex-build.md.pre-normalization.md",
               "reports/visual-plan-repair.md",
               "scripts/plot_source_years.py",
+              "tables/**",
               "tables/*.md"
             ],
             "reads": [
               "chapters/**",
               "chapters/*.md",
+              "data/**",
               "evidence/**",
               "evidence/citation-ledger.jsonl",
               "figures/**",
               "longwrite.yaml",
+              "outline.json",
               "paper/**",
               "paper/abstract.md",
+              "references/**",
+              "reports/**",
               "reports/evidence-audit.md",
               "reports/remediation-plan.json",
+              "reviews/artifact-plan.json",
               "sources/**",
-              "sources/bibliography.bib"
+              "sources/bibliography.bib",
+              "tables/**"
             ]
           },
           {
@@ -2743,16 +2890,22 @@
             "owns": [
               "reports/metrics.json",
               "reports/visual-render-manifest.json",
-              "reports/visual-review/*.png"
+              "reports/visual-review/*.png",
+              "reviews/**"
             ],
             "writes": [
               "reports/metrics.json",
               "reports/visual-render-manifest.json",
-              "reports/visual-review/*.png"
+              "reports/visual-review/*.png",
+              "reviews/**"
             ],
             "reads": [
+              "build/**",
               "build/manuscript.pdf",
-              "longwrite.yaml"
+              "figures/**",
+              "longwrite.yaml",
+              "paper/**",
+              "reports/metrics.json"
             ]
           },
           {
@@ -2806,11 +2959,19 @@
             "kind": "mutation",
             "owns": [
               "reviews/visual-qa.json",
-              "reviews/visual-qa.md"
+              "reviews/visual-qa.json.pre-normalization.json",
+              "reviews/visual-qa.json.pre-normalization.md",
+              "reviews/visual-qa.md",
+              "reviews/visual-qa.md.pre-normalization.json",
+              "reviews/visual-qa.md.pre-normalization.md"
             ],
             "writes": [
               "reviews/visual-qa.json",
-              "reviews/visual-qa.md"
+              "reviews/visual-qa.json.pre-normalization.json",
+              "reviews/visual-qa.json.pre-normalization.md",
+              "reviews/visual-qa.md",
+              "reviews/visual-qa.md.pre-normalization.json",
+              "reviews/visual-qa.md.pre-normalization.md"
             ],
             "reads": [
               "build/manuscript.pdf",
@@ -2897,13 +3058,21 @@
               "reports/metrics.json",
               "reports/score-history.json",
               "reviews/review-round-001.md",
-              "reviews/scorecard.json"
+              "reviews/review-round-001.md.pre-normalization.json",
+              "reviews/review-round-001.md.pre-normalization.md",
+              "reviews/scorecard.json",
+              "reviews/scorecard.json.pre-normalization.json",
+              "reviews/scorecard.json.pre-normalization.md"
             ],
             "writes": [
               "reports/metrics.json",
               "reports/score-history.json",
               "reviews/review-round-001.md",
-              "reviews/scorecard.json"
+              "reviews/review-round-001.md.pre-normalization.json",
+              "reviews/review-round-001.md.pre-normalization.md",
+              "reviews/scorecard.json",
+              "reviews/scorecard.json.pre-normalization.json",
+              "reviews/scorecard.json.pre-normalization.md"
             ],
             "reads": [
               "build/manuscript.pdf",
@@ -2917,7 +3086,10 @@
               "outline.md",
               "project_brief.md",
               "reports/evidence-audit.md",
+              "reports/metrics.json",
+              "reports/score-history.json",
               "reports/word-metrics.md",
+              "reviews/**",
               "reviews/action-plan.json",
               "reviews/artifact-plan.json",
               "reviews/visual-qa.json",
@@ -2953,26 +3125,22 @@
             "phase": "improve",
             "kind": "mutation",
             "owns": [
+              "reports/source-verification-*.md",
               "reports/source-verification.md",
+              "sources/citation-verification-*.jsonl",
               "sources/citation-verification.jsonl"
             ],
             "writes": [
+              "reports/source-verification-*.md",
               "reports/source-verification.md",
+              "sources/citation-verification-*.jsonl",
               "sources/citation-verification.jsonl"
             ],
             "reads": [
-              "build/**",
               "chapters/**",
               "chapters/*.md",
-              "evidence/**",
-              "figures/**",
               "longwrite.yaml",
-              "outline.json",
-              "outline.md",
-              "paper/**",
-              "reports/**",
-              "research/**",
-              "sources/**",
+              "sources/bibliography.bib",
               "sources/classified_sources.jsonl"
             ]
           },
@@ -3017,18 +3185,8 @@
               "sources/source_upgrade_plan.jsonl"
             ],
             "reads": [
-              "build/**",
-              "chapters/**",
               "chapters/*.md",
-              "evidence/**",
-              "figures/**",
               "longwrite.yaml",
-              "outline.json",
-              "outline.md",
-              "paper/**",
-              "reports/**",
-              "research/**",
-              "sources/**",
               "sources/bibliography.bib",
               "sources/citation_plan.jsonl",
               "sources/classified_sources.jsonl"
@@ -3082,6 +3240,7 @@
               "build/**",
               "chapters/**",
               "chapters/*.md",
+              "data/**",
               "evidence/**",
               "figures/**",
               "longwrite.yaml",
@@ -3089,11 +3248,14 @@
               "outline.md",
               "paper/**",
               "reports/**",
+              "reports/metrics.json",
               "research/**",
+              "reviews/**",
               "reviews/scorecard.json",
               "sources/**",
               "sources/bibliography.bib",
-              "sources/classified_sources.jsonl"
+              "sources/classified_sources.jsonl",
+              "tables/**"
             ]
           },
           {
@@ -3138,21 +3300,11 @@
               "reports/final-release-progress.md"
             ],
             "reads": [
-              "build/**",
-              "chapters/**",
-              "evidence/**",
-              "figures/**",
               "longwrite.yaml",
-              "outline.json",
-              "outline.md",
-              "paper/**",
-              "reports/**",
               "reports/evidence-audit.json",
               "reports/final-release-baseline.json",
               "reports/metrics.json",
-              "reports/release-gates.json",
-              "research/**",
-              "sources/**"
+              "reports/release-gates.json"
             ]
           }
         ],
@@ -3193,21 +3345,37 @@
         "owns": [
           "reports/longwrite-validation.json",
           "reports/longwrite-validation.md",
+          "reports/metrics.json",
           "reports/release-gates.json"
         ],
         "writes": [
           "reports/longwrite-validation.json",
           "reports/longwrite-validation.md",
+          "reports/metrics.json",
           "reports/release-gates.json"
         ],
         "reads": [
+          "build/**",
           "build/manuscript.pdf",
+          "chapters/**",
           "chapters/*.md",
+          "data/**",
+          "evidence/**",
           "evidence/citation-ledger.jsonl",
+          "figures/**",
           "longwrite.yaml",
+          "outline.json",
+          "outline.md",
+          "paper/**",
+          "reports/**",
           "reports/evidence-audit.md",
+          "reports/metrics.json",
           "reports/research-assessment.json",
-          "sources/citation-verification.jsonl"
+          "research/**",
+          "reviews/**",
+          "sources/**",
+          "sources/citation-verification.jsonl",
+          "tables/**"
         ]
       },
       {
@@ -3222,7 +3390,7 @@
           "reports/release-gates.json"
         ],
         "outputs": [
-          "build/submission/*/longwrite-submission-manifest.json"
+          "build/submission/**"
         ],
         "validators": [
           "required_output_exists"
@@ -3240,18 +3408,25 @@
         "phase": "release",
         "kind": "mutation",
         "owns": [
-          "build/submission/*/longwrite-submission-manifest.json"
+          "build/submission/**"
         ],
         "writes": [
-          "build/submission/*/longwrite-submission-manifest.json"
+          "build/submission/**"
         ],
         "reads": [
+          "build/**",
           "build/manuscript.pdf",
+          "figures/**",
           "longwrite.yaml",
+          "outline.json",
+          "paper/**",
           "paper/main.tex",
           "paper/references.bib",
+          "references/**",
           "reports/longwrite-validation.json",
-          "reports/release-gates.json"
+          "reports/release-gates.json",
+          "sources/bibliography.bib",
+          "tables/**"
         ]
       }
     ],

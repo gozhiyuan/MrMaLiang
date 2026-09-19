@@ -5,7 +5,13 @@ import { LongWriteProjectConfig } from "../project-config.js";
 import { buildProjectConfigDocument } from "../scaffold.js";
 import { loadMode } from "../modes.js";
 import { BRIEF_PATH, PaperBrief } from "./schema.js";
-import { applyAdvancedOverrides, compileBrief, type CompiledBrief } from "./compile.js";
+import {
+  applyAdvancedOverrides,
+  applyDerivedDefaults,
+  compileBrief,
+  findFinalPageConstraintViolations,
+  type CompiledBrief,
+} from "./compile.js";
 import { renderBriefDocument, renderPlanSummary, type EffectiveConfig, type PlanSummary } from "./plan.js";
 import { findBudgetViolations } from "./budget-guard.js";
 
@@ -88,7 +94,10 @@ export async function compileBriefBodies(workspaceDir: string): Promise<BriefSyn
   // system would refuse.
   const mode = await loadMode("auto_research_agentic");
   const document = await buildProjectConfigDocument({ ...compiled.scaffold, mode, targetDir: resolved });
-  const config = LongWriteProjectConfig.parse(applyAdvancedOverrides(document, brief.advanced));
+  const config = LongWriteProjectConfig.parse(applyAdvancedOverrides(
+    applyDerivedDefaults(document, brief),
+    brief.advanced,
+  ));
 
   // AFTER the merge, not before: `advanced` reaches run_limits and the source
   // caps directly, so a ceiling the author stated has to be re-checked
@@ -96,6 +105,10 @@ export async function compileBriefBodies(workspaceDir: string): Promise<BriefSyn
   const violations = findBudgetViolations(brief, config as unknown as Record<string, unknown>);
   if (violations.length > 0) {
     throw new Error(`${BRIEF_PATH} contradicts its own budget:\n${violations.map((item) => `  - ${item}`).join("\n")}`);
+  }
+  const pageViolations = findFinalPageConstraintViolations(config as unknown as Record<string, unknown>);
+  if (pageViolations.length > 0) {
+    throw new Error(`${BRIEF_PATH} has contradictory publication constraints:\n${pageViolations.map((item) => `  - ${item}`).join("\n")}`);
   }
 
   // Rendered from the FINAL configuration, so the summary cannot describe a

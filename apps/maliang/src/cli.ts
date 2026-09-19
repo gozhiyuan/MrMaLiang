@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { Command } from "commander";
 import { parse, stringify } from "yaml";
 import { assertNewWorkspace, projectIdFromDir, readMaliangProject, writeMaliangProject, type MaliangProject } from "./project.js";
-import { initializeLifecycle, markLifecycle, readLifecycle } from "./lifecycle.js";
+import { engineLifecycleStatus, initializeLifecycle, markLifecycle, readEngineFlowStatus, readLifecycle } from "./lifecycle.js";
 import { writeMaliangProvenance } from "./provenance.js";
 import { resolveResearchAxes, TEMPLATES, templateById, templateModeSummary } from "./templates.js";
 import { forwardCommand, componentCli } from "./proxy.js";
@@ -328,9 +328,16 @@ async function runWorkspace(target: string, runtime?: string, reset = false): Pr
   if (project.components.writing) {
     await markLifecycle(workspace, "writing", "running");
     try {
-      await runComponent("longwrite", ["run", path.join(workspace, project.components.writing.workspace), ...(runtime ? ["--runtime", runtime] : []), ...(reset ? ["--reset"] : [])], workspace);
-      await markLifecycle(workspace, "writing", "completed", "LongWrite command returned successfully");
-      await writeMaliangProvenance(workspace, "writing_phase_completed");
+      const writingWorkspace = path.join(workspace, project.components.writing.workspace);
+      await runComponent("longwrite", ["run", writingWorkspace, ...(runtime ? ["--runtime", runtime] : []), ...(reset ? ["--reset"] : [])], workspace);
+      // A successful return is not a finished manuscript. MalaClaw exits
+      // nonzero only for `failed`, so an outline-approval gate, an operator
+      // pause and a cancellation all return here exactly like a completed
+      // run. Ask the engine what actually happened.
+      const outcome = engineLifecycleStatus(await readEngineFlowStatus(writingWorkspace));
+      await markLifecycle(workspace, "writing", outcome.status, outcome.detail);
+      await writeMaliangProvenance(workspace,
+        outcome.status === "completed" ? "writing_phase_completed" : "writing_phase_checkpoint");
     } catch (error) {
       await markLifecycle(workspace, "writing", "blocked", error instanceof Error ? error.message : String(error));
       await writeMaliangProvenance(workspace, "writing_phase_blocked");

@@ -62,10 +62,16 @@ describe("diagnosis subflow", () => {
     else expect(tier).toBeUndefined();
   });
 
-  it("declares the diagnosis stage as owning only its decision artifact", async () => {
+  it("declares the diagnosis decision and its auditable normalization backups", async () => {
     const stage = (await compiledStages()).find((s) => s.id === "diagnose_objective")!;
-    // Diagnosis produces a decision, never a manuscript edit.
-    expect(stage.owns).toEqual(["reviews/diagnosis.json"]);
+    // Diagnosis produces a decision, never a manuscript edit. If a validator
+    // unwraps a fenced JSON decision, the original bytes are an audit sidecar
+    // of that same decision rather than an undeclared workspace write.
+    expect(stage.owns).toEqual([
+      "reviews/diagnosis.json",
+      "reviews/diagnosis.json.pre-normalization.json",
+      "reviews/diagnosis.json.pre-normalization.md",
+    ]);
     expect(stage.kind).toBe("mutation");
   });
 

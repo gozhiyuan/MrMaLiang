@@ -38,6 +38,10 @@ export type AttemptRecord = z.infer<typeof AttemptRecord>;
 export const ATTEMPTS_PATH = path.join("repair", "attempts.jsonl");
 const REACHABILITY_PATH = path.join("reviews", "reachability.json");
 const OBSERVATION_STORE = path.join(".malaclaw", "observations");
+/** Where the engine publishes a read-only copy of the measured history for a
+ *  unit that declared it. Mirrors MalaClaw's `OBSERVATION_SNAPSHOT`; kept as a
+ *  literal so the domain does not import the engine to name a path. */
+const OBSERVATION_SNAPSHOT = path.join(".malaclaw", "flow", "engine-snapshot", "observations.json");
 
 export const DiagnosisPacket = z.object({
   version: z.literal(1),
@@ -96,13 +100,66 @@ export async function collapsedAttempts(workspaceDir: string): Promise<AttemptRe
   return ordered;
 }
 
+/**
+ * The engine's published observation snapshot, or undefined when there is
+ * none and the raw store is the right thing to read.
+ *
+ * `unavailable` is a hard stop rather than an empty history. The engine
+ * reached for the measured record and could not produce it; diagnosing from
+ * zero observations here would silently present "nothing has been measured"
+ * to the one unit whose whole job is to reason about what has.
+ */
+async function readObservationSnapshot(
+  workspaceDir: string,
+): Promise<DiagnosisPacket["observations"] | undefined> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(path.join(workspaceDir, OBSERVATION_SNAPSHOT), "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  const parsed = JSON.parse(raw) as {
+    observations?: Array<{ metric?: string; scope_key?: string; value?: number; sequence?: number; measured_at?: string }>;
+    unavailable?: string;
+  };
+  if (typeof parsed.unavailable === "string") {
+    throw new Error(
+      `${OBSERVATION_SNAPSHOT}: the engine could not be read for this objective's measured history — ${parsed.unavailable}`,
+    );
+  }
+  return (parsed.observations ?? []).flatMap((record) =>
+    typeof record.value === "number" && typeof record.metric === "string"
+      ? [{
+          metric: record.metric,
+          scope_key: record.scope_key ?? "",
+          value: record.value,
+          ...(record.sequence === undefined ? {} : { sequence: record.sequence }),
+          ...(record.measured_at === undefined ? {} : { measured_at: record.measured_at }),
+        }]
+      : []);
+}
+
 /** Every observation recorded for one metric, in sequence order.
  *
- * Read from the engine-owned store, not from a domain copy: the kernel is the
+ * Read from the engine-owned record, not from a domain copy: the kernel is the
  * only writer, and a second view of the same numbers is a second thing to keep
- * in step. */
+ * in step.
+ *
+ * There are two engine-owned forms, and which one exists says where this is
+ * running. Inside an isolated task workspace the store itself is unreachable —
+ * `.malaclaw` is excluded from materialization before declared reads are
+ * matched — so the engine publishes a read-only SNAPSHOT of the same numbers.
+ * Walking the raw store there silently produced an empty history, and
+ * diagnosis chose a strategy from nothing. */
 async function observationHistory(workspaceDir: string, metric: string | null): Promise<DiagnosisPacket["observations"]> {
   if (!metric) return [];
+  const snapshot = await readObservationSnapshot(workspaceDir);
+  if (snapshot !== undefined) {
+    return snapshot
+      .filter((row) => row.metric === metric)
+      .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
+  }
   const root = path.join(workspaceDir, OBSERVATION_STORE, encodeURIComponent(metric));
   const scopes = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
   const rows: DiagnosisPacket["observations"] = [];

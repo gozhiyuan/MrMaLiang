@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EVIDENCE_DOMAIN_IDS } from "../research/evidence-domains.js";
+import { PAPER_PROFILE_IDS } from "../paper-profiles.js";
 
 /**
  * The paper brief: what a person is asked for, in their own terms.
@@ -86,6 +87,25 @@ export const PaperBrief = z.object({
   kind: z.enum(["survey", "empirical"]).default("survey"),
 
   /**
+   * A stable identity for the workspace.
+   *
+   * Derived from the topic when absent. Pinned explicitly by `init` so that
+   * editing the topic later renames the paper and not the project — and so
+   * an id somebody chose is not quietly replaced on the next sync.
+   */
+  project_id: z.string().regex(/^[a-z][a-z0-9-]*$/).max(60).optional(),
+
+  /**
+   * The release/corpus/figure gate preset.
+   *
+   * Derived from length and repositories when absent, which is what most
+   * briefs want. Named explicitly when somebody has chosen one, because a
+   * derived profile changing underneath an edit to `length` would silently
+   * move every gate with it.
+   */
+  paper_profile: z.enum(PAPER_PROFILE_IDS).optional(),
+
+  /**
    * Where the literature comes from.
    *
    * A first-class field rather than an advanced override, because it decides
@@ -124,6 +144,20 @@ export const PaperBrief = z.object({
    *  author's own notes survive regeneration; nothing else in a generated
    *  file does. */
   notes: z.string().max(20_000).optional(),
+
+  /**
+   * Provenance written by `init`, never an author override. It preserves the
+   * initializer's derived configuration for an untouched workspace, but is
+   * applied only while the brief fields that produced it still match. This
+   * prevents old profile defaults from silently defeating a later effort or
+   * topic edit.
+   */
+  derived_defaults: z.object({
+    effort: z.enum(EFFORT_PRESETS),
+    topic: z.string(),
+    paper_profile: z.enum(PAPER_PROFILE_IDS).optional(),
+    overrides: z.record(z.unknown()),
+  }).strict().optional(),
 
   /**
    * Escape hatch for someone who genuinely needs a component setting the

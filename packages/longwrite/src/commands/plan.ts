@@ -28,6 +28,29 @@ export type CheckResult = {
   ok: boolean;
   problems: string[];
   notes: string[];
+  /**
+   * Whether the files on disk were shown to be what this brief compiles to.
+   *
+   * Distinct from "this brief is not a runnable real paper": both belong in
+   * `check`, but only this may block `run`. A seed workspace is an explicit
+   * offline rehearsal and is deliberately ineligible as a real paper, which
+   * says nothing about whether its manifest is current — and `maliang sync`,
+   * the remediation the run guard offers, cannot change it.
+   *
+   * `verified` exists because an empty problem list has two meanings. It is
+   * empty when the comparison ran and found nothing wrong, and it is ALSO
+   * empty when the comparison never ran — a brief that does not parse has no
+   * desired generation to compare against, so no drift can be detected and
+   * the previous manifest would have executed unchallenged. Synchronization
+   * has to be established, not merely un-contradicted.
+   */
+  synchronization: {
+    /** True only when the comparison completed. */
+    verified: boolean;
+    problems: string[];
+    /** Why no comparison could be made, when `verified` is false. */
+    reason?: string;
+  };
 };
 
 /**
@@ -42,19 +65,22 @@ export async function checkWorkspace(workspaceDir: string): Promise<CheckResult>
   const resolved = path.resolve(workspaceDir);
   const problems: string[] = [];
   const notes: string[] = [];
+  const synchronization: string[] = [];
+  let synchronizationVerified = false;
+  let synchronizationReason: string | undefined;
 
   const [
     { loadBrief, hasBrief, compileBriefBodies },
-    { applyAdvancedOverrides, compileBrief },
+    { applyAdvancedOverrides, applyDerivedDefaults, compileBrief, findFinalPageConstraintViolations },
     { renderPlanSummary },
     { findBudgetViolations },
     { buildProjectConfigDocument },
     { compileOptionsFor },
     { loadMode },
     { LongWriteProjectConfig, loadProjectConfig },
-    { compileModeToManifest },
+    { compileModeToManifest, manifestToYaml },
     { auditWorkflowContracts, formatContractFindings },
-    { findOwnershipConflicts },
+    { findOwnershipConflicts, findGenerationDrift },
   ] = await Promise.all([
     import("../lib/brief/sync.js"),
     import("../lib/brief/compile.js"),
@@ -81,17 +107,32 @@ export async function checkWorkspace(workspaceDir: string): Promise<CheckResult>
       // configuration that `sync` then refuses — the worst possible split,
       // because the free command would bless what the real one rejects.
       const document = await buildProjectConfigDocument({ ...compiled.scaffold, mode, targetDir: resolved });
-      const merged = LongWriteProjectConfig.parse(applyAdvancedOverrides(document, brief.advanced));
+      const merged = LongWriteProjectConfig.parse(applyAdvancedOverrides(
+        applyDerivedDefaults(document, brief),
+        brief.advanced,
+      ));
       manifestSource = merged as unknown as Record<string, unknown>;
       for (const item of compiled.unsupported) problems.push(`Not supported as asked: ${item}`);
       // The same post-merge ceiling check `sync` performs, so `check` cannot
       // bless a brief that `sync` will refuse.
-      problems.push(...findBudgetViolations(brief, manifestSource));
+      // A stated ceiling the compiled configuration exceeds is a consistency
+      // failure, not a matter of taste: it blocks the run as well as the check.
+      const budgetViolations = findBudgetViolations(brief, manifestSource);
+      problems.push(...budgetViolations);
+      synchronization.push(...budgetViolations);
+      // Page floors may be inherited from a paper profile while the maximum
+      // comes from the brief. Validate the FINAL merged configuration, not
+      // just the two values the author happened to type.
+      problems.push(...findFinalPageConstraintViolations(manifestSource));
       const summary = await renderPlanSummary(resolved, brief, compiled, merged as unknown as EffectiveConfig);
       for (const item of summary.missingPrerequisites) problems.push(item);
       notes.push(`Brief compiles to paper profile ${compiled.paperProfileId} at effort "${brief.effort}".`);
     } catch (error) {
-      problems.push(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      problems.push(message);
+      // No desired generation exists, so nothing can be compared against the
+      // manifest on disk. That is a refusal to run, not a silent pass.
+      synchronizationReason = `project-brief.yaml could not be compiled, so the generated files could not be compared against it: ${message}`;
     }
   } else {
     try {
@@ -110,7 +151,9 @@ export async function checkWorkspace(workspaceDir: string): Promise<CheckResult>
     try {
       const { bodies } = await compileBriefBodies(resolved);
       for (const conflict of await findOwnershipConflicts(resolved, bodies)) {
-        problems.push(`${conflict.message} ${conflict.action}`);
+        const message = `${conflict.message} ${conflict.action}`;
+        problems.push(message);
+        synchronization.push(message);
       }
     } catch {
       // The brief already failed to compile above; that problem is reported
@@ -129,12 +172,77 @@ export async function checkWorkspace(workspaceDir: string): Promise<CheckResult>
       const findings = auditWorkflowContracts(manifest.workflow ?? {});
       if (findings.length > 0) problems.push(`Workflow dependency problems:\n${formatContractFindings(findings)}`);
       else notes.push("Every declared workflow dependency has a producer.");
+
+      // 4. And the artifacts `run` will ACTUALLY execute.
+      //
+      // Everything above audits a workflow recompiled in memory. `run`
+      // executes `malaclaw.yaml` from disk, and nothing compared the two — so
+      // an unparseable, deleted or simply unsynced manifest was reported
+      // "Ready to run" while describing a configuration that is not the one
+      // on disk. The manifest was already compiled here for the topology
+      // audit, so this compares the bytes rather than compiling it twice.
+      const expected: Partial<Record<string, string>> = {
+        "malaclaw.yaml": manifestToYaml(manifest as Record<string, unknown>),
+      };
+      const briefDriven = await hasBrief(resolved);
+      let generationFailure: string | undefined;
+      if (briefDriven) {
+        try {
+          const { bodies } = await compileBriefBodies(resolved);
+          Object.assign(expected, bodies);
+        } catch (error) {
+          // NOT swallowed. `longwrite.yaml` generation can fail on its own —
+          // contradictory merged publication constraints, for instance — while
+          // the brief still parses and the workflow still compiles. Comparing
+          // only the manifest then found no drift, because those settings do
+          // not change the manifest, and called that a verified match while
+          // the configuration on disk was still the previous one.
+          generationFailure = error instanceof Error ? error.message : String(error);
+        }
+      }
+
+      const drift = await findGenerationDrift(resolved, expected);
+      for (const item of drift) {
+        const message = `${item.message} ${item.action}`;
+        problems.push(message);
+        synchronization.push(message);
+      }
+
+      // Verified means the WHOLE set was generated and compared. A subset that
+      // happens to match is not evidence about the files it left out.
+      const required = briefDriven
+        ? ["malaclaw.yaml", "longwrite.yaml", "project_brief.md"]
+        : ["malaclaw.yaml"];
+      const ungenerated = required.filter((file) => expected[file] === undefined);
+      if (ungenerated.length > 0) {
+        synchronizationReason ??=
+          `${ungenerated.join(", ")} could not be generated from project-brief.yaml, so `
+          + `${ungenerated.length === 1 ? "it was" : "they were"} never compared against the files on disk`
+          + `${generationFailure === undefined ? "" : `: ${generationFailure}`}`;
+      } else {
+        synchronizationVerified = true;
+        if (drift.length === 0) {
+          notes.push("The generated configuration and manifest on disk match this brief.");
+        }
+      }
     } catch (error) {
-      problems.push(`Workflow could not be compiled: ${error instanceof Error ? error.message : String(error)}`);
+      const message = error instanceof Error ? error.message : String(error);
+      problems.push(`Workflow could not be compiled: ${message}`);
+      synchronizationReason ??= `the workflow could not be compiled, so the manifest on disk could not be compared against it: ${message}`;
     }
   }
 
-  return { ok: problems.length === 0, problems, notes };
+  synchronizationReason ??= synchronizationVerified
+    ? undefined
+    : "the generated configuration and manifest could not be compared against project-brief.yaml";
+  return {
+    ok: problems.length === 0, problems, notes,
+    synchronization: {
+      verified: synchronizationVerified,
+      problems: synchronization,
+      ...(synchronizationVerified ? {} : { reason: synchronizationReason }),
+    },
+  };
 }
 
 export async function runCheck(workspaceDir: string): Promise<void> {
