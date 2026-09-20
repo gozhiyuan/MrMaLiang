@@ -33,6 +33,18 @@ function command(args: string[]): Buffer {
   });
 }
 
+function failedCommand(args: string[]): string {
+  try {
+    command(args);
+  } catch (error) {
+    const value = error as { stderr?: Buffer | string; stdout?: Buffer | string; message: string };
+    return [value.message, value.stdout?.toString(), value.stderr?.toString()].filter(Boolean).join("\n");
+  }
+  throw new Error(`expected public maliang command to stop: ${args.join(" ")}`);
+}
+
+type FlowState = { status?: string; units?: Record<string, { status?: string; lastError?: string }> };
+
 describe("offline live-provider boundary", () => {
   it("retrieves a multi-provider corpus through the public Maliang command without network access", async () => {
     const workspace = path.join(root, "paper");
@@ -43,6 +55,7 @@ describe("offline live-provider boundary", () => {
       "--", "--research-provider", "multi", "--research-workflow-profile", "fast",
       "--research-target-candidates", "120", "--research-query-budget", "1",
       "--research-writing-strategy", "scaffold_then_revise", "--target-length-words", "8000",
+      "--taxonomy", "memory architecture",
     ]);
 
     // This is the same public proxy an operator uses.  It invokes LongWrite's
@@ -62,4 +75,62 @@ describe("offline live-provider boundary", () => {
     // it must follow classification and semantic selection, rather than a
     // hand-arranged direct command sequence that skips those dependencies.
   }, 180_000);
+
+  it("repairs an invalid model gate and continues through the real engine topology", async () => {
+    const workspace = path.join(root, "engine");
+    command([
+      "init", workspace, "--template", "paper.survey",
+      "--topic", "A survey of memory architectures for planning agents",
+      "--research-paper-profile", "flagship_short_paper",
+      "--", "--research-provider", "multi", "--research-workflow-profile", "fast",
+      "--research-target-candidates", "120", "--research-query-budget", "1",
+      "--research-writing-strategy", "scaffold_then_revise", "--target-length-words", "8000",
+      "--taxonomy", "memory architecture",
+    ]);
+
+    // The scaffold's generic dry-run content is deliberately not accepted as
+    // a semantic judgment.  This is the required failed gate: the engine has
+    // already performed isolated task commits for retrieval/classification,
+    // and stops on a model artifact that its real validator rejects.
+    const first = failedCommand(["run", workspace, "--runtime", "dry-run"]);
+    expect(first).toContain("semantic_screen");
+    const statePath = path.join(workspace, "writing", ".malaclaw", "flow", "state.json");
+    const initial = JSON.parse(await fs.readFile(statePath, "utf-8")) as FlowState;
+    expect(initial.status).toBe("failed");
+    expect(initial.units?.recall?.status).toBe("succeeded");
+    expect(initial.units?.semantic_screen?.lastError).toContain("semantic-screen contract");
+    expect(initial.units?.semantic_screen?.lastError).not.toContain("undeclared_write");
+
+    // The repair is generated from the canonical candidates the engine
+    // committed, rather than inventing IDs in the fixture.  This is how the
+    // eventual full fixture will construct every deterministic model response.
+    const candidates = JSON.parse(await fs.readFile(
+      path.join(workspace, "writing", "sources", "semantic-screening-candidates.json"), "utf-8",
+    )) as { candidates: Array<{ id: string }> };
+    const fixturePath = path.join(workspace, "writing", ".malaclaw", "fixtures", "sources", "semantic-screening.json");
+    await fs.mkdir(path.dirname(fixturePath), { recursive: true });
+    await fs.writeFile(fixturePath, JSON.stringify({
+      version: 1,
+      screenings: candidates.candidates.map((candidate) => ({
+        source_id: candidate.id,
+        taxonomy_cells: ["memory architecture"],
+        chapter_role: "comparison",
+        semantic_relevance: "high",
+        rationale: "The retrieved study reports a bounded comparison of memory architecture choices for planning agents.",
+        recommended_depth: "B",
+        fulltext_priority: true,
+      })),
+    }, null, 2), "utf-8");
+
+    // Public retry clears only the failed unit.  `--reset` is intentionally
+    // not used: the acceptance requirement is that retrieval and accepted
+    // state survive the repair rather than being recomputed from scratch.
+    command(["writing", "--", "retry", workspace]);
+    const second = failedCommand(["run", workspace, "--runtime", "dry-run"]);
+    expect(second).toContain("source_evidence_extract");
+    const repaired = JSON.parse(await fs.readFile(statePath, "utf-8")) as FlowState;
+    expect(repaired.units?.semantic_screen?.status).toBe("succeeded");
+    expect(repaired.units?.fulltext?.status).toBe("succeeded");
+    expect(repaired.units?.source_evidence_extract?.lastError).toContain("source-evidence contract");
+  }, 240_000);
 });
