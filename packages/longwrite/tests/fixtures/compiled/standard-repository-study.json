@@ -572,18 +572,18 @@
         },
         "kind": "mutation",
         "owns": [
-          "sources/deduped_sources.jsonl",
-          "sources/venue-upgrades.jsonl",
+          "reports/metadata-enrichment.md",
           "reports/venue-upgrade.md",
+          "sources/deduped_sources.jsonl",
           "sources/metadata-upgrades.jsonl",
-          "reports/metadata-enrichment.md"
+          "sources/venue-upgrades.jsonl"
         ],
         "writes": [
-          "sources/deduped_sources.jsonl",
-          "sources/venue-upgrades.jsonl",
+          "reports/metadata-enrichment.md",
           "reports/venue-upgrade.md",
+          "sources/deduped_sources.jsonl",
           "sources/metadata-upgrades.jsonl",
-          "reports/metadata-enrichment.md"
+          "sources/venue-upgrades.jsonl"
         ],
         "corrective_capability": "operator",
         "reads": [
@@ -1624,6 +1624,7 @@
         "phase": "write",
         "kind": "mutation",
         "owns": [
+          "reports/metrics.json",
           "reviews/visual-qa.json",
           "reviews/visual-qa.json.pre-normalization.json",
           "reviews/visual-qa.json.pre-normalization.md",
@@ -1632,6 +1633,7 @@
           "reviews/visual-qa.md.pre-normalization.md"
         ],
         "writes": [
+          "reports/metrics.json",
           "reviews/visual-qa.json",
           "reviews/visual-qa.json.pre-normalization.json",
           "reviews/visual-qa.json.pre-normalization.md",
@@ -1642,6 +1644,7 @@
         "reads": [
           "build/manuscript.pdf",
           "longwrite.yaml",
+          "reports/metrics.json",
           "reports/visual-render-manifest.json"
         ]
       },
@@ -1727,6 +1730,7 @@
         "kind": "mutation",
         "owns": [
           "reports/metrics.json",
+          "reports/regressions.md",
           "reports/score-history.json",
           "reviews/review-round-001.md",
           "reviews/review-round-001.md.pre-normalization.json",
@@ -1737,6 +1741,7 @@
         ],
         "writes": [
           "reports/metrics.json",
+          "reports/regressions.md",
           "reports/score-history.json",
           "reviews/review-round-001.md",
           "reviews/review-round-001.md.pre-normalization.json",
@@ -1921,17 +1926,19 @@
         "phase": "improve",
         "kind": "mutation",
         "owns": [
-          "repair/**"
+          "repair/**",
+          "repair/diagnosis-packet.json"
         ],
         "writes": [
+          "repair/**",
           "repair/diagnosis-packet.json"
         ],
         "reads": [
+          ".malaclaw/flow/engine-snapshot/observations.json",
           "longwrite.yaml",
           "repair/**",
-          "reviews/**",
           "reports/**",
-          ".malaclaw/flow/engine-snapshot/observations.json"
+          "reviews/**"
         ],
         "outputs": [
           "repair/diagnosis-packet.json"
@@ -1988,7 +1995,8 @@
             "unit"
           ]
         },
-        "phase": "improve"
+        "phase": "improve",
+        "writes": []
       },
       {
         "id": "measure_round_metrics",
@@ -2075,7 +2083,8 @@
             "round"
           ]
         },
-        "phase": "improve"
+        "phase": "improve",
+        "writes": []
       },
       {
         "id": "assess_review_disagreement",
@@ -2084,18 +2093,18 @@
         "title": "Measure how far the persona reviews disagree",
         "kind": "mutation",
         "owns": [
-          "reports/review-disagreement.json",
-          "reports/metrics.json"
+          "reports/metrics.json",
+          "reports/review-disagreement.json"
         ],
         "writes": [
-          "reports/review-disagreement.json",
-          "reports/metrics.json"
+          "reports/metrics.json",
+          "reports/review-disagreement.json"
         ],
         "corrective_capability": "operator",
         "reads": [
           "longwrite.yaml",
-          "reviews/scorecard.json",
-          "reports/metrics.json"
+          "reports/metrics.json",
+          "reviews/scorecard.json"
         ],
         "optional_inputs": [
           "reviews/scorecard.json"
@@ -2123,11 +2132,13 @@
         "title": "Resolve a material disagreement between persona reviews",
         "when": "review_score_disagreement >= 1",
         "owns": [
+          "reviews/adjudication/**",
           "reviews/adjudication/review_score.json",
           "reviews/adjudication/review_score.json.pre-normalization.json",
           "reviews/adjudication/review_score.json.pre-normalization.md"
         ],
         "writes": [
+          "reviews/adjudication/**",
           "reviews/adjudication/review_score.json",
           "reviews/adjudication/review_score.json.pre-normalization.json",
           "reviews/adjudication/review_score.json.pre-normalization.md"
@@ -2194,6 +2205,7 @@
           "figures/",
           "longwrite.yaml",
           "paper/",
+          "reports/metrics.json",
           "reports/visual-render-manifest.json",
           "reviews/visual-qa.json"
         ],
@@ -2217,7 +2229,8 @@
             "rendered_visual_review"
           ]
         },
-        "phase": "improve"
+        "phase": "improve",
+        "writes": []
       },
       {
         "id": "acquire_review_score",
@@ -2231,11 +2244,33 @@
         ],
         "owns": [],
         "reads": [
+          "build/manuscript.pdf",
           "chapters/",
+          "chapters/*.md",
+          "codebases/manifest.json",
+          "evidence/citation-ledger.jsonl",
+          "evidence/codebase-analysis.json",
+          "evidence/codebase-comparison.json",
+          "evidence/codebase-context.md",
+          "evidence/coverage.json",
+          "feedback/user-feedback.md",
+          "figures/manifest.json",
           "longwrite.yaml",
+          "outline.json",
+          "outline.md",
           "paper/main.tex",
+          "project_brief.md",
+          "reports/evidence-audit.md",
+          "reports/metrics.json",
+          "reports/score-history.json",
+          "reports/word-metrics.md",
+          "reviews/**",
+          "reviews/action-plan.json",
           "reviews/adjudication/review_score.json",
-          "reviews/scorecard.json"
+          "reviews/artifact-plan.json",
+          "reviews/scorecard.json",
+          "reviews/visual-qa.json",
+          "reviews/visual-qa.md"
         ],
         "writes_observations": [
           "review_score"
@@ -2257,7 +2292,8 @@
             "review_score"
           ]
         },
-        "phase": "improve"
+        "phase": "improve",
+        "writes": []
       },
       {
         "id": "acquire_claim_support",
@@ -2272,9 +2308,11 @@
         "owns": [],
         "reads": [
           "chapters/",
+          "chapters/*.md",
           "evidence/active-validated-source-evidence.json",
           "evidence/citation-ledger.jsonl",
           "longwrite.yaml",
+          "reports/evidence-audit.md",
           "reviews/claim-judgments.jsonl"
         ],
         "writes_observations": [
@@ -2297,7 +2335,8 @@
             "claim_support"
           ]
         },
-        "phase": "improve"
+        "phase": "improve",
+        "writes": []
       },
       {
         "id": "acquire_latex_build_status",
@@ -2311,12 +2350,29 @@
         ],
         "owns": [],
         "reads": [
+          "chapters/**",
+          "chapters/*.md",
+          "data/**",
+          "evidence/**",
+          "evidence/citation-ledger.jsonl",
+          "figures/**",
           "longwrite.yaml",
+          "outline.json",
+          "paper/**",
+          "paper/abstract.md",
           "paper/main.tex",
           "paper/references.bib",
           "paper/sections/",
           "paper/template/",
-          "reports/latex-build.md"
+          "references/**",
+          "reports/**",
+          "reports/evidence-audit.md",
+          "reports/latex-build.md",
+          "reports/remediation-plan.json",
+          "reviews/artifact-plan.json",
+          "sources/**",
+          "sources/bibliography.bib",
+          "tables/**"
         ],
         "writes_observations": [
           "latex_build_status"
@@ -2338,7 +2394,8 @@
             "latex_build_status"
           ]
         },
-        "phase": "improve"
+        "phase": "improve",
+        "writes": []
       },
       {
         "id": "final_release_assessment",
@@ -3219,6 +3276,7 @@
             "phase": "improve",
             "kind": "mutation",
             "owns": [
+              "reports/metrics.json",
               "reviews/visual-qa.json",
               "reviews/visual-qa.json.pre-normalization.json",
               "reviews/visual-qa.json.pre-normalization.md",
@@ -3227,6 +3285,7 @@
               "reviews/visual-qa.md.pre-normalization.md"
             ],
             "writes": [
+              "reports/metrics.json",
               "reviews/visual-qa.json",
               "reviews/visual-qa.json.pre-normalization.json",
               "reviews/visual-qa.json.pre-normalization.md",
@@ -3237,6 +3296,7 @@
             "reads": [
               "build/manuscript.pdf",
               "longwrite.yaml",
+              "reports/metrics.json",
               "reports/visual-render-manifest.json"
             ]
           },
@@ -3327,6 +3387,7 @@
             "kind": "mutation",
             "owns": [
               "reports/metrics.json",
+              "reports/regressions.md",
               "reports/score-history.json",
               "reviews/review-round-001.md",
               "reviews/review-round-001.md.pre-normalization.json",
@@ -3337,6 +3398,7 @@
             ],
             "writes": [
               "reports/metrics.json",
+              "reports/regressions.md",
               "reports/score-history.json",
               "reviews/review-round-001.md",
               "reviews/review-round-001.md.pre-normalization.json",
@@ -3544,6 +3606,18 @@
               "reports/evidence-audit.json",
               "reports/metrics.json"
             ],
+            "owns": [
+              "reports/action-acceptance.json",
+              "reports/final-release-progress.json",
+              "reports/final-release-progress.md",
+              "reports/metrics.json"
+            ],
+            "writes": [
+              "reports/action-acceptance.json",
+              "reports/final-release-progress.json",
+              "reports/final-release-progress.md",
+              "reports/metrics.json"
+            ],
             "outputs": [
               "reports/final-release-progress.json",
               "reports/final-release-progress.md",
@@ -3564,16 +3638,6 @@
             "when": "final_release_gate_pass < 1",
             "phase": "improve",
             "kind": "mutation",
-            "owns": [
-              "reports/action-acceptance.json",
-              "reports/final-release-progress.json",
-              "reports/final-release-progress.md"
-            ],
-            "writes": [
-              "reports/action-acceptance.json",
-              "reports/final-release-progress.json",
-              "reports/final-release-progress.md"
-            ],
             "reads": [
               "longwrite.yaml",
               "reports/evidence-audit.json",
@@ -3746,12 +3810,20 @@
         },
         "kind": "mutation",
         "owns": [
-          "sources/citation-verification.jsonl",
-          "sources/**",
           "evidence/**",
           "fulltext/**",
+          "reports/fulltext.md",
+          "reports/metadata-enrichment.md",
+          "reports/metrics.json",
+          "reports/recall-plan.md",
+          "reports/reference-seeds.md",
+          "reports/research-expansion-checkpoint.json",
+          "reports/research-expansion.md",
+          "reports/research-tooling.md",
           "research/**",
-          "reports/research-expansion.md"
+          "sources/**",
+          "sources/citation-verification.jsonl",
+          "sources/metadata-upgrades.jsonl"
         ],
         "reads": [
           "evidence/**",
@@ -3759,6 +3831,8 @@
           "fulltext/**",
           "longwrite.yaml",
           "outline.json",
+          "reports/**",
+          "reports/metrics.json",
           "reports/research-expansion.md",
           "research/**",
           "research/retrieval-brief.json",
@@ -3771,7 +3845,23 @@
           "measure_unit_metrics",
           "measure_round_metrics"
         ],
-        "phase": "improve"
+        "phase": "improve",
+        "writes": [
+          "evidence/**",
+          "fulltext/**",
+          "reports/fulltext.md",
+          "reports/metadata-enrichment.md",
+          "reports/metrics.json",
+          "reports/recall-plan.md",
+          "reports/reference-seeds.md",
+          "reports/research-expansion-checkpoint.json",
+          "reports/research-expansion.md",
+          "reports/research-tooling.md",
+          "research/**",
+          "sources/**",
+          "sources/citation-verification.jsonl",
+          "sources/metadata-upgrades.jsonl"
+        ]
       },
       {
         "id": "repair_bibliography",
@@ -3804,8 +3894,8 @@
         },
         "kind": "mutation",
         "owns": [
-          "sources/bibliography.bib",
-          "reports/bibliography-repair.md"
+          "reports/bibliography-repair.md",
+          "sources/bibliography.bib"
         ],
         "reads": [
           "longwrite.yaml",
@@ -3817,7 +3907,11 @@
         "evaluate_with": [
           "measure_round_metrics"
         ],
-        "phase": "improve"
+        "phase": "improve",
+        "writes": [
+          "reports/bibliography-repair.md",
+          "sources/bibliography.bib"
+        ]
       },
       {
         "id": "repair_citation_plan",
@@ -3853,8 +3947,8 @@
         },
         "kind": "mutation",
         "owns": [
-          "sources/citation_plan.jsonl",
-          "reports/citation-plan-repair.md"
+          "reports/citation-plan-repair.md",
+          "sources/citation_plan.jsonl"
         ],
         "reads": [
           "longwrite.yaml",
@@ -3867,7 +3961,11 @@
         "evaluate_with": [
           "measure_round_metrics"
         ],
-        "phase": "improve"
+        "phase": "improve",
+        "writes": [
+          "reports/citation-plan-repair.md",
+          "sources/citation_plan.jsonl"
+        ]
       },
       {
         "id": "repair_source_metadata",
@@ -3901,12 +3999,14 @@
         },
         "kind": "mutation",
         "owns": [
-          "sources/classified_sources.jsonl",
-          "sources/citation-verification.jsonl",
-          "sources/**",
           "reports/source-identities.md",
           "reports/source-metadata-repair.md",
-          "reports/source-verification.md"
+          "reports/source-verification.md",
+          "sources/**",
+          "sources/citation-verification.jsonl",
+          "sources/classified_sources.jsonl",
+          "sources/metadata-replacement-requests.json",
+          "sources/source-identities.jsonl"
         ],
         "reads": [
           "longwrite.yaml",
@@ -3921,7 +4021,17 @@
         "evaluate_with": [
           "measure_round_metrics"
         ],
-        "phase": "improve"
+        "phase": "improve",
+        "writes": [
+          "reports/source-identities.md",
+          "reports/source-metadata-repair.md",
+          "reports/source-verification.md",
+          "sources/**",
+          "sources/citation-verification.jsonl",
+          "sources/classified_sources.jsonl",
+          "sources/metadata-replacement-requests.json",
+          "sources/source-identities.jsonl"
+        ]
       },
       {
         "id": "reopen_outline",
@@ -3977,13 +4087,17 @@
         "max_invocations": 10,
         "kind": "mutation",
         "owns": [
+          "feedback/outline-revision.md",
           "outline.json",
           "outline.md",
-          "feedback/outline-revision.md",
           "reviews/outline-revision.md"
         ],
         "reads": [
+          "codebases/manifest.json",
           "evidence/active-validated-source-evidence.json",
+          "evidence/codebase-analysis.json",
+          "evidence/codebase-comparison.json",
+          "evidence/codebase-context.md",
           "evidence/source-packets.json",
           "feedback/outline-revision.md",
           "longwrite.yaml",
@@ -4007,7 +4121,13 @@
           "measure_round_metrics",
           "acquire_review_score"
         ],
-        "phase": "improve"
+        "phase": "improve",
+        "writes": [
+          "feedback/outline-revision.md",
+          "outline.json",
+          "outline.md",
+          "reviews/outline-revision.md"
+        ]
       },
       {
         "id": "revise_sections",
@@ -4082,14 +4202,22 @@
         },
         "kind": "mutation",
         "owns": [
+          "chapters/",
           "chapters/**",
+          "chapters/*.md",
+          "evidence/citation-ledger.jsonl",
           "paper/abstract.md",
           "reviews/revision-report.md"
         ],
         "reads": [
+          "chapters/",
           "chapters/**",
           "chapters/*.md",
+          "codebases/manifest.json",
           "evidence/citation-ledger.jsonl",
+          "evidence/codebase-analysis.json",
+          "evidence/codebase-comparison.json",
+          "evidence/codebase-context.md",
           "evidence/section-*.json",
           "feedback/user-feedback.md",
           "fulltext/*.md",
@@ -4120,7 +4248,15 @@
           "acquire_review_score",
           "acquire_rendered_visual_review"
         ],
-        "phase": "improve"
+        "phase": "improve",
+        "writes": [
+          "chapters/",
+          "chapters/**",
+          "chapters/*.md",
+          "evidence/citation-ledger.jsonl",
+          "paper/abstract.md",
+          "reviews/revision-report.md"
+        ]
       },
       {
         "id": "revise_visual_plan",
@@ -4161,11 +4297,15 @@
         "kind": "mutation",
         "owns": [
           "figures/**",
-          "tables/**",
+          "figures/placement-plan.json",
           "paper/template/**",
-          "figures/placement-plan.json"
+          "tables/**"
         ],
         "reads": [
+          "codebases/manifest.json",
+          "evidence/codebase-analysis.json",
+          "evidence/codebase-comparison.json",
+          "evidence/codebase-context.md",
           "evidence/coverage.json",
           "figures/**",
           "figures/placement-plan.json",
@@ -4196,7 +4336,13 @@
           "evidence/codebase-analysis.json",
           "evidence/codebase-comparison.json"
         ],
-        "phase": "improve"
+        "phase": "improve",
+        "writes": [
+          "figures/**",
+          "figures/placement-plan.json",
+          "paper/template/**",
+          "tables/**"
+        ]
       },
       {
         "id": "request_operator_clarification",
@@ -4238,7 +4384,10 @@
           "reviews/action-plan.json",
           "reviews/clarification-request.md"
         ],
-        "phase": "improve"
+        "phase": "improve",
+        "writes": [
+          "reviews/clarification-request.md"
+        ]
       }
     ],
     "ir_version": 2,
