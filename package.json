@@ -19,6 +19,7 @@
     "test:integration": "npm run test --workspace @mr-maliang/maliang -- empirical-handoff.e2e.test.ts",
     "maliang": "node apps/maliang/dist/cli.js",
     "release:check": "npm run check:versions && npm test && npm run maliang -- template list",
+    "acceptance:matrix": "node scripts/acceptance-matrix.mjs",
     "smoke:execution": "node scripts/execution-smoke.mjs",
     "check:versions": "node scripts/check-workspace-versions.mjs"
   }
