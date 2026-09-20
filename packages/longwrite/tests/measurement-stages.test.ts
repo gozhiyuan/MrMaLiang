@@ -15,7 +15,7 @@ afterEach(async () => {
 
 type Stage = {
   id: string; kind?: string; owns?: string[]; writes_observations?: string[];
-  outputs?: string[]; command?: { args: string[] };
+  outputs?: string[]; reads?: string[]; stages?: Stage[]; command?: { args: string[] };
 };
 
 async function compiledManifest(): Promise<{ workflow: { stages: Stage[] } }> {
@@ -55,6 +55,22 @@ describe("measurement stages", () => {
       expect(stages.map((s) => s.id), `${metric} must have exactly one producer`).toHaveLength(1);
       expect(stages[0].id).toBe(`acquire_${metric}`);
       expect(stages[0].writes_observations).toEqual([metric]);
+    }
+  });
+
+  it("gives each model acquisition the complete read surface of the producer receipt it verifies", async () => {
+    const manifest = await compiledManifest();
+    const improve = manifest.workflow.stages.find((stage) => stage.id === "improve")!;
+    for (const [metric, output] of [
+      ["review_score", "reviews/scorecard.json"],
+      ["claim_support", "reviews/claim-judgments.jsonl"],
+      ["rendered_visual_review", "reviews/visual-qa.json"],
+    ]) {
+      const acquisition = manifest.workflow.stages.find((stage) => stage.id === `acquire_${metric}`)!;
+      const producer = (improve.stages ?? []).find((stage) => stage.outputs?.includes(output))!;
+      expect(producer, `${metric} producer`).toBeDefined();
+      expect(acquisition.reads, `${metric} acquisition reads`).toEqual(
+        expect.arrayContaining(producer.reads ?? []));
     }
   });
 

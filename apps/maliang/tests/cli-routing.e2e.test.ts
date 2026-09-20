@@ -166,6 +166,11 @@ describe("maliang command surface", () => {
     expect(plain.status, `${plain.stdout}${plain.stderr}`).toBe(0);
     // Absent the flag, a resumable flow must not be reset out from under it.
     expect(await fs.readFile(log, "utf8")).not.toContain("--reset");
+
+    await fs.rm(log);
+    const simulated = stubbed(["run", workspace, "--runtime", "codex", "--simulate"]);
+    expect(simulated.status, `${simulated.stdout}${simulated.stderr}`).toBe(0);
+    expect(await fs.readFile(log, "utf8")).toContain("flow run --runtime codex --simulate");
   });
 
   it("does not expose incubating experiment protocols as flagship blueprints", () => {

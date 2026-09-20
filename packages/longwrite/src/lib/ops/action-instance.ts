@@ -421,17 +421,21 @@ export async function materializeAction(
  *
  * The template's readable surface is a ceiling written for every dispatch this
  * capability will ever make; a repair of two sections does not need every
- * chapter, every source record and every evidence packet copied into its
- * isolated workspace. What it does need is the configuration and the planning
- * artifacts it was told to consult, so those are taken and the broad globs are
- * not — the concrete artifacts under repair are already in `owns`. */
+ * chapter copied into its isolated workspace.  A glob can nevertheless be a
+ * real validator dependency — section evidence packets are discovered by
+ * section ID only after a repair is materialized.  Retain declared globs and
+ * directory reads verbatim (they remain bounded by the catalog template),
+ * while concrete optional paths still have to exist before we include them. */
 async function presentOptionalReads(
   workspaceDir: string, request: MaterializeRequest, owns: string[],
 ): Promise<string[]> {
-  const wanted = (request.readable ?? []).filter((entry) =>
-    !entry.includes("*") && !entry.endsWith("/") && !owns.includes(entry));
+  const wanted = (request.readable ?? []).filter((entry) => !owns.includes(entry));
   const present: string[] = [];
   for (const rel of wanted) {
+    if (rel.includes("*") || rel.endsWith("/")) {
+      present.push(rel);
+      continue;
+    }
     if (await fs.access(path.join(workspaceDir, rel)).then(() => true, () => false)) present.push(rel);
   }
   return present;

@@ -48,6 +48,10 @@ describe("action instances", () => {
     // capability writes on EVERY dispatch, which no finding will ever name.
     // Narrowing past them makes the worker's own report an undeclared write.
     expect(instance.owns).toContain("chapters/section-03.md");
+    // The external ledger validator derives this artifact from the revised
+    // prose inside the isolated action workspace. Its output must cross the
+    // same diff/commit boundary as the chapters it validates.
+    expect(instance.owns).toContain("evidence/citation-ledger.jsonl");
     expect(instance.owns).toContain("reviews/revision-report.md");
     expect(instance.owns).not.toContain("chapters/**");
   });
@@ -141,6 +145,17 @@ describe("action instances", () => {
     // Least privilege reaches the kernel as a request, not as a comment: a
     // prose repair asks for read/edit/write and nothing that touches a network.
     expect(instance.requested_tools).toEqual(["Edit", "Read", "Write"]);
+  });
+
+  it("retains a catalog-declared packet glob needed by a repair validator", async () => {
+    const dir = await workspace();
+    await fs.mkdir(path.join(dir, "evidence"), { recursive: true });
+    await fs.writeFile(path.join(dir, "evidence", "section-03.json"), "{}\n", "utf-8");
+    const instance = await materializeAction(dir, {
+      actionId: "a1", findings: [finding], observations,
+      readable: ["evidence/section-*.json"],
+    }) as { reads: string[] };
+    expect(instance.reads).toContain("evidence/section-*.json");
   });
 
   it("declares a strategy key including scope", async () => {

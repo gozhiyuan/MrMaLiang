@@ -70,7 +70,16 @@ const TEMPLATES: CapabilityTemplate[] = [
     // Prose only. A generated figure, table, placement or build artifact is
     // repaired by revise_visual_plan; letting this capability own them would
     // send a repair at a file the next render overwrites.
-    owns: ["chapters/**", "paper/abstract.md", "reviews/revision-report.md"],
+    // MalaClaw records the chapter directory itself when a materializer
+    // requests a whole-prose repair.  `chapters/**` authorizes its files but
+    // not the directory entry, so a legitimate bounded revision was rejected
+    // before it could run.  The directory grants no authority outside the
+    // same chapter namespace.
+    // The strict, non-seed revision action runs the evidence-ledger validator
+    // inside its task workspace. That validator derives this ledger from the
+    // revised chapter markers, so it is a bounded output of every dispatched
+    // section repair, not authority to alter the evidence corpus.
+    owns: ["chapters/", "chapters/**", "evidence/citation-ledger.jsonl", "paper/abstract.md", "reviews/revision-report.md"],
     // Prose repairs move round-tier metrics; the acquisition stages produce
     // the model metrics this capability is judged on and must not break. A
     // review-gate finding routed here compiles a review_score criterion, and a

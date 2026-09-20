@@ -64,6 +64,14 @@ describe("MalaClaw delegation", () => {
     ]);
   });
 
+  it("forwards simulation so pinned model stages cannot spend during an offline rehearsal", async () => {
+    const { ws, log } = await makeWorkspace();
+    await runWorkflow(ws, { runtime: "codex", simulate: true, skipValidate: true });
+    expect(await readCalls(log)).toEqual([
+      ["flow", "run", "--runtime", "codex", "--simulate"],
+    ]);
+  });
+
   it("propagates a nonzero MalaClaw boundary failure with its output", async () => {
     const { ws, log } = await makeWorkspace();
     process.env.MALACLAW_STUB_EXIT_CODE = "17";

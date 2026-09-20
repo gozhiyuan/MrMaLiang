@@ -130,6 +130,33 @@ export const OPERATION_CONTRACTS: Readonly<Record<string, OperationContract>> = 
       "sources/metadata-upgrades.jsonl",
     ],
   },
+  "evidence validate-ledger": {
+    // The revise-sections action validates its own output in the same task
+    // workspace.  Consolidation resolves every marker through the classified
+    // catalog and the matching section packet before rewriting the ledger.
+    // Omitting either made a good repair fail after it had already written
+    // prose, with an ENOENT from the isolated validator rather than an
+    // actionable citation finding.
+    reads: ["sources/classified_sources.jsonl", "chapters/**", "evidence/section-*.json"],
+    owns: ["evidence/citation-ledger.jsonl"],
+  },
+  "research repair-bibliography": {
+    reads: ["sources/classified_sources.jsonl"],
+    owns: ["sources/bibliography.bib", "reports/bibliography-repair.md"],
+  },
+  "research repair-source-metadata": {
+    reads: ["sources/classified_sources.jsonl", "sources/citation-verification.jsonl"],
+    owns: [
+      "sources/classified_sources.jsonl", "sources/metadata-replacement-requests.json",
+      "sources/source-identities.jsonl", "reports/source-identities.md",
+      "sources/citation-verification.jsonl", "reports/source-verification.md",
+      "reports/source-metadata-repair.md",
+    ],
+  },
+  "review request-clarification": {
+    reads: ["reviews/action-plan.json"],
+    owns: ["reviews/clarification-request.md"],
+  },
   "research reconcile-targets": {
     reads: ["research/target-ledger.json", "research/retrieval-brief.json", "sources/classified_sources.jsonl"],
     owns: ["research/target-ledger.json", "research/retrieval-brief.json"],
@@ -234,6 +261,14 @@ export const OPERATION_CONTRACTS: Readonly<Record<string, OperationContract>> = 
     reads: ["build/**", "paper/**", "figures/**", "reports/metrics.json"],
     owns: ["reports/metrics.json", "reviews/**"],
   },
+  "validate visual-review": {
+    // This validator runs after the model stage and records the validated
+    // verdict in the shared metric snapshot.  It must therefore be present
+    // in the unit envelope even when the model stage supplied a hand-audited
+    // QA-artifact envelope of its own.
+    reads: ["build/manuscript.pdf", "reports/visual-render-manifest.json", "reports/metrics.json"],
+    owns: ["reviews/visual-qa.json", "reviews/visual-qa.md", "reports/metrics.json"],
+  },
   "research corpus-gates": {
     reads: ["sources/**", "research/**", "evidence/**", "reports/metrics.json"],
     owns: ["reports/metrics.json"],
@@ -272,7 +307,10 @@ export const OPERATION_CONTRACTS: Readonly<Record<string, OperationContract>> = 
   },
   "review score": {
     reads: ["reports/metrics.json", "reports/score-history.json", "reviews/**"],
-    owns: ["reports/metrics.json", "reports/score-history.json"],
+    // The scorer also materializes the category-regression report. It is a
+    // durable review result, not diagnostic scratch output, so an isolated
+    // review unit must declare and commit it alongside its score history.
+    owns: ["reports/metrics.json", "reports/score-history.json", "reports/regressions.md"],
   },
 };
 
@@ -412,7 +450,7 @@ export const TRANSITIVE_OPERATION_AUDIT: Readonly<Record<string, TransitiveOpera
   "metrics evaluate": { implementation: "commands/metrics.ts#runMetricsEvaluate", reads: ["longwrite.yaml"], writes: ["reports/measurements.json"] },
   "research assert-evidence-sufficiency": { implementation: "commands/research.ts#runResearchAssertEvidenceSufficiency", reads: ["evidence/active-validated-source-evidence.json"], writes: ["reports/evidence-sufficiency.md"] },
   "research assess": { implementation: "commands/research.ts#runResearchAssess", reads: ["sources/classified_sources.jsonl"], writes: ["reports/research-assessment.json", "reports/research-assessment.md"] },
-  "research assess-final-release-progress": { implementation: "commands/research.ts#runResearchAssessFinalReleaseProgress", reads: ["reports/final-release-baseline.json", "reports/release-gates.json"], writes: ["reports/final-release-progress.json", "reports/action-acceptance.json"] },
+  "research assess-final-release-progress": { implementation: "commands/research.ts#runResearchAssessFinalReleaseProgress", reads: ["reports/final-release-baseline.json", "reports/release-gates.json"], writes: ["reports/final-release-progress.json", "reports/action-acceptance.json", "reports/metrics.json"] },
   "research assess-reachability": { implementation: "commands/research.ts#runResearchAssessReachability", reads: ["sources/**", "outline.json"], writes: ["reports/reachability-verdict.json"] },
   "research certify-source-evidence": { implementation: "commands/research.ts#runResearchCertifySourceEvidence", reads: ["evidence/source-packets.json", "sources/semantic-screening.json"], writes: ["evidence/validated-source-evidence.json", "reports/source-evidence-certification.json"] },
   "research citation-repair-packet": { implementation: "commands/research.ts#runResearchCitationRepairPacket", reads: ["evidence/citation-ledger.jsonl", "chapters/*.md"], writes: ["reviews/citation-repair-packet.json"] },
@@ -448,7 +486,14 @@ export const TRANSITIVE_OPERATION_AUDIT: Readonly<Record<string, TransitiveOpera
   "validate landmarks": { implementation: "commands/validate.ts#runValidateLandmarks", reads: ["project_brief.md"], writes: ["research/landmark-candidates.json"] },
   "validate latex": { implementation: "commands/validate.ts#runValidateLatex", reads: ["paper/**", "chapters/**"], writes: ["reports/latex-build.md"] },
   "validate search-plan": { implementation: "commands/validate.ts#runValidateSearchPlan", reads: ["research/landmark-candidates.json"], writes: ["sources/search-plan.json"] },
-  "validate visual-review": { implementation: "commands/validate.ts#runValidateVisualReview", reads: ["build/manuscript.pdf", "reports/visual-render-manifest.json"], writes: ["reviews/visual-qa.json", "reviews/visual-qa.md"] },
+  "validate visual-review": {
+    implementation: "commands/validate.ts#runValidateVisualReview",
+    // The schema validator reduces its pass/fail result into the durable
+    // metric snapshot.  It is therefore a merge writer, even though the
+    // model-owned visual-review stage itself only emits QA artifacts.
+    reads: ["build/manuscript.pdf", "reports/visual-render-manifest.json", "reports/metrics.json"],
+    writes: ["reviews/visual-qa.json", "reviews/visual-qa.md", "reports/metrics.json"],
+  },
 };
 
 /** The subcommand path an invocation names, e.g. `evidence index`. Values —

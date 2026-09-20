@@ -228,6 +228,7 @@ program
   .command("run <workspace>")
   .description("Validate and run a LongWrite workflow through MalaClaw")
   .option("--runtime <id>", "MalaClaw worker runtime, e.g. dry-run, script, codex, claude-code")
+  .option("--simulate", "Run model/API/remote units from deterministic fixtures while executing scripts")
   .option("--reset", "Reset existing MalaClaw flow state before running")
   .option("--skip-validate", "Skip malaclaw validate before running")
   .action(async (workspace, opts) => {

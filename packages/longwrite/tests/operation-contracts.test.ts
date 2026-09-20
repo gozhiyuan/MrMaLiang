@@ -33,7 +33,7 @@ import { loadMode } from "../src/lib/modes.js";
 type Command = { cmd: string; args: string[] };
 type Stage = {
   id?: string; command?: Command; reads?: string[]; owns?: string[]; writes?: string[];
-  stages?: Stage[]; steps?: Stage[];
+  stages?: Stage[]; steps?: Stage[]; validator_commands?: Command[];
 };
 
 function flatten(stages: Stage[]): Stage[] {
@@ -68,8 +68,11 @@ beforeAll(async () => {
       outlineReviewEnabled: true, outlineReviewMaxRounds: 2, outlineApprovalMode: "auto",
       improvementMaxRounds: 2, workflowProfile: "deep",
     },
-  } as never) as unknown as { workflow: { stages: Stage[] } };
-  stages = flatten(manifest.workflow.stages);
+  } as never) as unknown as { workflow: { stages: Stage[]; tool_catalog?: Stage[] } };
+  // Catalog actions execute in exactly the same task-isolation boundary once
+  // a dispatcher selects them.  Auditing only fixed stages left their
+  // validator commands unregistered and their transitive reads invisible.
+  stages = flatten([...manifest.workflow.stages, ...(manifest.workflow.tool_catalog ?? [])]);
 });
 
 function stage(id: string): Stage {
@@ -130,6 +133,13 @@ describe("R1 — indexing, allocation and drafting receive their real inputs", (
 
   it("gives scaffold drafting its citation plan", () => {
     expect(stage("draft").reads ?? []).toContain("sources/citation_plan.jsonl");
+  });
+
+  it("gives catalog section repairs the source and packet evidence their ledger validator resolves", () => {
+    for (const item of runningAny("evidence validate-ledger")) {
+      expect(item.reads ?? []).toEqual(expect.arrayContaining(["sources/classified_sources.jsonl", "chapters/**", "evidence/section-*.json"]));
+      expect(item.owns ?? []).toContain("evidence/citation-ledger.jsonl");
+    }
   });
 });
 
@@ -199,7 +209,7 @@ describe("R3 — planning and reservation decisions reach the stages that execut
 describe("R4 — merge writers read the state they merge into", () => {
   /** `owns` permits a write; it does not place the previous file in the task
    *  workspace. A command that MERGES must also read, or it overwrites. */
-  const mergesMetrics = ["render_visual_review", "corpus_gates", "baseline_review", "review"];
+  const mergesMetrics = ["render_visual_review", "visual_review", "corpus_gates", "baseline_review", "review"];
 
   it("reads reports/metrics.json wherever it owns it", () => {
     for (const item of stages) {

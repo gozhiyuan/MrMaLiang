@@ -1,11 +1,7 @@
 import { ARTIFACT_EVALUATORS } from "./artifacts.js";
 import { CORPUS_EVALUATORS, type EvaluatorFn } from "./corpus.js";
 import { MANUSCRIPT_EVALUATORS } from "./manuscript.js";
-
-/** Bumped when any evaluator's arithmetic changes. It enters the evaluator
- * digest, so a measurement taken by older code is not silently treated as
- * interchangeable with one taken by newer code. */
-export const EVALUATOR_VERSION = "1";
+export { EVALUATOR_VERSION } from "./version.js";
 
 /** Every deterministic evaluator, keyed by the metric it measures.
  *

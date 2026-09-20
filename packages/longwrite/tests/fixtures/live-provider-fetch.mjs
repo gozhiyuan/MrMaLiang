@@ -5,8 +5,15 @@
 
 const count = 32;
 const body = (provider, number) =>
-  `Fixture evidence ${provider} ${number} reports a reproducible comparison of memory architectures for planning agents. ` +
+  `Fixture evidence ${provider} ${number} reports a reproducible comparison of memory architecture choices for planning agents. ` +
   `The study evaluates retrieval, persistence, and limitations under a bounded protocol with explicit controls.`;
+
+// Full-text ingestion intentionally rejects short landing-page shells.  Keep
+// this fixture above that production floor, with distinct paragraphs so the
+// downstream extractor has real local prose from which to copy an excerpt.
+const fulltext = (url) => Array.from({ length: 20 }, (_, index) =>
+  `${body("fulltext", url)} Paragraph ${index + 1} records a distinct bounded observation for the evidence fixture.`,
+).join("\n\n");
 
 const openAlex = { results: Array.from({ length: count }, (_, offset) => {
   const number = offset + 1;
@@ -48,7 +55,12 @@ const semanticScholar = { data: Array.from({ length: count }, (_, offset) => {
 const crossref = { message: { items: Array.from({ length: count }, (_, offset) => {
   const number = offset + 1;
   return {
-    DOI: `10.9999/crossref.${number}`,
+    // Keep the provider record identity inside the first 16 normalized DOI
+    // characters (the Crossref provider uses that prefix in its stable source
+    // id). A trailing ordinal is intentionally insufficient and produces a
+    // shared source-ID suffix that the prose-redundancy evaluator sees across
+    // otherwise distinct citation markers.
+    DOI: `10.9999/x${number}-crossref`,
     title: [`Fixture Crossref ${number}`],
     abstract: body("crossref", number),
     author: [{ given: "Crossref", family: `Author ${number}` }],
@@ -87,6 +99,6 @@ globalThis.fetch = async (input) => {
   if (url.includes("api.openalex.org/works")) return Response.json(openAlex);
   if (url.includes("api.crossref.org/works")) return Response.json(crossref);
   if (url.includes("dblp.org/search/publ/api")) return Response.json(dblp);
-  if (url.startsWith("https://fixture.paper/") || url.startsWith("https://arxiv.org/")) return new Response(`${body("fulltext", url)}\n\n${body("fulltext", url)}\n`, { status: 200, headers: { "content-type": "text/plain" } });
+  if (url.startsWith("https://fixture.paper/") || url.startsWith("https://arxiv.org/")) return new Response(fulltext(url), { status: 200, headers: { "content-type": "text/plain" } });
   throw new Error(`live-shaped fixture rejected unexpected network request: ${url}`);
 };

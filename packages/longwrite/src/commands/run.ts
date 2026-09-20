@@ -5,6 +5,9 @@ import { loadWorkspaceEnv } from "../lib/workspace-env.js";
 
 export type RunCommandOptions = {
   runtime?: string;
+  /** Rehearse model/API/remote stages with deterministic MalaClaw fixtures
+   * while still executing script stages against their real task boundaries. */
+  simulate?: boolean;
   reset?: boolean;
   skipValidate?: boolean;
   /** Launch even though the generated artifacts differ from the brief. */
@@ -71,6 +74,7 @@ export async function runWorkflow(workspaceDir: string, opts: RunCommandOptions)
 
   const args = ["flow", "run"];
   if (opts.runtime) args.push("--runtime", opts.runtime);
+  if (opts.simulate) args.push("--simulate");
   if (opts.reset) args.push("--reset");
   console.log(`Running LongWrite workflow in ${resolved}`);
   await runMalaClaw(resolved, args, { stream: true });

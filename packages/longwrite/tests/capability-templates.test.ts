@@ -25,7 +25,7 @@ describe("capability templates", () => {
 
   it("declares an envelope that is the maximum a capability may ever touch", () => {
     expect(templateFor("revise_sections").owns).toEqual(
-      expect.arrayContaining(["chapters/**", "paper/abstract.md"]));
+      expect.arrayContaining(["chapters/**", "evidence/citation-ledger.jsonl", "paper/abstract.md"]));
     expect(templateFor("revise_sections").owns).not.toContain("figures/**");
   });
 

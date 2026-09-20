@@ -325,9 +325,16 @@ describe("compileModeToManifest", () => {
     expect(releaseRecovery?.stages?.find((stage) => stage.id === "citation_repair_packet")?.command).toMatchObject({
       args: expect.arrayContaining(["research", "citation-repair-packet", "."]),
     });
-    expect(releaseRecovery?.stages?.find((stage) => stage.id === "final_release_progress")?.command).toMatchObject({
+    const progress = releaseRecovery?.stages?.find((stage) => stage.id === "final_release_progress") as
+      | { command?: unknown; owns?: string[] }
+      | undefined;
+    expect(progress?.command).toMatchObject({
       args: expect.arrayContaining(["research", "assess-final-release-progress", "."]),
     });
+    // The progress assessor re-runs release validation, which merges the
+    // current release metrics. Its transactional envelope must therefore own
+    // that real side effect as well as the two progress reports it emits.
+    expect(progress?.owns).toContain("reports/metrics.json");
   });
 
   it("adds a pinned codebase-evidence stage only when repositories are configured", async () => {
@@ -564,6 +571,11 @@ describe("compileModeToManifest", () => {
     expect(expansion?.command).toMatchObject({ args: expect.arrayContaining(["research", "expand", ".", "--action-plan", "reviews/action-plan.json"]) });
     expect(expansion?.inputs).toEqual(expect.arrayContaining(["reviews/action-plan.json"]));
     expect(expansion?.optional_inputs).toEqual(expect.arrayContaining(["reviews/artifact-plan.json"]));
+    expect(expansion?.owns).toEqual(expect.arrayContaining([
+      "reports/metadata-enrichment.md",
+      "reports/research-expansion-checkpoint.json",
+      "reports/research-tooling.md",
+    ]));
     const reopen = workflow.tool_catalog?.find((action) => action.id === "reopen_outline");
     expect(reopen?.outputs).toEqual(["outline.md", "outline.json", "feedback/outline-revision.md"]);
     expect(reopen?.requires_human_approval).toBe(false);
@@ -580,6 +592,7 @@ describe("compileModeToManifest", () => {
       expect.objectContaining({ args: expect.arrayContaining(["evidence", "validate-ledger", "."]) }),
     ]));
     expect(revise?.retry).toMatchObject({ max_attempts: 2 });
+    expect(revise?.owns).toEqual(expect.arrayContaining(["chapters/", "chapters/**"]));
     expect(workflow.tool_catalog?.find((action) => action.id === "revise_visual_plan")?.outputs).toEqual(["figures/placement-plan.json"]);
     expect(workflow.tool_catalog?.find((action) => action.id === "request_operator_clarification")).toMatchObject({
       requires_operator_response: true,

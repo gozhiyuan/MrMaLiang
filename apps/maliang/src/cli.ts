@@ -294,7 +294,7 @@ async function prepareHandoff(workspace: string, manifest: string): Promise<void
   }
 }
 
-async function runWorkspace(target: string, runtime?: string, reset = false): Promise<void> {
+async function runWorkspace(target: string, runtime?: string, reset = false, simulate = false): Promise<void> {
   const workspace = path.resolve(target);
   const project = await readMaliangProject(workspace);
   if (project.components.experiment && project.handoff.mode === "run_then_import" && project.handoff.state !== "prepared") {
@@ -303,7 +303,7 @@ async function runWorkspace(target: string, runtime?: string, reset = false): Pr
     try { await fs.access(manifest); } catch {
       await markLifecycle(workspace, "experiment", "running");
       try {
-        await run("malaclaw", ["flow", "run", ...(runtime ? ["--runtime", runtime] : []), ...(reset ? ["--reset"] : [])], experimentDir);
+        await run("malaclaw", ["flow", "run", ...(runtime ? ["--runtime", runtime] : []), ...(simulate ? ["--simulate"] : []), ...(reset ? ["--reset"] : [])], experimentDir);
         await markLifecycle(workspace, "experiment", "awaiting_approval", "experiment flow has not yet produced an audited manifest");
         await writeMaliangProvenance(workspace, "experiment_phase_checkpoint");
         console.log("Experiment phase is not yet handoff-ready. Approve/retry it as needed, then run this command again.");
@@ -319,7 +319,7 @@ async function runWorkspace(target: string, runtime?: string, reset = false): Pr
   }
   if (project.components.experiment && !project.components.writing) {
     await markLifecycle(workspace, "experiment", "running");
-    await run("malaclaw", ["flow", "run", ...(runtime ? ["--runtime", runtime] : []), ...(reset ? ["--reset"] : [])], path.join(workspace, project.components.experiment.workspace));
+    await run("malaclaw", ["flow", "run", ...(runtime ? ["--runtime", runtime] : []), ...(simulate ? ["--simulate"] : []), ...(reset ? ["--reset"] : [])], path.join(workspace, project.components.experiment.workspace));
     await markLifecycle(workspace, "experiment", "awaiting_approval", "inspect the experiment flow state for completion");
     await writeMaliangProvenance(workspace, "standalone_experiment_checkpoint");
     return;
@@ -329,7 +329,7 @@ async function runWorkspace(target: string, runtime?: string, reset = false): Pr
     await markLifecycle(workspace, "writing", "running");
     try {
       const writingWorkspace = path.join(workspace, project.components.writing.workspace);
-      await runComponent("longwrite", ["run", writingWorkspace, ...(runtime ? ["--runtime", runtime] : []), ...(reset ? ["--reset"] : [])], workspace);
+      await runComponent("longwrite", ["run", writingWorkspace, ...(runtime ? ["--runtime", runtime] : []), ...(simulate ? ["--simulate"] : []), ...(reset ? ["--reset"] : [])], workspace);
       // A successful return is not a finished manuscript. MalaClaw exits
       // nonzero only for `failed`, so an outline-approval gate, an operator
       // pause and a cancellation all return here exactly like a completed
@@ -393,8 +393,9 @@ program.command("init <dir>")
 
 program.command("run <workspace>")
   .option("--runtime <id>", "MalaClaw runtime, e.g. codex or script")
+  .option("--simulate", "Run model/API/remote units from deterministic fixtures while executing scripts")
   .option("--reset", "Reset existing component flow state before running")
-  .action(async (workspace, options) => runWorkspace(workspace, options.runtime, options.reset === true));
+  .action(async (workspace, options) => runWorkspace(workspace, options.runtime, options.reset === true, options.simulate === true));
 
 program.command("status <workspace>").action(async (workspace) => {
   const resolved = path.resolve(workspace);

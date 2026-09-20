@@ -12,7 +12,7 @@ import { GLOBAL_SCOPE, scopeKey } from "../registry/scope.js";
 import { metricDefinition } from "../registry/metrics.js";
 import { metricId } from "../registry/ids.js";
 import { computeInputDigest, evaluatorDigest } from "../registry/digests.js";
-import { EVALUATOR_VERSION } from "../registry/evaluators/index.js";
+import { EVALUATOR_VERSION } from "../registry/evaluators/version.js";
 
 export type CorpusGateFinding = {
   id: string;

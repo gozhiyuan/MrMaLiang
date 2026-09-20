@@ -202,6 +202,10 @@ describe("compiler scorecard injection", () => {
       const commands = (stage.validator_commands as Array<{ args: string[] }>).map((c) => c.args.join(" "));
       expect(commands.some((c) => c.includes("validate scorecard"))).toBe(true);
       expect(commands.some((c) => c.includes("review score"))).toBe(true);
+      // `review score` produces the durable regression report as well as its
+      // metric/history merge. The compiled task contract must allow it at the
+      // engine boundary rather than relying on a populated workspace.
+      expect(stage.owns).toContain("reports/regressions.md");
     }
     // No intermediate loop stage may emit the official scorecard: the
     // post-rebuild review is the only in-loop scoring unit.

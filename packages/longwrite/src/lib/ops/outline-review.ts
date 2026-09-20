@@ -3,6 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 import { parseJsonl } from "../research/jsonl.js";
 import type { ClassifiedSource } from "../research/types.js";
+import { loadProjectConfigIfExists } from "../project-config.js";
 import { AgenticActionPlan, capabilityOf } from "./action-plan.js";
 
 export const OUTLINE_REVIEW_PATH = "reviews/outline-review.json";
@@ -83,15 +84,26 @@ async function readPass(workspaceDir: string, rel: string): Promise<boolean> {
   }
 }
 
+/** The fast profile deliberately omits the optional structure-audit unit.
+ * Its readiness gate must not nevertheless require an artifact that the
+ * compiled flow cannot produce.  Other profiles remain fail-closed: a
+ * missing audit is a failed prerequisite, not an implicit waiver. */
+async function structureAuditRequired(workspaceDir: string): Promise<boolean> {
+  const config = await loadProjectConfigIfExists(workspaceDir);
+  return config?.research.workflow_profile !== "fast";
+}
+
 /** The loop metric is script-owned. An LLM cannot declare its own outline
  * ready: deterministic contracts must pass and the review must contain no
  * unresolved major/critical finding. */
 export async function scoreOutlineReadiness(workspaceDir: string): Promise<{ ready: boolean; reportPath: string }> {
-  const [reviewRaw, surveyPass, structurePass] = await Promise.all([
+  const [reviewRaw, surveyPass, rawStructurePass, requiresStructureAudit] = await Promise.all([
     fs.readFile(path.join(workspaceDir, OUTLINE_REVIEW_PATH), "utf-8"),
     readPass(workspaceDir, "reports/survey-contract.json"),
     readPass(workspaceDir, "reports/structure-audit.json"),
+    structureAuditRequired(workspaceDir),
   ]);
+  const structurePass = !requiresStructureAudit || rawStructurePass;
   const review = OutlineReview.parse(JSON.parse(unwrapFence(reviewRaw).content));
   const blockers = review.findings.filter((finding) => finding.severity === "major" || finding.severity === "critical");
   const ready = surveyPass && structurePass && blockers.length === 0;
@@ -105,12 +117,13 @@ export async function scoreOutlineReadiness(workspaceDir: string): Promise<{ rea
     outline_blocking_findings: blockers.length,
     outline_survey_contract_pass: surveyPass ? 1 : 0,
     outline_structure_audit_pass: structurePass ? 1 : 0,
+    outline_structure_audit_required: requiresStructureAudit ? 1 : 0,
   }, null, 2)}\n`, "utf-8");
   const reportPath = "reports/outline-readiness.md";
   await fs.writeFile(path.join(workspaceDir, reportPath), [
     "# Outline Readiness", "", `Status: ${ready ? "ready for human approval" : "revision required"}`,
     `- Survey contract: ${surveyPass ? "pass" : "fail"}`,
-    `- Structure audit: ${structurePass ? "pass" : "fail"}`,
+    `- Structure audit: ${requiresStructureAudit ? (structurePass ? "pass" : "fail") : "not run (fast workflow profile)"}`,
     `- Major/critical review findings: ${blockers.length}`,
     "- Official outline_readiness is script-computed; the reviewer cannot self-certify it.", "",
   ].join("\n"), "utf-8");
@@ -142,16 +155,18 @@ export async function validateOutlineReopen(workspaceDir: string, actionPlanPath
     await fs.writeFile(path.join(workspaceDir, rel), "# Outline Reopen\n\nStatus: not requested. The approved outline was retained this quality round.\n", "utf-8");
     return { selected: false, ready: true, reportPath: rel };
   }
-  const [surveyPass, structurePass] = await Promise.all([
+  const [surveyPass, rawStructurePass, requiresStructureAudit] = await Promise.all([
     readPass(workspaceDir, "reports/survey-contract.json"),
     readPass(workspaceDir, "reports/structure-audit.json"),
+    structureAuditRequired(workspaceDir),
   ]);
+  const structurePass = !requiresStructureAudit || rawStructurePass;
   const ready = surveyPass && structurePass;
   await fs.mkdir(path.join(workspaceDir, "reports"), { recursive: true });
   await fs.writeFile(path.join(workspaceDir, rel), [
     "# Outline Reopen", "", `Status: ${ready ? "validated" : "blocked"}`,
     "", `- Survey contract: ${surveyPass ? "pass" : "fail"}`,
-    `- Structure audit: ${structurePass ? "pass" : "fail"}`,
+    `- Structure audit: ${requiresStructureAudit ? (structurePass ? "pass" : "fail") : "not run (fast workflow profile)"}`,
     "- The next independent manuscript review evaluates whether the structural correction actually resolves the original finding.", "",
   ].join("\n"), "utf-8");
   if (!ready) throw new Error("reopened outline failed deterministic survey/structure audit; inspect reports/outline-reopen.md");

@@ -50,6 +50,30 @@ describe("outline review contract", () => {
     await expect(repairOutlineReview(dir)).rejects.toThrow(/invalid outline-review contract/);
   });
 
+  it("does not require an intentionally disabled structure audit in the fast profile", async () => {
+    const dir = await workspace();
+    await fs.rm(path.join(dir, "reports", "structure-audit.json"));
+    await fs.writeFile(path.join(dir, "longwrite.yaml"), [
+      "version: 1",
+      "project:",
+      "  id: outline-fast-fixture",
+      "  artifact_type: research_paper",
+      "  mode: auto_research_agentic",
+      "research:",
+      "  workflow_profile: fast",
+      "",
+    ].join("\n"));
+    await fs.writeFile(path.join(dir, "reviews", "outline-review.json"), JSON.stringify({
+      version: 1,
+      summary: "The evidence-aware outline is ready under the bounded fast-profile review contract.",
+      strengths: ["The survey contract supplies the required structural coverage."],
+      findings: [],
+    }));
+    await repairOutlineReview(dir);
+    expect(await scoreOutlineReadiness(dir)).toMatchObject({ ready: true });
+    await expect(writeOutlineApprovalBrief(dir)).resolves.toBe("reports/outline-approval.md");
+  });
+
   it("requires deterministic outline audits when an allowlisted reopen was selected", async () => {
     const dir = await workspace();
     await fs.writeFile(path.join(dir, "reviews", "action-plan.json"), JSON.stringify({

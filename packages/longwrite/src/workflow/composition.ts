@@ -1253,6 +1253,11 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
       title: "Require measurable final-release recovery progress",
       owner: "analyst",
       inputs: ["reports/final-release-baseline.json", "reports/release-gates.json", "reports/evidence-audit.json", "reports/metrics.json"],
+      // This command re-runs release validation, which merges its current gate
+      // metrics into the shared report. Declare that stage-local effect so the
+      // bounded recovery result can commit transactionally.
+      owns: ["reports/metrics.json"],
+      writes: ["reports/metrics.json"],
       outputs: ["reports/final-release-progress.json", "reports/final-release-progress.md", "reports/action-acceptance.json"], validators: ["required_output_exists"], runtime: "script",
       command: longwriteCommand(["research", "assess-final-release-progress", "."]),
     });
@@ -1394,7 +1399,8 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
         refresh_producers: true,
         refresh_producer_outputs: metricDefinition(metricId(metric)).raw_output,
         owns: [],
-        // Its producer's raw output plus whatever that producer read.
+        // The final production-effects pass adds the producer's compiled read
+        // surface, after it has derived operation and merged-state reads.
         reads: readsForMetrics([metric]),
         writes_observations: [metric],
         outputs: ["reports/measurements.json"],
@@ -2205,7 +2211,7 @@ function normalizationBackupPaths(stage: Record<string, unknown>, outputs: strin
  * an indexed manifest *and* one retrieved document per source, so declaring
  * only the manifest would let the directory escape transactional isolation. */
 function declareProductionEffects(workflow: Record<string, unknown>): Record<string, unknown> {
-  const envelope = (stage: Record<string, unknown>): Record<string, unknown> => {
+  const envelope = (stage: Record<string, unknown>, catalogAction = false): Record<string, unknown> => {
     if (String(stage.type) === "loop" && Array.isArray(stage.stages)) {
       return { ...stage, stages: stage.stages.map((child) => envelope(child as Record<string, unknown>)) };
     }
@@ -2218,7 +2224,36 @@ function declareProductionEffects(workflow: Record<string, unknown>): Record<str
     // audited — but it still needs room for a backup its own repair
     // validator may write beside an artifact it already owns. Derived from
     // that envelope, so this cannot reach a path the stage did not have.
-    if (stage.kind !== undefined) return withNormalizationBackups(stage);
+    if (stage.kind !== undefined && !catalogAction) {
+      // A hand-authored envelope is a deliberately narrow description of the
+      // stage's main work, but it is not a waiver for a validator command's
+      // real effects.  In particular, model stages often have their durable
+      // metrics reduced by a deterministic validator.  Preserve every
+      // hand-authored path and add only the operation contracts actually
+      // invoked by this stage, so isolation remains bounded while a valid
+      // validator cannot be rejected after doing its work.
+      const contract = stageOperationContract(stage);
+      const outputs = declaredOutputPaths(stage);
+      const owns = [...new Set([
+        ...((stage.owns as string[] | undefined) ?? []),
+        ...((stage.writes as string[] | undefined) ?? []),
+        ...(contract.owns ?? []),
+        ...normalizationBackupPaths(stage, outputs),
+      ])].sort();
+      const reads = [...new Set([
+        ...((stage.reads as string[] | undefined) ?? []),
+        ...((stage.inputs as string[] | undefined) ?? []),
+        ...((stage.optional_inputs as string[] | undefined) ?? []),
+        ...(contract.reads ?? []),
+        ...mergedStateReads(owns),
+      ])].sort();
+      return {
+        ...stage,
+        owns,
+        writes: owns,
+        ...(reads.length > 0 ? { reads } : {}),
+      };
+    }
     // An output may be a bare path or `{ path, schema_ref }`. Both are real
     // writes, so both must enter the isolation envelope: filtering the object
     // form out would leave a schema-contracted artifact undeclared, and the
@@ -2248,6 +2283,14 @@ function declareProductionEffects(workflow: Record<string, unknown>): Record<str
     const contract = stageOperationContract(stage);
     const owns = [...new Set([
       ...outputs,
+      // Catalog actions already carry a capability template envelope before
+      // this compiler pass.  Preserve it: replacing it with only concrete
+      // outputs narrows a valid action such as a whole-chapter repair to a
+      // glob and makes MalaClaw reject the materializer's concrete directory
+      // claim.  The operation contract remains additive, never a substitute
+      // for the capability ceiling.
+      ...((stage.owns as string[] | undefined) ?? []),
+      ...((stage.writes as string[] | undefined) ?? []),
       ...(contract.owns ?? []),
       ...(id === "final_release_plan"
         ? ["reviews/action-plan.json.pre-final-release-enrichment.json"] : []),
@@ -2304,7 +2347,52 @@ function declareProductionEffects(workflow: Record<string, unknown>): Record<str
   };
   const stages = Array.isArray(workflow.stages)
     ? workflow.stages.map((stage) => envelope(stage as Record<string, unknown>)) : [];
-  return { ...workflow, stages };
+  // Catalog actions execute in the same isolated task workspace as ordinary
+  // stages once a dispatcher selects them.  Leaving them outside this pass
+  // meant `research expand` carried its complete operation envelope on every
+  // fixed stage but not on the recovery action, which then failed only after
+  // a real release finding selected it.
+  const tool_catalog = Array.isArray(workflow.tool_catalog)
+    ? workflow.tool_catalog.map((action) => envelope(action as Record<string, unknown>, true)) : undefined;
+  /**
+   * A model-metric acquisition verifies a kernel receipt whose input digest
+   * covers the producer's final compiled read envelope. The receipt is
+   * evidence, not authority: it must never widen a task dynamically. Bind the
+   * acquisition to the producer's already-compiled reads here instead.
+   *
+   * This happens after envelope derivation because operation-owned outputs
+   * such as reports/latex-build.md and merged state such as score history are
+   * not fully known while source stages are composed. A new producer read is
+   * therefore a manifest diff and contract-audit input, never a runtime
+   * provenance false negative.
+   */
+  const flatten = (items: readonly Record<string, unknown>[]): Record<string, unknown>[] =>
+    items.flatMap((stage) => [stage, ...(
+      Array.isArray(stage.stages) ? flatten(stage.stages as Record<string, unknown>[]) : [])]);
+  const allStages = flatten(stages);
+  const bindProducerReads = (stage: Record<string, unknown>): Record<string, unknown> => {
+    if (Array.isArray(stage.stages)) {
+      return { ...stage, stages: stage.stages.map((child) => bindProducerReads(child as Record<string, unknown>)) };
+    }
+    const metric = Array.isArray(stage.writes_observations) && stage.writes_observations.length === 1
+      ? String(stage.writes_observations[0]) : undefined;
+    if (!metric || stage.id !== `acquire_${metric}` || metricDefinition(metricId(metric)).measurement_kind === "script") return stage;
+    const rawOutputs = new Set(metricDefinition(metricId(metric)).raw_output ?? []);
+    const producers = allStages.filter((candidate) => candidate !== stage
+      && declaredOutputPaths(candidate).some((output) => rawOutputs.has(output)));
+    if (producers.length === 0) {
+      throw new Error(`model metric ${metric} has no compiled producer for ${[...rawOutputs].join(", ")}`);
+    }
+    return { ...stage, reads: [...new Set([
+      ...((stage.reads as string[] | undefined) ?? []),
+      ...producers.flatMap((producer) => (producer.reads as string[] | undefined) ?? []),
+    ])].sort() };
+  };
+  return {
+    ...workflow,
+    stages: stages.map((stage) => bindProducerReads(stage)),
+    ...(tool_catalog ? { tool_catalog } : {}),
+  };
 }
 
 /** Every owner the compiled workflow names, so the project can attach them.
