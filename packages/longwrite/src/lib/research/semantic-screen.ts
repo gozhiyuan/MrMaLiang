@@ -664,6 +664,14 @@ export async function finalizeEvidenceBackedDepth(
     entries: history.entries.filter((entry) => currentCoreIds.has(entry.packet.source_id)),
   });
   const report = ["# Evidence-backed depth finalization", "", `- Metadata-provisional A/B sources: ${metadata.filter((source) => source.citation_depth === "A" || source.citation_depth === "B").length}`, `- Cumulative validated packets (audit history): ${history.entries.length}`, `- Active validated packets (current A/B corpus): ${activeEvidence.entries.length}`, `- Evidence-backed final A/B sources: ${finalized.filter((source) => source.citation_depth === "A" || source.citation_depth === "B").length}`, "- Rule: A/B requires a validated semantic screen, retrieved full text, and source evidence packet; earlier validated packets remain eligible across recovery rounds, while only current A/B records are citation-ready.", ""];
+  // A task workspace contains declared files, not the canonical directory
+  // tree. `sources/` and `evidence/` are materialized by our inputs, but a
+  // fresh initial finalization has no reason to receive `reports/`.  The
+  // canonical CLI happened to have that directory from scaffold; the real
+  // task boundary did not, so the final report's ENOENT made an otherwise
+  // successful evidence decision look like a worker failure.  Writers own
+  // their output directories as well as their files.
+  await fs.mkdir(path.join(workspaceDir, "reports"), { recursive: true });
   await Promise.all([
     fs.writeFile(path.join(workspaceDir, "sources", "classified_sources.jsonl"), toJsonl(finalized), "utf-8"),
     fs.writeFile(path.join(workspaceDir, "sources", "bibliography.bib"), writeBibtex(finalized), "utf-8"),

@@ -132,5 +132,40 @@ describe("offline live-provider boundary", () => {
     expect(repaired.units?.semantic_screen?.status).toBe("succeeded");
     expect(repaired.units?.fulltext?.status).toBe("succeeded");
     expect(repaired.units?.source_evidence_extract?.lastError).toContain("source-evidence contract");
+
+    // Construct the next fake-model answer from the committed, bounded
+    // full-text workset.  The excerpts are copied byte-for-byte from the
+    // retrieved body so certification—not a fixture assertion—decides whether
+    // the packets are acceptable.
+    const evidenceCandidates = JSON.parse(await fs.readFile(
+      path.join(workspace, "writing", "sources", "source-evidence-candidates.json"), "utf-8",
+    )) as { candidates: Array<{ id: string; fulltext_path: string }> };
+    const packets = await Promise.all(evidenceCandidates.candidates.map(async (candidate) => {
+      const text = await fs.readFile(path.join(workspace, "writing", candidate.fulltext_path), "utf-8");
+      const excerpt = text.split("\n").find((line) => line.trim().split(/\s+/).length >= 12)?.trim();
+      if (!excerpt) throw new Error(`fixture full text for ${candidate.id} has no claim-bearing sentence`);
+      return {
+        source_id: candidate.id,
+        recommended_depth: "B",
+        claims: [{
+          claim: "The study reports a bounded comparison of memory architectures for planning agents.",
+          supporting_excerpt: excerpt,
+          locator: "fixture opening paragraph",
+          comparison_dimensions: ["memory architecture", "planning integration"],
+          limitations: ["The fixture represents a bounded offline evidence corpus."],
+        }],
+      };
+    }));
+    const packetsFixture = path.join(workspace, "writing", ".malaclaw", "fixtures", "evidence", "source-packets.json");
+    await fs.mkdir(path.dirname(packetsFixture), { recursive: true });
+    await fs.writeFile(packetsFixture, JSON.stringify({ version: 1, packets }, null, 2), "utf-8");
+
+    command(["writing", "--", "retry", workspace]);
+    const third = failedCommand(["run", workspace, "--runtime", "dry-run"]);
+    expect(third).toContain("outline");
+    const certified = JSON.parse(await fs.readFile(statePath, "utf-8")) as FlowState;
+    expect(certified.units?.source_evidence_extract?.status).toBe("succeeded");
+    expect(certified.units?.certify_source_evidence?.status).toBe("succeeded");
+    expect(certified.units?.finalize_evidence_depth?.status).toBe("succeeded");
   }, 240_000);
 });
