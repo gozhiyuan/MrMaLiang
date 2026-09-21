@@ -72,7 +72,11 @@ describe("offline live-provider boundary", () => {
 
     const records = (await fs.readFile(path.join(workspace, "writing", "sources", "deduped_sources.jsonl"), "utf-8"))
       .trim().split("\n").map((line) => JSON.parse(line) as { source: string; url: string });
-    expect(records.length).toBeGreaterThanOrEqual(120);
+    // This is a public-command assertion of the corpus ceiling, not an
+    // in-process provider mock: every fixture provider offers 32 records, so
+    // the historical per-provider fan-out returned 160 for this 120-source
+    // request. The adapter must reserve and enforce one shared budget.
+    expect(records).toHaveLength(120);
     expect(new Set(records.map((record) => record.source))).toEqual(new Set([
       "arxiv", "semantic_scholar", "openalex", "dblp", "crossref",
     ]));
