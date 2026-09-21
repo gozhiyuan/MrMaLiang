@@ -35,11 +35,19 @@ export const seedProvider: ResearchProvider = {
   },
 };
 
-/** Fan out to every keyless live provider and concatenate. The pipeline
- *  dedupes downstream, so overlap across providers is the point: the same
- *  paper found via arXiv + DBLP + Crossref merges into one record carrying
- *  every identifier. Individual provider failures are tolerated as long as
- *  at least one succeeds. */
+/** Fan out to every keyless live provider and concatenate within ONE caller
+ * limit. The pipeline dedupes downstream, so overlap across providers is the
+ * point: the same paper found via arXiv + DBLP + Crossref merges into one
+ * record carrying every identifier. Individual provider failures are tolerated
+ * as long as at least one succeeds.
+ *
+ * `limit` is a corpus budget, not a per-provider suggestion. Sending it to
+ * every provider turned a 60-source brief into up to 300 raw records before
+ * deduplication. Reserve a deterministic share for each provider and truncate
+ * even a non-conforming provider response so the adapter itself preserves the
+ * advertised ceiling. A failed provider leaves its share unused; silently
+ * re-spending it at another provider would make partial-outage behavior depend
+ * on response timing and weaken the same cap. */
 export function multiProvider(
   providers: ResearchProvider[] = [
     new ArxivProvider(),
@@ -53,9 +61,19 @@ export function multiProvider(
   return {
     id: "multi",
     async search(topic, limit) {
-      const settled = await Promise.allSettled(providers.map((p) => p.search(topic, limit)));
+      const bounded = Math.max(0, Math.floor(limit));
+      const base = providers.length === 0 ? 0 : Math.floor(bounded / providers.length);
+      const remainder = providers.length === 0 ? 0 : bounded % providers.length;
+      const requests = providers.flatMap((provider, index) => {
+        const quota = base + (index < remainder ? 1 : 0);
+        // A zero allotment is not a permission to make a request and discard
+        // its answer: some providers charge or rate-limit every request.
+        return quota > 0 ? [{ provider, quota }] : [];
+      });
+      const settled = await Promise.allSettled(requests.map(({ provider, quota }) =>
+        provider.search(topic, quota).then((sources) => sources.slice(0, quota))));
       settled.forEach((result, i) => {
-        const provider = providers[i]!;
+        const provider = requests[i]!.provider;
         if (result.status === "fulfilled") {
           onProgress?.({ provider: provider.id, topic, outcome: "succeeded", sources: result.value.length });
         } else {
@@ -65,7 +83,7 @@ export function multiProvider(
       const sources = settled.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
       if (sources.length === 0) {
         const reasons = settled
-          .map((result, i) => (result.status === "rejected" ? `${providers[i].id}: ${String(result.reason)}` : null))
+          .map((result, i) => (result.status === "rejected" ? `${requests[i]!.provider.id}: ${String(result.reason)}` : null))
           .filter(Boolean)
           .join("; ");
         throw new Error(`All multi-providers failed: ${reasons}`);

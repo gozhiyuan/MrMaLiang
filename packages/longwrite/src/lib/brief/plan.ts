@@ -120,8 +120,9 @@ export async function renderPlanSummary(
     "## Limits",
     "",
     `- Effort preset: ${brief.effort}.`,
-    `- At most ${(runLimits.max_recorded_tokens ?? 0).toLocaleString("en-US")} recorded tokens; `
+    `- ${(runLimits.max_recorded_tokens ?? 0).toLocaleString("en-US")} recorded-token guardrail; `
       + `${runLimits.max_unit_minutes} minutes per unit; ${runLimits.max_active_run_minutes} minutes of active run time.`,
+    "- Token use is recorded when a unit finishes, so one active unit can exceed the token guardrail; the run then pauses before another unit starts.",
     "- Reaching a limit pauses at a checkpoint. Nothing is downgraded and no gate is auto-approved.",
   ];
 

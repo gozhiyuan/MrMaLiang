@@ -56,7 +56,7 @@ describe("plan-driven recall", () => {
     await fs.mkdir(path.join(ws, "sources"), { recursive: true });
     await fs.writeFile(path.join(ws, "sources", "search-plan.json"), JSON.stringify(validPlan), "utf-8");
     // Seed provider is deterministic; with a plan it runs once per variant.
-    await recallSources({ workspaceDir: ws, topic: "tool use in LLM agents", provider: "seed", count: 3 });
+    await recallSources({ workspaceDir: ws, topic: "tool use in LLM agents", provider: "seed", count: 5 });
 
     const raw = (await fs.readFile(path.join(ws, "sources", "raw_results.jsonl"), "utf-8"))
       .split("\n").filter(Boolean).map((l) => JSON.parse(l));
@@ -79,6 +79,53 @@ describe("plan-driven recall", () => {
     const raw = (await fs.readFile(path.join(ws, "sources", "raw_results.jsonl"), "utf-8"))
       .split("\n").filter(Boolean).map((line) => JSON.parse(line));
     expect(new Set(raw.map((source) => source.provenance.query))).toEqual(new Set(["targeted evidence gap query"]));
+  });
+
+  it("enforces one candidate budget across the complete query plan", async () => {
+    const ws = await makeWorkspace();
+    await fs.mkdir(path.join(ws, "sources"), { recursive: true });
+    await fs.writeFile(path.join(ws, "sources", "search-plan.json"), JSON.stringify(validPlan), "utf-8");
+    const calls: Array<{ query: string; limit: number }> = [];
+    const greedy = {
+      id: "arxiv" as const,
+      search: async (query: string, limit: number) => {
+        calls.push({ query, limit });
+        return Array.from({ length: limit + 5 }, (_, index) => ({
+          id: `${query}-${index}`, title: `${query} ${index}`, authors: ["A"], year: 2026,
+          venue: "V", url: `https://example.test/${calls.length}/${index}`,
+          abstract: "", source: "arxiv" as const, topics: [], identifiers: {},
+        }));
+      },
+    };
+
+    await recallSources({
+      workspaceDir: ws,
+      topic: validPlan.topic,
+      provider: "arxiv",
+      providerFactory: () => greedy,
+      targetCandidates: 7,
+    });
+
+    expect(calls.map(({ limit }) => limit)).toEqual([2, 2, 1, 1, 1]);
+    const raw = (await fs.readFile(path.join(ws, "sources", "raw_results.jsonl"), "utf-8"))
+      .split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    expect(raw).toHaveLength(7);
+    const deduped = (await fs.readFile(path.join(ws, "sources", "deduped_sources.jsonl"), "utf-8"))
+      .split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    expect(deduped).toHaveLength(7);
+  });
+
+  it("refuses a target below the query-plan cardinality instead of silently omitting queries", async () => {
+    const ws = await makeWorkspace();
+    await fs.mkdir(path.join(ws, "sources"), { recursive: true });
+    await fs.writeFile(path.join(ws, "sources", "search-plan.json"), JSON.stringify(validPlan), "utf-8");
+
+    await expect(recallSources({
+      workspaceDir: ws,
+      topic: validPlan.topic,
+      provider: "seed",
+      targetCandidates: 4,
+    })).rejects.toThrow(/below the 5-query plan/);
   });
 
   it("fails loudly on an invalid plan instead of degrading to topic-only", async () => {

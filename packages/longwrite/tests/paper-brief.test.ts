@@ -255,6 +255,8 @@ describe("plan summary", () => {
     expect(text).toContain("ML researchers new to agent memory");
     // The numbers shown are the ones that will actually apply.
     expect(text).toContain(String(EFFORT_LIMITS.quick.queryBudget));
+    expect(text).toContain("recorded-token guardrail");
+    expect(text).toContain("one active unit can exceed the token guardrail");
     // No pipeline vocabulary: this is for someone approving a spend.
     expect(text).not.toMatch(/\b(stage|effect declaration|workflow profile|schema_ref)\b/);
     expect(text).toContain("has contacted a provider or spent anything");

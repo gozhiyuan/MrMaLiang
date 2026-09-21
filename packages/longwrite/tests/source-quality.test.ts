@@ -133,19 +133,48 @@ describe("cross-provider dedupe and ranking", () => {
 });
 
 describe("multi provider", () => {
-  it("concatenates provider results and tolerates partial failures", async () => {
+  it("concatenates bounded provider results and tolerates partial failures", async () => {
     const { multiProvider } = await import("../src/lib/research/providers.js");
+    const calls: Array<{ id: string; limit: number }> = [];
     const ok = (id: string, n: number) => ({
       id: id as never,
-      search: async () => Array.from({ length: n }, (_, i) => ({
-        id: `${id}-${i}`, title: `${id} ${i}`, authors: ["A"], year: 2026, topics: [],
-        venue: "V", url: `https://${id}/${i}`,
-        abstract: "", source: id as never, identifiers: {},
-      })),
+      search: async (_topic: string, limit: number) => {
+        calls.push({ id, limit });
+        return Array.from({ length: n }, (_, i) => ({
+          id: `${id}-${i}`, title: `${id} ${i}`, authors: ["A"], year: 2026, topics: [],
+          venue: "V", url: `https://${id}/${i}`,
+          abstract: "", source: id as never, identifiers: {},
+        }));
+      },
     });
     const failing = { id: "crossref" as never, search: async () => { throw new Error("down"); } };
     const sources = await multiProvider([ok("arxiv", 2), ok("dblp", 3), failing]).search("t", 5);
-    expect(sources).toHaveLength(5);
+    // Five is the caller's total ceiling, not a per-provider limit. The
+    // first two providers receive 2 each and a failure leaves the final
+    // provider's one-source reservation unused.
+    expect(calls).toEqual([{ id: "arxiv", limit: 2 }, { id: "dblp", limit: 2 }]);
+    expect(sources).toHaveLength(4);
+
+    // A provider that returns more than requested cannot bypass the ceiling.
+    const greedy = {
+      id: "openalex" as never,
+      search: async () => Array.from({ length: 20 }, (_, i) => ({
+        id: `openalex-${i}`, title: `openalex ${i}`, authors: ["A"], year: 2026, topics: [], venue: "V",
+        url: `https://openalex/${i}`, abstract: "", source: "openalex" as never, identifiers: {},
+      })),
+    };
+    await expect(multiProvider([greedy]).search("t", 3)).resolves.toHaveLength(3);
+
+    let zeroBudgetProviderCalled = false;
+    const zeroBudgetProvider = {
+      id: "crossref" as never,
+      search: async () => {
+        zeroBudgetProviderCalled = true;
+        return [];
+      },
+    };
+    await multiProvider([ok("one", 1), zeroBudgetProvider]).search("t", 1);
+    expect(zeroBudgetProviderCalled).toBe(false);
 
     await expect(multiProvider([failing]).search("t", 5)).rejects.toThrow(/All multi-providers failed/);
   });

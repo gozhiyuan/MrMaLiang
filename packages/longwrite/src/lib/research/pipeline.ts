@@ -113,7 +113,8 @@ async function readJsonlArtifact<T>(workspaceDir: string, rel: string): Promise<
  *  owns exactly its own artifacts and is idempotent over its inputs. */
 export async function recallSources(opts: PrepareResearchOptions): Promise<string[]> {
   const providerId = opts.provider ?? "seed";
-  const targetCandidates = opts.targetCandidates ?? opts.count ?? 8;
+  const targetCandidates = Math.floor(opts.targetCandidates ?? opts.count ?? 8);
+  if (targetCandidates < 1) throw new Error("research recall requires at least one target candidate");
 
   // Optional LLM search plan: execute its query variants deterministically.
   // Invalid plans fail LOUDLY — a claimed planned run must not silently
@@ -128,7 +129,15 @@ export async function recallSources(opts: PrepareResearchOptions): Promise<strin
     : (plan ? plannedQueries(plan) : [opts.topic]))
     .slice(0, opts.queryBudget ?? 50);
   if (queries.length === 0) throw new Error("research recall requires at least one query");
-  const countPerQuery = Math.max(1, Math.ceil(targetCandidates / queries.length));
+  if (targetCandidates < queries.length) {
+    throw new Error(
+      `research candidate budget (${targetCandidates}) is below the ${queries.length}-query plan; ` +
+      "raise target_candidates or reduce the query plan rather than silently skipping a query",
+    );
+  }
+  const basePerQuery = Math.floor(targetCandidates / queries.length);
+  const remainingCandidates = targetCandidates % queries.length;
+  const queryQuotas = queries.map((_, index) => basePerQuery + (index < remainingCandidates ? 1 : 0));
 
   let raw: Array<RawSource & { provenance?: { query: string; provider: string; retrieved_at: string } }> = [];
   let retainedCount = 0;
@@ -146,8 +155,12 @@ export async function recallSources(opts: PrepareResearchOptions): Promise<strin
   const retrievedAt = new Date().toISOString();
   try {
     const provider = (opts.providerFactory ?? providerById)(providerId);
-    for (const query of queries) {
-      const batch = await provider.search(query, countPerQuery);
+    for (const [index, query] of queries.entries()) {
+      const quota = queryQuotas[index]!;
+      // The provider interface is an external boundary. Enforce the share here
+      // as well as in multiProvider so one non-conforming provider cannot turn
+      // the corpus-wide target into an unbounded artifact.
+      const batch = (await provider.search(query, quota)).slice(0, quota);
       raw.push(...batch.map((source) => ({
         ...source,
         provenance: { query, provider: providerUsed, retrieved_at: retrievedAt },
@@ -180,7 +193,7 @@ export async function recallSources(opts: PrepareResearchOptions): Promise<strin
     ...(plan ? [[
       "reports/recall-plan.md",
       `# Planned recall\n\nExecuted ${queries.length} query variants from ${SEARCH_PLAN_PATH}; ` +
-      `targeted ${targetCandidates} candidates (${countPerQuery} per query); ` +
+      `targeted ${targetCandidates} candidates across the query plan; ` +
       (retainedCount > 0 ? `retained ${retainedCount} prior deduplicated sources; ` : "") +
       `dropped ${exclusion.dropped} sources matching exclusion terms.\n` +
       (plan.taxonomy_cells.length > 0 ? `Taxonomy cells: ${plan.taxonomy_cells.map((cell) => `${cell.cell} (${cell.query_variants.length})`).join(", ")}\n` : "") +
