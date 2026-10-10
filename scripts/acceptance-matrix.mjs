@@ -35,6 +35,10 @@ const scenarios = [
       "brief-fidelity.test.ts", "derived-defaults.test.ts", "paper-brief.test.ts", "sync-and-metrics.test.ts",
       "paper-policy-acceptance.test.ts",
     ] },
+  { id: "module-catalog", repo: "longwrite", level: "boundary", path: "public", requirements: [],
+    label: "module catalog: declared subcommands match what the compilers emit", files: [
+      "modules.test.ts",
+    ] },
   { id: "evidence", repo: "longwrite", level: "boundary", path: "public", requirements: ["P1", "P2"],
     label: "evidence: reservations, rotation, rejected revisions, policy changes, legacy history", files: [
       "release-matrix.test.ts", "evidence-trust.test.ts", "evidence-certification.test.ts", "normalization-commit.test.ts",
@@ -72,6 +76,10 @@ const scenarios = [
     label: "engine: interruption, resume, recovery plan", files: [
       "flow-fault-matrix.test.ts", "contract-engine-recovery.test.ts", "contract-engine-resume.test.ts", "recovery-plan.test.ts",
       "orphan-recovery-kill.test.ts",
+    ] },
+  { id: "engine-lifecycle-kill", repo: "engine", level: "production", path: "public", requirements: ["E1", "E3", "E4", "E5", "E7", "E8"],
+    label: "engine: real kill at every lifecycle boundary, recovered through public commands", files: [
+      "lifecycle-kill-matrix.test.ts",
     ] },
   { id: "engine-ownership", repo: "engine", level: "boundary", path: "public", requirements: ["E2", "E3"],
     label: "engine: leases, superseded owners, cancellation fencing", files: [
