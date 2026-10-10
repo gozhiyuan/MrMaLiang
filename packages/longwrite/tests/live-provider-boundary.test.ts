@@ -87,12 +87,12 @@ describe("offline live-provider boundary", () => {
     // hand-arranged direct command sequence that skips those dependencies.
   }, 180_000);
 
-  it("repairs an invalid model gate and continues through the real engine topology", async () => {
-    const workspace = path.join(root, "engine");
+  it.each(["flagship_short_paper", "general_paper"])("repairs invalid model gates and completes the real %s engine topology", async (profile) => {
+    const workspace = path.join(root, `engine-${profile.replaceAll("_", "-")}`);
     command([
       "init", workspace, "--template", "paper.survey",
       "--topic", "A survey of memory architectures for planning agents",
-      "--research-paper-profile", "flagship_short_paper",
+      "--research-paper-profile", profile,
       "--", "--research-provider", "multi", "--research-workflow-profile", "fast",
       "--research-target-candidates", "120", "--research-query-budget", "1",
       "--research-writing-strategy", "llm_sections", "--target-length-words", "8000",
@@ -284,12 +284,20 @@ describe("offline live-provider boundary", () => {
     // corpus, and a writer that cites the proposal instead of its actual
     // packet must fail the same ledger validator as a real run.
     const allocatedSources = new Map<string, string[]>();
+    const certifiedIds = new Set((JSON.parse(acceptedEvidence) as {
+      entries: Array<{ packet: { source_id: string } }>;
+    }).entries.map((entry) => entry.packet.source_id));
     for (const section of outlineSections) {
       const packet = JSON.parse(await fs.readFile(
         path.join(workspace, "writing", "evidence", `section-${section.id}.json`), "utf-8",
-      )) as { source_ids: string[] };
-      expect(packet.source_ids.length).toBeGreaterThan(0);
-      allocatedSources.set(section.id as string, packet.source_ids);
+      )) as { source_ids: string[]; chunks: Array<{ id: string; source_id: string }> };
+      // A packet may also name metadata-only candidates. A fake writer must
+      // obey the same accepted-evidence boundary as a live writer, especially
+      // when the general policy's smaller evidence cap excludes candidates.
+      const citeable = packet.source_ids.filter((id) => certifiedIds.has(id)
+        && packet.chunks.some((chunk) => chunk.source_id === id && chunk.id === `${id}:p1`));
+      expect(citeable.length).toBeGreaterThan(0);
+      allocatedSources.set(section.id as string, citeable);
     }
     const chapterFixtures = path.join(workspace, "writing", ".malaclaw", "fixtures", "chapters");
     await fs.mkdir(chapterFixtures, { recursive: true });
@@ -299,7 +307,9 @@ describe("offline live-provider boundary", () => {
     );
     const reviewRevisionFixtures = path.join(
       workspace, "writing", ".malaclaw", "fixtures", "units",
-      "improve-r1-action_dispatch.revise_sections[required-final-release-revise-sections-2]", "chapters",
+      profile === "general_paper"
+        ? "improve-r1-action_dispatch.revise_sections[required-final-release-revise-sections]"
+        : "improve-r1-action_dispatch.revise_sections[required-final-release-revise-sections-2]", "chapters",
     );
     const followupReviewFixtures = path.join(
       workspace, "writing", ".malaclaw", "fixtures", "units",
@@ -318,12 +328,12 @@ describe("offline live-provider boundary", () => {
     const assignedRevisionSources = new Set<string>();
     for (const section of outlineSections) {
       const available = allocatedSources.get(section.id as string)!
-        .filter((source) => !assignedRevisionSources.has(source));
+        .filter((source) => profile === "general_paper" || !assignedRevisionSources.has(source));
       expect(available.length).toBeGreaterThan(0);
       available.forEach((source) => assignedRevisionSources.add(source));
       revisionSources.set(section.id as string, available);
     }
-    expect(assignedRevisionSources.size).toBeGreaterThanOrEqual(30);
+    expect(assignedRevisionSources.size).toBeGreaterThanOrEqual(profile === "general_paper" ? 1 : 30);
     for (const section of outlineSections) {
       const citations = allocatedSources.get(section.id as string)!;
       const sentences = Array.from({ length: 82 }, (_, index) => {

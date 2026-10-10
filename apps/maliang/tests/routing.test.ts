@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { findContract, resolveInvocation } from "../src/routing.js";
 
 describe("routing registry", () => {
+  it("routes the read-only paper evaluation and preserves its review option", () => {
+    const r = resolveInvocation(["report", "evaluation", "survey", "--quality-review", "/tmp/review.json"], { forcedComponent: "writing" });
+    expect(r).toMatchObject({ kind: "route", component: "writing", workspaceName: "survey" });
+    if (r.kind === "route") expect(r.componentTokens).toContain("--quality-review");
+  });
   it("matches the longest command path", () => {
     expect(findContract(["research", "prepare", "survey"])?.commandPath).toEqual(["research", "prepare"]);
     expect(findContract(["sync", "survey"])?.commandPath).toEqual(["sync"]);

@@ -2,6 +2,18 @@ import { describe, expect, it } from "vitest";
 import { PAPER_PROFILE_IDS, paperProfile } from "../src/lib/paper-profiles.js";
 
 describe("paper profile registry", () => {
+  it("offers general policies without mandatory editorial or architecture quotas", () => {
+    const general = paperProfile("general_paper");
+    const repository = paperProfile("general_github_paper");
+    expect(general.literatureQualityMode).toBe("advisory");
+    expect(general.surveyStructureMode).toBe("advisory");
+    expect(general.minPages).toBeUndefined();
+    expect(general.releaseGates.min_cited_within_one_year_ratio).toBe(0);
+    expect(repository.requiresCodebase).toBe(true);
+    expect(repository.requiredVisualIds).toEqual([]);
+    expect(repository.architectureTitleRequired).toBe(false);
+    expect(repository.architectureDiagram.requiresPinnedCodebaseSource).toBe(true);
+  });
   it("exposes the long literature flagship defaults", () => {
     const profile = paperProfile("flagship_long_paper");
     expect(PAPER_PROFILE_IDS).toContain(profile.id);

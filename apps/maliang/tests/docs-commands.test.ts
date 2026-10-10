@@ -10,6 +10,7 @@ const OPERATOR_DOCS = [
   "README.md",
   "docs/quickstart.md",
   "docs/flagship-preflight.md",
+  "docs/paper-policy.md",
   "docs/remote-gpu-modal.md",
   "packages/longwrite/README.md",
   "packages/longwrite/CONTRIBUTING.md",

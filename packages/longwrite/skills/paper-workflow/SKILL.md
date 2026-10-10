@@ -42,6 +42,12 @@ maliang init <workspace> --template paper.empirical --topic "<topic>" --hypothes
 maliang init <workspace> --template paper.empirical-import --topic "<topic>"
 ```
 
+For an ordinary new survey, add `--research-paper-profile general_paper`;
+for a repository study use `general_github_paper`. Flagship policies are
+explicit editorial contracts, not universal scholarship requirements. Preserve
+the selected policy on existing runs and inspect `maliang writing plan
+<workspace>` after intentional edits.
+
 To add material repository evidence, add one or more immutable Git sources:
 
 ```bash
@@ -89,6 +95,17 @@ Keep release gates intact: corpus/outline gates, citation verification, claim
 support, figures/LaTeX, final research validation, and empirical-evidence
 verification each protect a distinct failure mode. Diagnose and repair the
 named artifact or command; do not remove validators to make a run proceed.
+
+General-policy structure and literature-score advice is separate from blocking
+findings. Independent semantic review remains required: an exact quote is not
+proof that a claim follows. Diagnosis packets list real catalog strategies and
+protected metrics; changing strategy cannot widen effects or lower targets.
+
+Use `maliang writing report evaluation <workspace>` for a read-only execution,
+cost/failure and policy assessment. It exits nonzero until execution, release,
+package presence and a snapshot-bound independent quality review agree. A
+completed command alone does not qualify a paper. See the repository's
+`docs/paper-policy.md` for the quality-review format and multi-topic evaluation.
 
 After a successful release, preserve the reproducible record:
 

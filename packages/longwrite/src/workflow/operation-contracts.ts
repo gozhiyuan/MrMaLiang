@@ -85,6 +85,14 @@ function merge(...contracts: OperationContract[]): OperationContract {
 
 export const OPERATION_CONTRACTS: Readonly<Record<string, OperationContract>> = {
   // ---- retrieval -------------------------------------------------------
+  "research assess": {
+    // Coverage supersedes the provisional citation plan once allocation has
+    // committed. Without this optional read, isolation silently falls back to
+    // requiring citations for metadata-only candidates excluded from evidence.
+    reads: ["sources/classified_sources.jsonl", "sources/citation_plan.jsonl",
+      "chapters/*.md", "sources/bibliography.bib", "evidence/coverage.json"],
+    owns: ["reports/research-assessment.json", "reports/research-assessment.md", "sources/source_upgrade_plan.jsonl"],
+  },
   "research recall": {
     // The plan is the point of the planning stage: without it recall queries
     // the bare topic and silently drops planned variants and exclusions.
@@ -223,7 +231,7 @@ export const OPERATION_CONTRACTS: Readonly<Record<string, OperationContract>> = 
     // already exist. Absent, a renamed section looks like there was no
     // identity to conflict with, and an outline/chapter mismatch reports
     // `chapter_outline_identity: true`.
-    reads: ["sources/classified_sources.jsonl", "outline.json", "chapters/**"],
+    reads: ["longwrite.yaml", "sources/classified_sources.jsonl", "outline.json", "chapters/**"],
     owns: [
       "reports/survey-contract.json", "reports/survey-contract.md",
       "tables/related-work-matrix.md",
@@ -378,7 +386,6 @@ export const OPERATIONS_WITHOUT_EXTRA_EFFECTS: readonly string[] = [
   "metrics acquire",
   "metrics evaluate",
   "research assert-evidence-sufficiency",
-  "research assess",
   "research assess-final-release-progress",
   "research assess-reachability",
   "research certify-source-evidence",
@@ -449,7 +456,6 @@ export const TRANSITIVE_OPERATION_AUDIT: Readonly<Record<string, TransitiveOpera
   "metrics acquire": { implementation: "commands/metrics.ts#runMetricsAcquire", reads: ["longwrite.yaml"], writes: ["reports/measurements.json"] },
   "metrics evaluate": { implementation: "commands/metrics.ts#runMetricsEvaluate", reads: ["longwrite.yaml"], writes: ["reports/measurements.json"] },
   "research assert-evidence-sufficiency": { implementation: "commands/research.ts#runResearchAssertEvidenceSufficiency", reads: ["evidence/active-validated-source-evidence.json"], writes: ["reports/evidence-sufficiency.md"] },
-  "research assess": { implementation: "commands/research.ts#runResearchAssess", reads: ["sources/classified_sources.jsonl"], writes: ["reports/research-assessment.json", "reports/research-assessment.md"] },
   "research assess-final-release-progress": { implementation: "commands/research.ts#runResearchAssessFinalReleaseProgress", reads: ["reports/final-release-baseline.json", "reports/release-gates.json"], writes: ["reports/final-release-progress.json", "reports/action-acceptance.json", "reports/metrics.json"] },
   "research assess-reachability": { implementation: "commands/research.ts#runResearchAssessReachability", reads: ["sources/**", "outline.json"], writes: ["reports/reachability-verdict.json"] },
   "research certify-source-evidence": { implementation: "commands/research.ts#runResearchCertifySourceEvidence", reads: ["evidence/source-packets.json", "sources/semantic-screening.json"], writes: ["evidence/validated-source-evidence.json", "reports/source-evidence-certification.json"] },

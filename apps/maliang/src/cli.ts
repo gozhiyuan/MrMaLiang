@@ -170,6 +170,8 @@ async function initializeWorkspace(target: string, options: InitOptions): Promis
   const researchPaperProfile = options.researchPaperProfile
     ?? (researchAxes?.evidenceProfile === "repository" ? "flagship_long_github_paper" : "flagship_long_paper");
   const paperProfiles = new Set([
+    "general_paper",
+    "general_github_paper",
     "flagship_short_paper",
     "flagship_long_paper",
     "flagship_short_github_paper",
@@ -385,7 +387,7 @@ program.command("init <dir>")
   .option("--include-archived-repositories", "Allow archived GitHub repositories")
   .option("--allow-unlicensed-repositories", "Allow candidates without a detected license")
   .option("--reference-link <url...>", "Original paper or other reference URL(s); repeatable")
-  .option("--research-paper-profile <id>", "Paper flagship preset: flagship_short_paper, flagship_long_paper, flagship_short_github_paper, or flagship_long_github_paper")
+  .option("--research-paper-profile <id>", "Paper policy: general_paper, general_github_paper, or an explicit flagship_short/long[_github]_paper preset")
   .option("--experiment-authoring <mode>", "Experiment authoring for paper.empirical: agentic or prescribed")
   .option("--name <text>", "Project name")
   .option("--experiment-template <id>", "Optional LongExperiment flagship for an empirical-paper template")

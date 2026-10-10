@@ -33,7 +33,7 @@ claim through.
 
 An LLM can draft a survey in an afternoon. What it cannot do on its own is guarantee that the paper's 200th citation
 points at a real paper, that a comparison table's columns reflect what the sources actually measured, or that an
-empirical result came from a trial that was really run. MrMaLiang supplies that guarantee — and stops the run when
+empirical result came from a trial that was really run. MrMaLiang checks those provenance contracts — and stops the run when
 it can't.
 
 - **Evidence packets, not summaries.** A source becomes citable only after semantic screening, full-text retrieval,

@@ -20,7 +20,11 @@ import { afterAll, describe, expect, it } from "vitest";
  * printed once execution begins.
  */
 
-const SUBPROCESS_TIMEOUT_MS = 300_000;
+// Each case starts three real CLIs (init, sync and run). Five seconds is a
+// unit-test default, not a reliable integration deadline under parallel load.
+// Bound the children too: spawnSync prevents Vitest interrupting a hung CLI.
+const SUBPROCESS_TIMEOUT_MS = 30_000;
+const TEST_TIMEOUT_MS = 3 * SUBPROCESS_TIMEOUT_MS + 10_000;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = path.join(root, "apps", "maliang", "dist", "cli.js");
 const run = (args: string[]) =>
@@ -62,7 +66,7 @@ describe("maliang run refuses a workspace it cannot confirm", () => {
 
     expect(result.status).not.toBe(0);
     expect(`${result.stdout}${result.stderr}`).not.toContain("Validating MalaClaw workflow");
-  });
+  }, TEST_TIMEOUT_MS);
 
   it("does not start the engine when the brief cannot be parsed", async () => {
     const dir = await rehearsal("unparseable-brief");
@@ -72,7 +76,7 @@ describe("maliang run refuses a workspace it cannot confirm", () => {
 
     expect(result.status).not.toBe(0);
     expect(`${result.stdout}${result.stderr}`).not.toContain("Validating MalaClaw workflow");
-  });
+  }, TEST_TIMEOUT_MS);
 
   it("still starts the engine for a synchronized seed rehearsal", async () => {
     // The guard against a fix that simply refuses everything: `init` prints
@@ -82,5 +86,5 @@ describe("maliang run refuses a workspace it cannot confirm", () => {
     const result = run(["run", dir, "--runtime", "dry-run"]);
 
     expect(`${result.stdout}${result.stderr}`).toContain("Validating MalaClaw workflow");
-  });
+  }, TEST_TIMEOUT_MS);
 });

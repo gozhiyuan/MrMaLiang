@@ -14,6 +14,7 @@ const malaClaw = path.resolve(root, "..", "MalaClaw");
 const longwriteCases = [
   ["configuration: quick/standard/thorough, stale generation, invalid ceilings", [
     "brief-fidelity.test.ts", "derived-defaults.test.ts", "paper-brief.test.ts", "sync-and-metrics.test.ts",
+    "paper-policy-acceptance.test.ts",
   ]],
   ["evidence: rotation, rejected revisions, policy changes, legacy history", [
     "release-matrix.test.ts", "evidence-trust.test.ts", "evidence-certification.test.ts", "normalization-commit.test.ts",
@@ -29,6 +30,7 @@ const longwriteCases = [
   ]],
   ["release: missing artifacts and independently buildable bundle", [
     "publication.test.ts", "latex.test.ts", "latex-compile.test.ts", "visual-review.test.ts", "release-matrix.test.ts",
+    "run-evaluation.test.ts",
   ]],
 ];
 
@@ -39,6 +41,8 @@ const engineCases = [
   "contract-task-workspace.test.ts",
   "contract-engine-snapshot.test.ts",
   "flow-human-review.test.ts",
+  "checked-modules.test.ts",
+  "checked-example.test.ts",
 ];
 
 function run(cwd, command, args) {

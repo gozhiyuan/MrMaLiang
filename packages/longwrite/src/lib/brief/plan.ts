@@ -3,6 +3,7 @@ import path from "node:path";
 import type { CompiledBrief } from "./compile.js";
 import type { PaperBrief } from "./schema.js";
 import { paperProfile } from "../paper-profiles.js";
+import type { PaperPolicy } from "../paper-policy.js";
 
 /**
  * The plain-language summary shown before anything is spent.
@@ -65,6 +66,7 @@ export async function renderPlanSummary(
   brief: PaperBrief,
   compiled: CompiledBrief,
   config: EffectiveConfig,
+  policy?: PaperPolicy,
 ): Promise<PlanSummary> {
   const profile = paperProfile(compiled.paperProfileId);
   const research = config.research;
@@ -88,7 +90,7 @@ export async function renderPlanSummary(
     "",
     `- Literature search across multiple providers, up to ${research.query_budget} queries and ${research.target_candidates} candidates.`,
     `- Full text retrieved for up to ${research.fulltext.max_core_sources} sources; up to ${research.semantic_screen.max_evidence_sources} read for claim-level evidence.`,
-    "- Every cited claim must quote an exact excerpt from retrieved full text. A source with no supportable excerpt is not cited.",
+    "- Claim-bearing evidence must carry an exact excerpt and locator from retrieved full text. Independent claim review judges whether it supports the manuscript claim; traceability alone is not proof.",
     ...(research.evidence_domain && research.evidence_domain !== "generic"
       ? [`- Evidence contract: the ${research.evidence_domain} domain extension adds required fields to every A/B claim.`]
       : []),
@@ -128,6 +130,16 @@ export async function renderPlanSummary(
 
   const missingPrerequisites = await checkPrerequisites(workspaceDir, brief);
   const unresolved = [...compiled.unsupported];
+
+  if (policy) {
+    lines.push("", "## Acceptance policy", "",
+      `Profile: ${policy.profile}; effective policy fingerprint: ${policy.fingerprint}.`,
+      "", "Integrity (not optional):", ...policy.integrity.map((item) => `- ${item}`),
+      "", "Configured requirements (zero/disabled bounds retain their documented meaning):",
+      ...policy.requirements.map((item) => `- ${item.path}: ${JSON.stringify(item.value)}`),
+      "", "Guidance (not a new release gate):", ...policy.guidance.map((item) => `- ${item}`));
+    if (policy.risks.length) lines.push("", "## Scope and budget risks", "", ...policy.risks.map((item) => `- ${item}`));
+  }
 
   if (compiled.assumptions.length > 0) {
     lines.push("", "## Assumptions made for you", "", ...compiled.assumptions.map((item) => `- ${item}`));

@@ -1909,6 +1909,17 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
       });
     }
   }
+  if (selectedPaperProfile.surveyStructureMode === "advisory") {
+    const guide = "The selected general paper policy allows question-driven organization: taxonomy, method-family sections and a five-source related-work matrix are guidance, not mandatory structure. Preserve stable section IDs, evidence allocation keywords, source identity and empirical provenance. Choose among declared research/repair capabilities within existing budgets; do not change acceptance targets or tool/effect grants. Exact excerpts establish traceability; independently judge claim support, contradictions and uncertainty.";
+    const guideUnits = (units: Array<Record<string, unknown>>): Array<Record<string, unknown>> => units.map((unit) => {
+      if (Array.isArray(unit.stages)) return { ...unit, stages: guideUnits(unit.stages as Array<Record<string, unknown>>) };
+      if (Array.isArray(unit.steps)) return { ...unit, steps: guideUnits(unit.steps as Array<Record<string, unknown>>) };
+      if (unit.runtime === "script" || unit.type === "action_dispatch") return unit;
+      return { ...unit, instructions: [...((unit.instructions as string[] | undefined) ?? []), guide] };
+    });
+    next.stages = guideUnits(next.stages);
+    if (Array.isArray(next.tool_catalog)) next.tool_catalog = guideUnits(next.tool_catalog as Array<Record<string, unknown>>);
+  }
   // Seed + dry-run is an offline control-plane rehearsal. It has no
   // multimodal worker, so retain visual stages as explicitly skipped rather
   // than pretending that a text fixture inspected rendered PNG pages.

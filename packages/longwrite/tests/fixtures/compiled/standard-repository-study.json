@@ -1866,6 +1866,7 @@
         ],
         "reads": [
           "chapters/*.md",
+          "evidence/coverage.json",
           "longwrite.yaml",
           "sources/bibliography.bib",
           "sources/citation_plan.jsonl",
@@ -3523,6 +3524,7 @@
             ],
             "reads": [
               "chapters/*.md",
+              "evidence/coverage.json",
               "longwrite.yaml",
               "sources/bibliography.bib",
               "sources/citation_plan.jsonl",

@@ -15,6 +15,7 @@ import { EDITABLE_KIND_PATHS, OPERATOR_TARGET_KINDS, gateId, metricId, slugify, 
 import { FindingSchema, type Finding, type StructuredCheck } from "../registry/records.js";
 import { GLOBAL_SCOPE, scopeKey, sectionDepthScope } from "../registry/scope.js";
 import { paperProfile } from "../paper-profiles.js";
+import { describePaperPolicy, type PaperPolicy } from "../paper-policy.js";
 import { validateImportedExperiment } from "../research/experiment.js";
 import { validateLatexWorkspace } from "./latex.js";
 import { validateFigureWorkspace } from "./figures.js";
@@ -36,6 +37,8 @@ export type ValidationCheck = StructuredCheck;
 export type ValidationReport = {
   pass: boolean;
   checks: ValidationCheck[];
+  policy?: PaperPolicy;
+  advice?: Array<{ id: string; diagnostic: string }>;
 };
 
 /** Builds a finding for a gate declared by this module's own PRODUCER.
@@ -518,8 +521,10 @@ async function checkManuscriptBuild(workspaceDir: string): Promise<ValidationChe
   return checkOf("manuscript_build", findings);
 }
 
-function checkLiteratureQuality(sources: ClassifiedSource[]): ValidationCheck {
+export function checkLiteratureQuality(sources: ClassifiedSource[], advisory = false): ValidationCheck {
   const lqs = computeLiteratureQuality(sources);
+  if (advisory) return note("literature_quality_score", true,
+    `Advisory only: composite literature score ${lqs.score}/10; this heuristic is not a source-integrity or claim-support certificate.`);
   const findings = lqs.score >= 5
     ? []
     : [rFinding({ gate: "literature_quality_score", kind: "corpus", effect: "upgrade_source_quality",
@@ -651,13 +656,14 @@ function checkEvidenceCitationIntegrity(
   return checkOf(GATE, findings);
 }
 
-async function checkEvidenceCoverage(workspaceDir: string): Promise<ValidationCheck> {
+async function checkEvidenceCoverage(workspaceDir: string, minimum = 2): Promise<ValidationCheck> {
   const GATE = "evidence_coverage";
   const coverage = await jsonIfExists(path.join(workspaceDir, "evidence", "coverage.json"));
   if (coverage === null) return note(GATE, true, "evidence/coverage.json not present; evidence allocation has not run");
+  if (minimum === 0) return note(GATE, true, "selected policy imposes no per-taxonomy source quota; evidence integrity is checked independently");
   const rows = Array.isArray(coverage.taxonomy) ? coverage.taxonomy as Array<Record<string, unknown>> : [];
   const findings = rows
-    .filter((row) => typeof row.source_count !== "number" || row.source_count < 2)
+    .filter((row) => typeof row.source_count !== "number" || row.source_count < minimum)
     .map((row) => {
       const cell = String(row.cell ?? "unknown");
       // Scoped to the cell that is short, so a repair knows where to look.
@@ -665,13 +671,13 @@ async function checkEvidenceCoverage(workspaceDir: string): Promise<ValidationCh
         gate: GATE, kind: "corpus", effect: "acquire_additional_evidence",
         subject: `cell-${slugify(cell)}`, scope: scopeKey("taxonomy_cell", cell),
         acceptance_metric: metricId("taxonomy_cell_ab_sources"),
-        diagnostic: `taxonomy coverage for "${cell}" has ${String(row.source_count ?? 0)} sources; minimum is 2`,
+        diagnostic: `taxonomy coverage for "${cell}" has ${String(row.source_count ?? 0)} sources; minimum is ${minimum}`,
       });
     });
   return checkOf(GATE, findings);
 }
 
-async function checkDirectTaxonomyCoverage(workspaceDir: string, provider?: string): Promise<ValidationCheck> {
+async function checkDirectTaxonomyCoverage(workspaceDir: string, provider?: string, minimum = 2): Promise<ValidationCheck> {
   const GATE = "taxonomy_direct_evidence";
   if (provider === undefined || provider === "seed") return note(GATE, true, "source provider unavailable or seed: A/B-depth taxonomy target is informational");
   const coverage = await jsonIfExists(path.join(workspaceDir, "evidence", "coverage.json"));
@@ -679,16 +685,17 @@ async function checkDirectTaxonomyCoverage(workspaceDir: string, provider?: stri
     gate: GATE, kind: "evidence_packet", effect: "acquire_additional_evidence", subject: "coverage",
     acceptance_metric: metricId("taxonomy_cell_ab_sources"),
     diagnostic: "evidence/coverage.json is required for a live research release" })]);
+  if (minimum === 0) return note(GATE, true, "selected policy imposes no per-taxonomy direct-source quota; certified claim evidence is checked independently");
   const rows = Array.isArray(coverage.taxonomy) ? coverage.taxonomy as Array<Record<string, unknown>> : [];
   const findings = rows
-    .filter((row) => typeof row.direct_source_count !== "number" || row.direct_source_count < 2)
+    .filter((row) => typeof row.direct_source_count !== "number" || row.direct_source_count < minimum)
     .map((row) => {
       const cell = String(row.cell ?? "unknown");
       return rFinding({
         gate: GATE, kind: "evidence_packet", effect: "acquire_additional_evidence",
         subject: `cell-${slugify(cell)}`, scope: scopeKey("taxonomy_cell", cell),
         acceptance_metric: metricId("taxonomy_cell_ab_sources"),
-        diagnostic: `taxonomy cell "${cell}" has ${String(row.direct_source_count ?? 0)} A/B-depth sources; minimum is 2`,
+        diagnostic: `taxonomy cell "${cell}" has ${String(row.direct_source_count ?? 0)} A/B-depth sources; minimum is ${minimum}`,
       });
     });
   return checkOf(GATE, findings);
@@ -943,10 +950,12 @@ export function validationReportToMarkdown(report: ValidationReport): string {
     if (check.findings.length === 0) {
       lines.push("- No findings.", "");
     } else {
-      for (const finding of check.findings) lines.push(`- ${finding}`);
+      for (const finding of check.findings) lines.push(`- ${finding.diagnostic}`);
       lines.push("");
     }
   }
+  if (report.policy) lines.push("## Acceptance policy", "", `Profile: ${report.policy.profile}; fingerprint: ${report.policy.fingerprint}.`, "");
+  if (report.advice?.length) lines.push("## Advisory observations (not release gates)", "", ...report.advice.map((item) => `- ${item.diagnostic}`), "");
   return `${lines.join("\n")}\n`;
 }
 
@@ -977,9 +986,10 @@ export async function validateResearchWorkspace(
   }
   const evidenceManifest = await statIfExists(path.join(workspaceDir, "evidence", "manifest.json"));
   const evidenceEnabled = evidenceManifest !== null;
+  const generalStructure = config !== null && paperProfile(config.research.paper_profile).surveyStructureMode === "advisory";
   const evidenceChecks: ValidationCheck[] = evidenceEnabled
     ? [
-        await checkEvidenceCoverage(workspaceDir),
+        await checkEvidenceCoverage(workspaceDir, generalStructure ? config!.research.corpus_gates.min_sources_per_taxonomy_cell : 2),
         await (async () => {
           const ledger = await validateEvidenceLedger(workspaceDir, { allowMetadataOnly: configuredProvider === "seed" });
           // A ledger defect is a citation the evidence does not back, which is
@@ -1006,7 +1016,7 @@ export async function validateResearchWorkspace(
     checkBibliography(bibliography, sources),
     configuredProvider === "seed"
       ? note("literature_quality_score", true, "seed provider: LQS is informational")
-      : checkLiteratureQuality(sources),
+      : checkLiteratureQuality(sources, config !== null && paperProfile(config.research.paper_profile).literatureQualityMode === "advisory"),
     config === null ? note("prose_redundancy", true, "longwrite.yaml unavailable; redundancy gate skipped")
       : checkProseRedundancy(chapters, config.research.quality_control),
     // Citation marker, bibliography, identity, URL and evidence-ledger gates
@@ -1017,7 +1027,8 @@ export async function validateResearchWorkspace(
     await checkCitationUrlLiveness(workspaceDir, requireLiveUrls),
     await checkCodebaseEvidence(workspaceDir, chapters),
     ...evidenceChecks,
-    await checkDirectTaxonomyCoverage(workspaceDir, configuredProvider),
+    await checkDirectTaxonomyCoverage(workspaceDir, configuredProvider,
+      generalStructure ? config!.research.release_gates.min_cited_ab_sources_per_taxonomy_cell : 2),
     await checkTargetLength(workspaceDir, chapters),
     await checkReviewTarget(workspaceDir),
     await checkEmpiricalExperiment(workspaceDir),
@@ -1028,7 +1039,12 @@ export async function validateResearchWorkspace(
     ...(await checkPublicationArtifacts(workspaceDir)),
     await checkManuscriptBuild(workspaceDir),
   ];
-  const aggregateCitation = checkCitationVerification(sources, planResult.rows, chapters, bibliography);
+  // Match source_coverage and the research assessment: committed section
+  // evidence supersedes the provisional plan's coverage promises. Plan
+  // identities/joins remain checked above, and packet/ledger integrity stays
+  // independently blocking. Otherwise the aggregate contradicts its own
+  // decomposed gates and demands citations to excluded metadata candidates.
+  const aggregateCitation = checkCitationVerification(sources, evidenceEnabled ? [] : planResult.rows, chapters, bibliography);
   // This aggregate must remain in the release report even though it emits no
   // broad routable finding.  A failure with every decomposed component green
   // is evidence the decomposition is incomplete, so force diagnosis instead
@@ -1045,7 +1061,12 @@ export async function validateResearchWorkspace(
   aggregateCitation.requires_diagnosis = !aggregateCitation.pass
     && checks.filter((check) => citationComponents.has(String(check.id))).every((check) => check.pass);
   checks.push(aggregateCitation);
-  return { pass: checks.every((check) => check.pass), checks };
+  const policy = config === null ? undefined : describePaperPolicy(config);
+  const advice = policy && paperProfile(config!.research.paper_profile).literatureQualityMode === "advisory"
+    ? [{ id: "literature_quality_score", diagnostic: `Composite literature quality ${computeLiteratureQuality(sources).score}/10 is editorial guidance, not a universal release threshold.` }]
+    : [];
+  return { pass: checks.every((check) => check.pass), checks,
+    ...(policy ? { policy } : {}), ...(advice.length ? { advice } : {}) };
 }
 
 export async function writeValidationReport(workspaceDir: string, report: ValidationReport): Promise<string[]> {
@@ -1060,6 +1081,8 @@ export async function writeValidationReport(workspaceDir: string, report: Valida
     version: 1,
     generated_at: new Date().toISOString(),
     pass: report.pass,
+    ...(report.policy ? { policy: report.policy } : {}),
+    ...(report.advice ? { advice: report.advice } : {}),
     summary: {
       total: report.checks.length,
       passed: report.checks.filter((check) => check.pass).length,

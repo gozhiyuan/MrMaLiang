@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { EffectiveConfig } from "../lib/brief/plan.js";
+import { describePaperPolicy } from "../lib/paper-policy.js";
 
 /**
  * Two read-only commands that never spend anything.
@@ -124,7 +125,7 @@ export async function checkWorkspace(workspaceDir: string): Promise<CheckResult>
       // comes from the brief. Validate the FINAL merged configuration, not
       // just the two values the author happened to type.
       problems.push(...findFinalPageConstraintViolations(manifestSource));
-      const summary = await renderPlanSummary(resolved, brief, compiled, merged as unknown as EffectiveConfig);
+      const summary = await renderPlanSummary(resolved, brief, compiled, merged as unknown as EffectiveConfig, describePaperPolicy(merged));
       for (const item of summary.missingPrerequisites) problems.push(item);
       notes.push(`Brief compiles to paper profile ${compiled.paperProfileId} at effort "${brief.effort}".`);
     } catch (error) {

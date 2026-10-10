@@ -245,7 +245,7 @@ export async function buildProjectConfigDocument(opts: ScaffoldOptions): Promise
       taxonomy: opts.taxonomy ?? [],
       codebases: opts.codebases ?? [],
       codebase_discovery: opts.codebaseDiscovery ?? DEFAULT_GITHUB_CODEBASE_DISCOVERY,
-      source_policy: { min_recent_ratio: 0.4, min_verified_ratio: 0.8, max_arxiv_only_ratio: 0.6, require_live_urls: requireLiveUrls },
+      source_policy: { ...(selectedPaperProfile.sourcePolicy ?? { min_recent_ratio: 0.4, min_verified_ratio: 0.8, max_arxiv_only_ratio: 0.6 }), require_live_urls: requireLiveUrls },
       release_gates: mode.id === "auto_research_agentic"
         ? selectedPaperProfile.releaseGates
         : { min_cited_sources: 0, min_citations_per_page: 0, min_cited_within_one_year_ratio: 0, min_accepted_cited_ratio: 0, max_cited_arxiv_only_ratio: 1, min_citation_depths_per_section: { A: 0, B: 0, C: 0 }, min_cited_ab_sources_per_taxonomy_cell: 0 },

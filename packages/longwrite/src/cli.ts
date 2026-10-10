@@ -339,7 +339,16 @@ metrics
     await runMetricsAcquire(workspace, options);
   });
 
-const report = program.command("report").description("Write LongWrite operational reports");
+const report = program.command("report").description("Inspect or write LongWrite operational reports");
+
+report
+  .command("evaluation <workspace>")
+  .description("Read-only execution and snapshot-bound paper-quality assessment; never bypasses release gates")
+  .option("--quality-review <file>", "Independent human/model review JSON bound to the current input digest")
+  .action(async (workspace, options) => {
+    const { runReportEvaluation } = await import("./commands/report.js");
+    await runReportEvaluation(workspace, options);
+  });
 
 report
   .command("daily <workspace>")

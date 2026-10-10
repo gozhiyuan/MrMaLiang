@@ -75,6 +75,7 @@ export const ROUTING_REGISTRY: readonly VerbContract[] = [
   w(["review", "route"]),
   w(["review", "claims"]),
   w(["report", "packet"]),
+  w(["report", "evaluation"]),
   w(["report", "schedule"]),
   w(["report", "daily"]),
   w(["publication", "validate"]),

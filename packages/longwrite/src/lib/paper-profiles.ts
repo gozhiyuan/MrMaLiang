@@ -6,6 +6,8 @@
  * not fork the shared agentic research workflow.
  */
 export const PAPER_PROFILE_IDS = [
+  "general_paper",
+  "general_github_paper",
   "flagship_short_paper",
   "flagship_long_paper",
   "flagship_short_github_paper",
@@ -86,6 +88,10 @@ export type PaperProfile = {
   requiresCodebase: boolean;
   requiredVisualIds: string[];
   architectureTitleRequired: boolean;
+  /** Composite literature heuristics are advice, never proof of integrity. */
+  literatureQualityMode?: "required" | "advisory";
+  surveyStructureMode?: "required" | "advisory";
+  sourcePolicy?: { min_recent_ratio: number; min_verified_ratio: number; max_arxiv_only_ratio: number };
   architectureDiagram: {
     minSources: number;
     requiresPinnedCodebaseSource: boolean;
@@ -197,7 +203,59 @@ const flagshipShortGithubPaper: PaperProfile = {
   researchBudget: { targetCandidates: 120, queryBudget: 16, fulltextMaxSources: 36, verificationMaxSources: 36 },
 };
 
+// General policies are explicit opt-ins. Existing profiles and implicit
+// selection stay unchanged, so a sync cannot silently lower an accepted run's
+// requirements. Evidence certification, identity, claim review, empirical
+// provenance and packaging remain enforced by the shared graph.
+const generalPaper: PaperProfile = {
+  ...flagshipShortPaper,
+  id: "general_paper",
+  defaultWorkflowProfile: "standard",
+  targetWords: 5_000,
+  minPages: undefined,
+  literatureQualityMode: "advisory",
+  surveyStructureMode: "advisory",
+  sourcePolicy: { min_recent_ratio: 0, min_verified_ratio: 0.8, max_arxiv_only_ratio: 1 },
+  releaseGates: {
+    min_cited_sources: 1, min_citations_per_page: 0,
+    min_cited_within_one_year_ratio: 0, min_accepted_cited_ratio: 0,
+    max_cited_arxiv_only_ratio: 1,
+    min_citation_depths_per_section: { A: 0, B: 0, C: 0 },
+    min_cited_ab_sources_per_taxonomy_cell: 0,
+  },
+  corpusGates: {
+    min_candidates: 1, min_sources_per_taxonomy_cell: 0, min_core_sources: 0,
+    min_recent_ratio: 0, min_source_type_diversity: 1,
+    min_landmark_coverage_ratio: 0, min_landmark_citation_coverage_ratio: 0,
+    max_landmark_candidates: 12,
+  },
+  qualityControl: {
+    max_improvement_rounds: 2, tracked_phrases: [],
+    max_tracked_phrase_occurrences: -1, repeated_ngram_size: 5,
+    max_repeated_ngram_occurrences: -1,
+  },
+  evidenceBudget: { maxCandidates: 80, maxEvidenceSources: 22 },
+  researchBudget: { targetCandidates: 140, queryBudget: 20, fulltextMaxSources: 30, verificationMaxSources: 24 },
+};
+
+const generalGithubPaper: PaperProfile = {
+  ...generalPaper,
+  id: "general_github_paper",
+  requiresCodebase: true,
+  requiredVisualIds: [],
+  architectureTitleRequired: false,
+  architectureDiagram: flagshipShortGithubPaper.architectureDiagram,
+  promptOverlays: {
+    outline: ["Choose repository-study organization to answer the question; a dedicated architecture chapter is not mandatory. Preserve exact pinned code locators for repository claims."],
+    draft: ["Ground repository claims in the pinned analysis dossier and exact code locators; do not infer experiment outcomes from source code."],
+    visual: ["A repository diagram is optional. If selected, bind it to pinned code evidence and explain its reader-facing insight."],
+    artifact: ["Choose only artifacts that advance the argument. No architecture diagram or figure quota applies to this general study."],
+  },
+};
+
 const profiles: Record<PaperProfileId, PaperProfile> = {
+  general_paper: generalPaper,
+  general_github_paper: generalGithubPaper,
   flagship_short_paper: flagshipShortPaper,
   flagship_long_paper: flagshipLongPaper,
   flagship_short_github_paper: flagshipShortGithubPaper,

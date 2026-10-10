@@ -390,7 +390,7 @@ describe("the contract registry cannot omit an operation silently", () => {
 });
 
 describe("transitive audit of the operations with no extra envelope", () => {
-  it("keeps all 42 reviewed operations, their variants, and their boundary anchors in sync", async () => {
+  it("keeps the reviewed exemptions, their variants, and their boundary anchors in sync", async () => {
     const { OPERATIONS_WITHOUT_EXTRA_EFFECTS, TRANSITIVE_OPERATION_AUDIT } =
       await import("../src/workflow/operation-contracts.js");
 
@@ -401,7 +401,7 @@ describe("transitive audit of the operations with no extra envelope", () => {
     // smaller task workspace merely because its stage id differs.
     expect(Object.keys(TRANSITIVE_OPERATION_AUDIT).sort())
       .toEqual([...OPERATIONS_WITHOUT_EXTRA_EFFECTS].sort());
-    expect(Object.keys(TRANSITIVE_OPERATION_AUDIT)).toHaveLength(42);
+    expect(Object.keys(TRANSITIVE_OPERATION_AUDIT)).toHaveLength(41);
 
     const permits = (patterns: readonly string[], concrete: string) =>
       patterns.some((pattern) => pattern === concrete || matchesEnvelope(pattern, concrete));

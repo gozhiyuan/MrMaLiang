@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { safeFileStem } from "../research/evidence.js";
+import { CAPABILITY_TEMPLATES } from "../registry/capabilities.js";
 
 /** One attempt against an objective, as the dispatcher recorded it.
  *
@@ -64,6 +65,13 @@ export const DiagnosisPacket = z.object({
   /** What the failed action was actually given. A diagnosis that cannot see
    * the packet is guessing about the attempt it is diagnosing. */
   failed_packet: z.unknown().nullable().default(null),
+  /** Guidance only. Templates are ceilings; the dispatcher still validates
+   * gate/kind/effect ownership and materializes a narrowed action contract. */
+  available_strategies: z.array(z.object({
+    capability: z.string().min(1),
+    handles: z.array(z.object({ kind: z.string(), effect: z.string() }).strict()),
+    protects: z.array(z.string()),
+  }).strict()).optional(),
 }).strict();
 export type DiagnosisPacket = z.infer<typeof DiagnosisPacket>;
 
@@ -227,6 +235,10 @@ export async function buildDiagnosisPacket(
     observations,
     reachability,
     failed_packet: failedPacket,
+    available_strategies: [...CAPABILITY_TEMPLATES.values()].map((template) => ({
+      capability: template.id, handles: template.handles,
+      protects: template.must_preserve_template,
+    })),
   });
 }
 

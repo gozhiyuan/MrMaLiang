@@ -41,6 +41,11 @@ assuming it succeeded.
 
 ## Automated coverage
 
+See [paper policy and bounded autonomy](paper-policy.md) for the explicit general
+policy, checked-module acceptance and separate execution/quality assessment.
+`npm run acceptance:matrix` runs the named configuration, evidence, recovery,
+engine-state, repair and release cases, including both non-seed paper policies.
+
 Risk-based rather than exhaustive. Each dimension names where it is covered.
 
 | Dimension | Covered by |

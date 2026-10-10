@@ -5,6 +5,8 @@ import type { ClassifiedSource } from "./types.js";
 import { gateId, metricId } from "../registry/ids.js";
 import { FindingSchema, type StructuredCheck } from "../registry/records.js";
 import { GLOBAL_SCOPE } from "../registry/scope.js";
+import { loadProjectConfigIfExists } from "../project-config.js";
+import { paperProfile } from "../paper-profiles.js";
 
 export type SurveyContractReport = {
   version: 1;
@@ -15,6 +17,7 @@ export type SurveyContractReport = {
   checks: StructuredCheck[];
   findings: Array<{ id: string; pass: boolean; detail: string }>;
   sections: Array<{ id: string; title: string; role: string }>;
+  advice?: Array<{ id: string; pass: boolean; detail: string }>;
 };
 
 /** Every gate here is a defect in how the survey is organised, which is
@@ -200,6 +203,9 @@ function relatedWorkMatrix(sources: ClassifiedSource[]): string {
 }
 
 export async function evaluateSurveyContract(workspaceDir: string): Promise<{ report: SurveyContractReport; written: string[] }> {
+  const config = await loadProjectConfigIfExists(workspaceDir);
+  const advisoryStructure = config !== null && config !== undefined
+    && paperProfile(config.research.paper_profile).surveyStructureMode === "advisory";
   const repairedOutline = await repairOutlineForExistingChapters(workspaceDir);
   const sections = await readOutline(workspaceDir);
   const sourceRaw = await fs.readFile(path.join(workspaceDir, "sources", "classified_sources.jsonl"), "utf-8");
@@ -235,7 +241,7 @@ export async function evaluateSurveyContract(workspaceDir: string): Promise<{ re
     },
     {
       id: "section_evidence_requirements",
-      pass: sections.every((section) => section.keywords.length > 0),
+      pass: sections.length > 0 && sections.every((section) => section.keywords.length > 0),
       detail: "Every outline section declares keywords for section-level evidence allocation.",
     },
     {
@@ -249,9 +255,14 @@ export async function evaluateSurveyContract(workspaceDir: string): Promise<{ re
       detail: `${coreSources.length} A/B-depth sources available for related-work matrix; required 5.`,
     },
   ];
+  const required = advisoryStructure
+    ? findings.filter((finding) => ["section_evidence_requirements", "chapter_outline_identity"].includes(finding.id))
+    : findings;
+  const advice = advisoryStructure ? findings.filter((finding) => !required.includes(finding)) : [];
   const report: SurveyContractReport = {
-    version: 1, pass: findings.every((finding) => finding.pass),
-    checks: findings.map(surveyCheck), findings, sections: roles,
+    version: 1, pass: required.every((finding) => finding.pass),
+    checks: required.map(surveyCheck), findings: required, sections: roles,
+    ...(advice.length ? { advice } : {}),
   };
   await fs.mkdir(path.join(workspaceDir, "reports"), { recursive: true });
   await fs.mkdir(path.join(workspaceDir, "tables"), { recursive: true });
@@ -265,7 +276,8 @@ export async function evaluateSurveyContract(workspaceDir: string): Promise<{ re
       "",
       ...(repairedOutline.keywords.length > 0 ? [`- [repair] Restored title-derived keywords for: ${repairedOutline.keywords.join(", ")}`] : []),
       ...(repairedOutline.ids.length > 0 ? [`- [repair] Restored stable chapter IDs: ${repairedOutline.ids.map(({ from, to }) => `${from} → ${to}`).join(", ")}`] : []),
-      ...findings.map((finding) => `- [${finding.pass ? "pass" : "fail"}] ${finding.id}: ${finding.detail}`),
+      ...required.map((finding) => `- [${finding.pass ? "pass" : "fail"}] ${finding.id}: ${finding.detail}`),
+      ...advice.map((finding) => `- [advice/${finding.pass ? "present" : "consider"}] ${finding.id}: ${finding.detail}`),
       "",
     ].join("\n"), "utf-8"),
     fs.writeFile(path.join(workspaceDir, written[2]), relatedWorkMatrix(sources), "utf-8"),

@@ -14,6 +14,7 @@ import {
 } from "./compile.js";
 import { renderBriefDocument, renderPlanSummary, type EffectiveConfig, type PlanSummary } from "./plan.js";
 import { findBudgetViolations } from "./budget-guard.js";
+import { describePaperPolicy } from "../paper-policy.js";
 
 /**
  * Brief-driven workspace generation.
@@ -113,7 +114,7 @@ export async function compileBriefBodies(workspaceDir: string): Promise<BriefSyn
 
   // Rendered from the FINAL configuration, so the summary cannot describe a
   // run other than the one that will happen.
-  const plan = await renderPlanSummary(resolved, brief, compiled, config as unknown as EffectiveConfig);
+  const plan = await renderPlanSummary(resolved, brief, compiled, config as unknown as EffectiveConfig, describePaperPolicy(config));
   return {
     brief,
     compiled,
