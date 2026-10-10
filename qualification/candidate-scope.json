@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "id": "local-survey-v1",
+  "supported": "One local survey-paper workflow: bounded research, outline approval, section drafting, review, bounded repair and packaging.",
+  "frozen": {
+    "executionBackend": "existing public file backend",
+    "workflowAuthority": "existing MalaClaw IR and coordinator",
+    "applicationAuthority": "existing MrMaLiang operations and policies",
+    "dashboard": "optional and stopped",
+    "transactionalBackend": "retained internally; not activated",
+    "legacyInterruptedCanary": "preserved; not silently migrated",
+    "temporal": "deferred"
+  },
+  "profile": {
+    "template": "paper.survey",
+    "mode": "auto_research_agentic",
+    "runtime": "codex",
+    "note": "Mirrors the last operator-approved live scope (rag-evaluation-canary-20261009). The ledger compiles these options with the candidate's built compiler and records the digest of the emitted IR.",
+    "compile": {
+      "projectId": "qualification-survey",
+      "projectName": "Qualification Survey",
+      "topic": "Qualification topic",
+      "researchProvider": "multi",
+      "runLimits": {
+        "max_recorded_tokens": 1000000,
+        "max_unit_minutes": 20,
+        "max_active_run_minutes": 120,
+        "on_limit": "pause"
+      },
+      "researchPolicy": {
+        "workflowProfile": "deep",
+        "paperProfile": "general_paper",
+        "targetCandidates": 90,
+        "queryBudget": 20,
+        "taxonomy": [],
+        "maxLandmarkCandidates": 12,
+        "fulltextMaxSources": 30,
+        "allowPdfDownload": true,
+        "semanticScreenEnabled": true,
+        "outlineReviewEnabled": true,
+        "outlineReviewMaxRounds": 2,
+        "outlineApprovalMode": "human",
+        "verificationMaxSources": 24,
+        "writingStrategy": "llm_sections"
+      }
+    }
+  },
+  "exclusions": [
+    "Empirical experiments, novels, technical books and other templates or profiles",
+    "Distributed or remote workers",
+    "Arbitrary application extensions",
+    "Per-source acquisition recovery inside existing foreach steps: the compiler retains batch behaviour there",
+    "Transactional execution backend and Temporal",
+    "Dollar-spend caps: run limits bound recorded tokens, not provider billing",
+    "Exactly-once external requests: read-only provider requests may repeat after uncertainty",
+    "Scientific correctness of a released paper"
+  ],
+  "requirements": [
+    {
+      "id": "E1",
+      "contract": "execution",
+      "text": "Preserve accepted work across interruption"
+    },
+    {
+      "id": "E2",
+      "contract": "execution",
+      "text": "Reject results from stale or superseded workers"
+    },
+    {
+      "id": "E3",
+      "contract": "execution",
+      "text": "Resume without leaving incompatible locks or leases"
+    },
+    {
+      "id": "E4",
+      "contract": "execution",
+      "text": "Avoid repeating completed work when its inputs remain unchanged"
+    },
+    {
+      "id": "E5",
+      "contract": "execution",
+      "text": "Reconcile uncertain external effects before repeating them"
+    },
+    {
+      "id": "E6",
+      "contract": "execution",
+      "text": "Preserve attempt and budget accounting across restart"
+    },
+    {
+      "id": "E7",
+      "contract": "execution",
+      "text": "Stop with an actionable explanation when automatic recovery is unsafe"
+    },
+    {
+      "id": "E8",
+      "contract": "execution",
+      "text": "Never report completion while required validation or packaging remains unfinished"
+    },
+    {
+      "id": "P1",
+      "contract": "paper",
+      "text": "Use traceable sources and evidence"
+    },
+    {
+      "id": "P2",
+      "contract": "paper",
+      "text": "Reject stale or invalid evidence acceptance"
+    },
+    {
+      "id": "P3",
+      "contract": "paper",
+      "text": "Keep citations consistent with the manuscript"
+    },
+    {
+      "id": "P4",
+      "contract": "paper",
+      "text": "Pass its explicitly selected release policy"
+    },
+    {
+      "id": "P5",
+      "contract": "paper",
+      "text": "Produce an independently buildable source bundle"
+    },
+    {
+      "id": "P6",
+      "contract": "paper",
+      "text": "Undergo a separate assessment of argument, claim support and usefulness"
+    }
+  ],
+  "knownDefects": []
+}

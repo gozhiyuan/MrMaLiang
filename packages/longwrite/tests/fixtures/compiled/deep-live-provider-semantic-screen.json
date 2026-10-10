@@ -664,12 +664,117 @@
         ]
       },
       {
+        "owner": "source-curator",
+        "phase": "research",
+        "id": "fulltext_selection_plan",
+        "runtime": "script",
+        "instructions": [
+          "Validate and commit the revision-bound full-text selection before any provider acquisition."
+        ],
+        "command": {
+          "cmd": "<node>",
+          "args": [
+            "<longwrite-cli>",
+            "research",
+            "fulltext-plan",
+            ".",
+            "--max-sources",
+            "100",
+            "--no-pdf-download"
+          ]
+        },
+        "outputs": [
+          "fulltext/selection-plan.json",
+          "fulltext/acquisition-items.json"
+        ],
+        "validators": [
+          "required_output_exists",
+          "json_parseable"
+        ],
+        "kind": "mutation",
+        "owns": [
+          "fulltext/acquisition-items.json",
+          "fulltext/selection-plan.json",
+          "research/target-ledger.json",
+          "sources/selector-exclusions.json"
+        ],
+        "writes": [
+          "fulltext/acquisition-items.json",
+          "fulltext/selection-plan.json",
+          "research/target-ledger.json",
+          "sources/selector-exclusions.json"
+        ],
+        "reads": [
+          "evidence/active-validated-source-evidence.json",
+          "evidence/citation-ledger.jsonl",
+          "fulltext/*.md",
+          "longwrite.yaml",
+          "research/target-ledger.json",
+          "sources/classified_sources.jsonl",
+          "sources/selector-exclusions.json",
+          "sources/semantic-screening.json"
+        ]
+      },
+      {
+        "phase": "research",
+        "type": "foreach",
+        "id": "fulltext_sources",
+        "foreach": "fulltext/acquisition-items.items",
+        "max_parallel": 1,
+        "steps": [
+          {
+            "owner": "source-curator",
+            "phase": "research",
+            "id": "acquire",
+            "runtime": "script",
+            "instructions": [
+              "Acquire only this committed source item. Write its receipt and bodies; never mutate the shared manifest or target ledger."
+            ],
+            "command": {
+              "cmd": "<node>",
+              "args": [
+                "<longwrite-cli>",
+                "research",
+                "fulltext-item",
+                ".",
+                "{{item.id}}"
+              ]
+            },
+            "outputs": [
+              "fulltext/items/{{item.id}}.json"
+            ],
+            "validators": [
+              "required_output_exists",
+              "json_parseable"
+            ],
+            "kind": "mutation",
+            "owns": [
+              "fulltext/items/{{item.id}}.json",
+              "fulltext/{{item.id}}.md",
+              "sources/documents/{{item.id}}.*"
+            ],
+            "writes": [
+              "fulltext/items/{{item.id}}.json",
+              "fulltext/{{item.id}}.md",
+              "sources/documents/{{item.id}}.*"
+            ],
+            "reads": [
+              "fulltext/acquisition-items.json",
+              "fulltext/items/{{item.id}}.json",
+              "fulltext/manifest.json",
+              "fulltext/selection-plan.json",
+              "fulltext/{{item.id}}.md",
+              "longwrite.yaml",
+              "sources/classified_sources.jsonl",
+              "sources/documents/{{item.id}}.*"
+            ]
+          }
+        ]
+      },
+      {
         "id": "fulltext",
         "title": "Full-text ingestion",
         "owner": "source-curator",
-        "inputs": [
-          "sources/classified_sources.jsonl"
-        ],
         "outputs": [
           "fulltext/manifest.json",
           "reports/fulltext.md"
@@ -683,42 +788,40 @@
           "args": [
             "<longwrite-cli>",
             "research",
-            "fulltext",
-            ".",
-            "--max-sources",
-            "100",
-            "--no-pdf-download"
+            "fulltext-finalize",
+            "."
           ]
         },
         "phase": "research",
+        "instructions": [
+          "Validate every accepted source receipt and byte revision, then publish the full-text manifest and settle reservations."
+        ],
         "kind": "mutation",
         "owns": [
-          "fulltext/**",
           "fulltext/manifest.json",
           "reports/fulltext.md",
           "research/target-ledger.json",
-          "sources/documents/**",
           "sources/selector-exclusions.json"
         ],
         "writes": [
-          "fulltext/**",
           "fulltext/manifest.json",
           "reports/fulltext.md",
           "research/target-ledger.json",
-          "sources/documents/**",
           "sources/selector-exclusions.json"
         ],
         "reads": [
           "evidence/active-validated-source-evidence.json",
           "evidence/citation-ledger.jsonl",
           "fulltext/*.md",
+          "fulltext/acquisition-items.json",
+          "fulltext/items/*.json",
           "fulltext/manifest.json",
+          "fulltext/selection-plan.json",
           "longwrite.yaml",
           "research/target-ledger.json",
           "sources/classified_sources.jsonl",
           "sources/documents/**",
-          "sources/selector-exclusions.json",
-          "sources/semantic-screening.json"
+          "sources/selector-exclusions.json"
         ]
       },
       {
@@ -1353,15 +1456,122 @@
             ]
           },
           {
+            "owner": "source-curator",
+            "when": "corpus_gate_pass < 1",
+            "phase": "research",
+            "id": "corpus_recovery_fulltext_selection_plan",
+            "runtime": "script",
+            "instructions": [
+              "Validate and commit the revision-bound full-text selection before any provider acquisition."
+            ],
+            "command": {
+              "cmd": "<node>",
+              "args": [
+                "<longwrite-cli>",
+                "research",
+                "fulltext-plan",
+                ".",
+                "--max-sources",
+                "100",
+                "--no-pdf-download"
+              ]
+            },
+            "outputs": [
+              "fulltext/selection-plan.json",
+              "fulltext/acquisition-items.json"
+            ],
+            "validators": [
+              "required_output_exists",
+              "json_parseable"
+            ],
+            "kind": "mutation",
+            "owns": [
+              "fulltext/acquisition-items.json",
+              "fulltext/selection-plan.json",
+              "research/target-ledger.json",
+              "sources/selector-exclusions.json"
+            ],
+            "writes": [
+              "fulltext/acquisition-items.json",
+              "fulltext/selection-plan.json",
+              "research/target-ledger.json",
+              "sources/selector-exclusions.json"
+            ],
+            "reads": [
+              "evidence/active-validated-source-evidence.json",
+              "evidence/citation-ledger.jsonl",
+              "fulltext/*.md",
+              "longwrite.yaml",
+              "research/target-ledger.json",
+              "sources/classified_sources.jsonl",
+              "sources/selector-exclusions.json",
+              "sources/semantic-screening.json"
+            ]
+          },
+          {
+            "phase": "research",
+            "when": "corpus_gate_pass < 1",
+            "type": "foreach",
+            "id": "corpus_recovery_fulltext_sources",
+            "foreach": "fulltext/acquisition-items.items",
+            "max_parallel": 1,
+            "steps": [
+              {
+                "owner": "source-curator",
+                "when": "corpus_gate_pass < 1",
+                "phase": "research",
+                "id": "acquire",
+                "runtime": "script",
+                "instructions": [
+                  "Acquire only this committed source item. Write its receipt and bodies; never mutate the shared manifest or target ledger."
+                ],
+                "command": {
+                  "cmd": "<node>",
+                  "args": [
+                    "<longwrite-cli>",
+                    "research",
+                    "fulltext-item",
+                    ".",
+                    "{{item.id}}"
+                  ]
+                },
+                "outputs": [
+                  "fulltext/items/{{item.id}}.json"
+                ],
+                "validators": [
+                  "required_output_exists",
+                  "json_parseable"
+                ],
+                "kind": "mutation",
+                "owns": [
+                  "fulltext/items/{{item.id}}.json",
+                  "fulltext/{{item.id}}.md",
+                  "sources/documents/{{item.id}}.*"
+                ],
+                "writes": [
+                  "fulltext/items/{{item.id}}.json",
+                  "fulltext/{{item.id}}.md",
+                  "sources/documents/{{item.id}}.*"
+                ],
+                "reads": [
+                  "fulltext/acquisition-items.json",
+                  "fulltext/items/{{item.id}}.json",
+                  "fulltext/manifest.json",
+                  "fulltext/selection-plan.json",
+                  "fulltext/{{item.id}}.md",
+                  "longwrite.yaml",
+                  "sources/classified_sources.jsonl",
+                  "sources/documents/{{item.id}}.*"
+                ]
+              }
+            ]
+          },
+          {
             "id": "corpus_recovery_fulltext",
             "owner": "source-curator",
             "runtime": "script",
             "title": "Ingest full text selected by recovered semantic screening",
             "when": "corpus_gate_pass < 1",
-            "inputs": [
-              "sources/semantic-screening.json",
-              "sources/classified_sources.jsonl"
-            ],
             "outputs": [
               "fulltext/manifest.json"
             ],
@@ -1373,42 +1583,40 @@
               "args": [
                 "<longwrite-cli>",
                 "research",
-                "fulltext",
-                ".",
-                "--max-sources",
-                "100",
-                "--no-pdf-download"
+                "fulltext-finalize",
+                "."
               ]
             },
             "phase": "research",
+            "instructions": [
+              "Validate every accepted source receipt and byte revision, then publish the full-text manifest and settle reservations."
+            ],
             "kind": "mutation",
             "owns": [
-              "fulltext/**",
               "fulltext/manifest.json",
               "reports/fulltext.md",
               "research/target-ledger.json",
-              "sources/documents/**",
               "sources/selector-exclusions.json"
             ],
             "writes": [
-              "fulltext/**",
               "fulltext/manifest.json",
               "reports/fulltext.md",
               "research/target-ledger.json",
-              "sources/documents/**",
               "sources/selector-exclusions.json"
             ],
             "reads": [
               "evidence/active-validated-source-evidence.json",
               "evidence/citation-ledger.jsonl",
               "fulltext/*.md",
+              "fulltext/acquisition-items.json",
+              "fulltext/items/*.json",
               "fulltext/manifest.json",
+              "fulltext/selection-plan.json",
               "longwrite.yaml",
               "research/target-ledger.json",
               "sources/classified_sources.jsonl",
               "sources/documents/**",
-              "sources/selector-exclusions.json",
-              "sources/semantic-screening.json"
+              "sources/selector-exclusions.json"
             ]
           },
           {
@@ -4350,14 +4558,121 @@
             ]
           },
           {
+            "owner": "source-curator",
+            "when": "research_expansion_dispatched >= 1",
+            "phase": "improve",
+            "id": "quality_fulltext_refresh_selection_plan",
+            "runtime": "script",
+            "instructions": [
+              "Validate and commit the revision-bound full-text selection before any provider acquisition."
+            ],
+            "command": {
+              "cmd": "<node>",
+              "args": [
+                "<longwrite-cli>",
+                "research",
+                "fulltext-plan",
+                ".",
+                "--max-sources",
+                "100",
+                "--no-pdf-download"
+              ]
+            },
+            "outputs": [
+              "fulltext/selection-plan.json",
+              "fulltext/acquisition-items.json"
+            ],
+            "validators": [
+              "required_output_exists",
+              "json_parseable"
+            ],
+            "kind": "mutation",
+            "owns": [
+              "fulltext/acquisition-items.json",
+              "fulltext/selection-plan.json",
+              "research/target-ledger.json",
+              "sources/selector-exclusions.json"
+            ],
+            "writes": [
+              "fulltext/acquisition-items.json",
+              "fulltext/selection-plan.json",
+              "research/target-ledger.json",
+              "sources/selector-exclusions.json"
+            ],
+            "reads": [
+              "evidence/active-validated-source-evidence.json",
+              "evidence/citation-ledger.jsonl",
+              "fulltext/*.md",
+              "longwrite.yaml",
+              "research/target-ledger.json",
+              "sources/classified_sources.jsonl",
+              "sources/selector-exclusions.json",
+              "sources/semantic-screening.json"
+            ]
+          },
+          {
+            "phase": "improve",
+            "when": "research_expansion_dispatched >= 1",
+            "type": "foreach",
+            "id": "quality_fulltext_refresh_sources",
+            "foreach": "fulltext/acquisition-items.items",
+            "max_parallel": 1,
+            "steps": [
+              {
+                "owner": "source-curator",
+                "when": "research_expansion_dispatched >= 1",
+                "phase": "improve",
+                "id": "acquire",
+                "runtime": "script",
+                "instructions": [
+                  "Acquire only this committed source item. Write its receipt and bodies; never mutate the shared manifest or target ledger."
+                ],
+                "command": {
+                  "cmd": "<node>",
+                  "args": [
+                    "<longwrite-cli>",
+                    "research",
+                    "fulltext-item",
+                    ".",
+                    "{{item.id}}"
+                  ]
+                },
+                "outputs": [
+                  "fulltext/items/{{item.id}}.json"
+                ],
+                "validators": [
+                  "required_output_exists",
+                  "json_parseable"
+                ],
+                "kind": "mutation",
+                "owns": [
+                  "fulltext/items/{{item.id}}.json",
+                  "fulltext/{{item.id}}.md",
+                  "sources/documents/{{item.id}}.*"
+                ],
+                "writes": [
+                  "fulltext/items/{{item.id}}.json",
+                  "fulltext/{{item.id}}.md",
+                  "sources/documents/{{item.id}}.*"
+                ],
+                "reads": [
+                  "fulltext/acquisition-items.json",
+                  "fulltext/items/{{item.id}}.json",
+                  "fulltext/manifest.json",
+                  "fulltext/selection-plan.json",
+                  "fulltext/{{item.id}}.md",
+                  "longwrite.yaml",
+                  "sources/classified_sources.jsonl",
+                  "sources/documents/{{item.id}}.*"
+                ]
+              }
+            ]
+          },
+          {
             "id": "quality_fulltext_refresh",
             "owner": "source-curator",
             "runtime": "script",
             "title": "Ingest full text selected by refreshed semantic screening",
-            "inputs": [
-              "sources/semantic-screening.json",
-              "sources/classified_sources.jsonl"
-            ],
             "outputs": [
               "fulltext/manifest.json"
             ],
@@ -4369,43 +4684,41 @@
               "args": [
                 "<longwrite-cli>",
                 "research",
-                "fulltext",
-                ".",
-                "--max-sources",
-                "100",
-                "--no-pdf-download"
+                "fulltext-finalize",
+                "."
               ]
             },
             "when": "research_expansion_dispatched >= 1",
             "phase": "improve",
+            "instructions": [
+              "Validate every accepted source receipt and byte revision, then publish the full-text manifest and settle reservations."
+            ],
             "kind": "mutation",
             "owns": [
-              "fulltext/**",
               "fulltext/manifest.json",
               "reports/fulltext.md",
               "research/target-ledger.json",
-              "sources/documents/**",
               "sources/selector-exclusions.json"
             ],
             "writes": [
-              "fulltext/**",
               "fulltext/manifest.json",
               "reports/fulltext.md",
               "research/target-ledger.json",
-              "sources/documents/**",
               "sources/selector-exclusions.json"
             ],
             "reads": [
               "evidence/active-validated-source-evidence.json",
               "evidence/citation-ledger.jsonl",
               "fulltext/*.md",
+              "fulltext/acquisition-items.json",
+              "fulltext/items/*.json",
               "fulltext/manifest.json",
+              "fulltext/selection-plan.json",
               "longwrite.yaml",
               "research/target-ledger.json",
               "sources/classified_sources.jsonl",
               "sources/documents/**",
-              "sources/selector-exclusions.json",
-              "sources/semantic-screening.json"
+              "sources/selector-exclusions.json"
             ]
           },
           {

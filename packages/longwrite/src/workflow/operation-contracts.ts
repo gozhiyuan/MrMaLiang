@@ -99,6 +99,20 @@ export const OPERATION_CONTRACTS: Readonly<Record<string, OperationContract>> = 
     reads: ["sources/search-plan.json", "research/landmark-candidates.json"],
     owns: ["reports/recall-plan.md"],
   },
+  "research fulltext-plan": merge(RESERVATION, {
+    reads: ["sources/classified_sources.jsonl", "sources/semantic-screening.json"],
+    owns: ["fulltext/selection-plan.json", "fulltext/acquisition-items.json"],
+  }),
+  "research fulltext-item": {
+    reads: ["sources/classified_sources.jsonl", "fulltext/selection-plan.json", "fulltext/acquisition-items.json",
+      "fulltext/manifest.json", "fulltext/items/{{item.id}}.json", "fulltext/{{item.id}}.md", "sources/documents/{{item.id}}.*"],
+    owns: ["fulltext/items/{{item.id}}.json", "fulltext/{{item.id}}.md", "sources/documents/{{item.id}}.*"],
+  },
+  "research fulltext-finalize": merge(RESERVATION, {
+    reads: ["sources/classified_sources.jsonl", "fulltext/selection-plan.json", "fulltext/acquisition-items.json",
+      "fulltext/items/*.json", "fulltext/*.md", "sources/documents/**"],
+    owns: ["fulltext/manifest.json", "reports/fulltext.md"],
+  }),
   "research fulltext": merge(RESERVATION, {
     // Ingestion ranks candidates by the prior semantic decision when one
     // exists; without it, it falls back to metadata ranking and quietly
@@ -112,7 +126,7 @@ export const OPERATION_CONTRACTS: Readonly<Record<string, OperationContract>> = 
     // successful ingestion with one of failure.
     reads: [
       "sources/classified_sources.jsonl", "sources/semantic-screening.json",
-      "fulltext/manifest.json", "fulltext/*.md", "sources/documents/**",
+      "fulltext/manifest.json", "fulltext/selection-plan.json", "fulltext/*.md", "sources/documents/**",
     ],
     owns: ["fulltext/**", "fulltext/manifest.json", "sources/documents/**", "reports/fulltext.md"],
   }),

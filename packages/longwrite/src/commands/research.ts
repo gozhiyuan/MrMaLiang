@@ -706,16 +706,43 @@ export async function runResearchExpand(workspaceDir: string, opts: { actionPlan
 }
 
 
-export async function runResearchFulltext(workspaceDir: string, opts: { maxSources?: string; pdfDownload?: boolean; refresh?: boolean } = {}): Promise<void> {
-  const { ingestFulltext } = await import("../lib/research/fulltext.js");
-  const maxSources = opts.maxSources ? Number.parseInt(opts.maxSources, 10) : undefined;
+function fulltextCapacity(value?: string): number | undefined {
+  const maxSources = value === undefined ? undefined : Number(value);
   if (maxSources !== undefined && (!Number.isInteger(maxSources) || maxSources < 1 || maxSources > 200)) {
     throw new Error("--max-sources must be an integer from 1 to 200");
   }
+  return maxSources;
+}
+
+export async function runResearchFulltextPlan(workspaceDir: string, opts: { maxSources?: string; pdfDownload?: boolean } = {}): Promise<void> {
+  const { planFulltextAcquisition } = await import("../lib/research/fulltext.js");
+  const plan = await planFulltextAcquisition(path.resolve(workspaceDir), {
+    maxSources: fulltextCapacity(opts.maxSources), allowPdfDownload: opts.pdfDownload !== false,
+  });
+  console.log(`Planned ${plan.selected.length} sources at capacity ${plan.capacity}; no acquisition performed.`);
+}
+
+export async function runResearchFulltextItem(workspaceDir: string, id: string, opts: { refresh?: boolean } = {}): Promise<void> {
+  const { ingestFulltextItem } = await import("../lib/research/fulltext-items.js");
+  const receipt = await ingestFulltextItem(path.resolve(workspaceDir), id, fetch, undefined, opts.refresh === true);
+  if (receipt.result.status === "failed") throw new Error(`Fulltext acquisition failed for ${id}: ${receipt.result.detail}`);
+  console.log(`[${receipt.result.status}] ${id}`);
+}
+
+export async function runResearchFulltextFinalize(workspaceDir: string): Promise<void> {
+  const { finalizeFulltextItems } = await import("../lib/research/fulltext-items.js");
+  const receipts = await finalizeFulltextItems(path.resolve(workspaceDir));
+  console.log(`Finalized ${receipts.length} independently acquired source receipts.`);
+}
+
+export async function runResearchFulltext(workspaceDir: string, opts: { maxSources?: string; pdfDownload?: boolean; refresh?: boolean; requireSelectionPlan?: boolean } = {}): Promise<void> {
+  const { ingestFulltext } = await import("../lib/research/fulltext.js");
+  const maxSources = fulltextCapacity(opts.maxSources);
   const { results, written } = await ingestFulltext(path.resolve(workspaceDir), fetch, undefined, {
     maxSources,
     allowPdfDownload: opts.pdfDownload !== false,
     refresh: opts.refresh === true,
+    requireSelectionPlan: opts.requireSelectionPlan === true,
   });
   for (const r of results) console.log(`  [${r.status}] ${r.sourceId}: ${r.detail}`);
   for (const file of written) console.log(`  + ${file}`);

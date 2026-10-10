@@ -14,3 +14,6 @@ __pycache__/
 
 # CI checks the compatible MalaClaw runtime out here; locally it is a symlink.
 .dependencies/
+
+# Candidate ledgers are run evidence, not candidate source.
+qualification/ledgers/

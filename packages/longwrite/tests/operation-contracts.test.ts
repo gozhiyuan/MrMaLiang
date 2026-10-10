@@ -147,7 +147,7 @@ describe("R2 — every variant of an operation declares that operation's effects
   it("owns the ingestion report every full-text variant writes", () => {
     // Written even when every download fails, so this is not conditional on
     // external access.
-    expectEachOwns("research fulltext", ["reports/fulltext.md", "fulltext/manifest.json"]);
+    expectEachOwns("research fulltext-finalize", ["reports/fulltext.md", "fulltext/manifest.json"]);
   });
 
   it("owns the evidence manifest and optional embeddings every indexing variant writes", () => {
@@ -189,7 +189,7 @@ describe("R3 — planning and reservation decisions reach the stages that execut
   });
 
   it("gives initial full-text ingestion the semantic screening that ranks it", () => {
-    expectEachReads("research fulltext", ["sources/semantic-screening.json"]);
+    expectEachReads("research fulltext-plan", ["sources/semantic-screening.json"]);
   });
 
   it("gives every selector the target ledger it reserves against", () => {
@@ -332,7 +332,7 @@ describe("follow-up: dependency closures the first pass left incomplete", () => 
       "evidence allocate",
       "research select-source-evidence-candidates",
       "research select-semantic-candidates",
-      "research fulltext",
+      "research fulltext-plan", "research fulltext-finalize",
     ]) {
       expectEachReads(operation, ["evidence/active-validated-source-evidence.json"]);
     }
@@ -343,7 +343,8 @@ describe("follow-up: dependency closures the first pass left incomplete", () => 
     // Cache reuse needs the body AND the original document, not just the
     // manifest naming them. Hidden by isolation, a no-op refresh turned three
     // cached successes into three failed fetches and overwrote the manifest.
-    expectEachReads("research fulltext", ["fulltext/*.md", "sources/documents/**"]);
+    expectEachReads("research fulltext-item", ["fulltext/{{item.id}}.md", "sources/documents/{{item.id}}.*"]);
+    expectEachReads("research fulltext-finalize", ["fulltext/*.md", "sources/documents/**"]);
   });
 
   it("F7 — reads the chapter identities the survey contract checks against", () => {

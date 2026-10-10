@@ -23,6 +23,7 @@ async function workspace(completed = true) {
     for (const unit of Object.values(state.units)) unit.status = "succeeded";
   }
   state.telemetry.recordedTokens = 1234;
+  state.telemetry.unmeteredAttempts = [{ unit_key: "draft_sections", reason: "worker_lost", at: "2026-10-10T12:00:00.000Z" }];
   await saveFlowState(root, state);
   await fs.mkdir(path.join(root, "reports"), { recursive: true });
   await fs.writeFile(path.join(root, "reports/release-gates.json"), JSON.stringify({ pass: true,
@@ -45,6 +46,8 @@ it("separates completed execution from quality and preserves cost and failure ca
   const initial = await evaluatePaperRun(root);
   expect(initial.verdict).toBe("needs_review");
   expect(initial.execution.recorded_tokens).toBe(1234);
+  // A lost worker's spend is unknown; the report must not present the total as complete.
+  expect(initial.execution.unmetered_attempts).toBe(1);
   expect(initial.execution.failures_by_class).toEqual({ external_environment: 1 });
   expect((await evaluatePaperRun(root, await review(root))).verdict).toBe("reviewed_candidate");
 });

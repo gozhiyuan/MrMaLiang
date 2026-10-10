@@ -87,7 +87,12 @@ export const EVIDENCE_SUBCOMMANDS = {
   classify: ["research", "classify"],
   enrich: ["research", "enrich"],
   snowball: ["research", "snowball"],
-  fulltext: ["research", "fulltext"],
+  // Compilers emit per-source acquisition. The batch `research fulltext`
+  // remains only for acquisition inside foreach steps, which no shipped mode
+  // compiles, so this module does not claim it as an emitted stage command.
+  fulltextPlan: ["research", "fulltext-plan"],
+  fulltextItem: ["research", "fulltext-item"],
+  fulltextFinalize: ["research", "fulltext-finalize"],
   corpusGates: ["research", "corpus-gates"],
   selectSemanticCandidates: ["research", "select-semantic-candidates"],
   selectSourceEvidenceCandidates: ["research", "select-source-evidence-candidates"],

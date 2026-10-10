@@ -182,9 +182,9 @@ export async function reserveForSelector(
   const targets = await readTargets(workspaceDir);
   const excluded = await readDeclaredExclusions(workspaceDir, selector);
   const excludedIds = new Set(excluded.map((entry) => entry.source_id));
-  const reservedIds = eligibleTargets(targets, selector, scopeKey)
+  const reservedIds = [...new Set(eligibleTargets(targets, selector, scopeKey)
     .map((record) => record.source_id!)
-    .filter((id) => !excludedIds.has(id));
+    .filter((id) => !excludedIds.has(id)))];
   const plan = planCapacity({ selector, reserved: reservedIds, capacity, enforce: true });
   return { reservedIds, excluded, plan };
 }

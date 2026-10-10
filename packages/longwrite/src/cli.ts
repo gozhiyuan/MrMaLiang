@@ -3,6 +3,7 @@ import path from "node:path";
 import { Command } from "commander";
 import { loadWorkspaceEnv } from "./lib/workspace-env.js";
 import { PAPER_PROFILE_IDS } from "./lib/paper-profiles.js";
+import { scriptFailureLine } from "./lib/script-failure.js";
 
 // Flow script commands run with the workspace as their current directory.
 // Loading here lets `malaclaw flow run` use the same workspace-local .env.
@@ -792,11 +793,39 @@ research
   });
 
 research
+  .command("fulltext-plan <workspace>")
+  .description("Plan revision-bound source acquisition without provider calls")
+  .option("--max-sources <n>", "Maximum sources to select")
+  .option("--no-pdf-download", "Plan without open-access PDF fallbacks")
+  .action(async (workspace, opts) => {
+    const { runResearchFulltextPlan } = await import("./commands/research.js");
+    await runResearchFulltextPlan(workspace, opts);
+  });
+
+research
+  .command("fulltext-item <workspace> <source-id>")
+  .description("Acquire one source from the committed selection without shared manifest writes")
+  .option("--refresh", "Re-fetch instead of reusing accepted source bytes")
+  .action(async (workspace, id, opts) => {
+    const { runResearchFulltextItem } = await import("./commands/research.js");
+    await runResearchFulltextItem(workspace, id, opts);
+  });
+
+research
+  .command("fulltext-finalize <workspace>")
+  .description("Validate item receipts and bytes, then project the fulltext manifest")
+  .action(async workspace => {
+    const { runResearchFulltextFinalize } = await import("./commands/research.js");
+    await runResearchFulltextFinalize(workspace);
+  });
+
+research
   .command("fulltext <workspace>")
   .description("Download and extract full text for core sources (arXiv HTML, keyless); reports ingested vs skipped")
   .option("--max-sources <n>", "Maximum A/B-depth sources to ingest")
   .option("--no-pdf-download", "Do not fetch open-access PDF fallbacks")
   .option("--refresh", "Re-fetch instead of reusing cached source documents")
+  .option("--require-selection-plan", "Refuse acquisition without an exact committed selection plan")
   .action(async (workspace, opts) => {
     const { runResearchFulltext } = await import("./commands/research.js");
     await runResearchFulltext(workspace, opts);
@@ -1202,6 +1231,8 @@ build
   });
 
 program.parseAsync(process.argv).catch((err: unknown) => {
+  const failure = scriptFailureLine(err);
+  if (failure && process.env.MALACLAW_UNIT_KEY) console.error(failure);
   console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

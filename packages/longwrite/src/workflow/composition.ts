@@ -6,6 +6,7 @@ import { renderPlannerInstructions } from "../lib/registry/render.js";
 import { metricDefinition, metricsOfTier } from "../lib/registry/metrics.js";
 import { metricId } from "../lib/registry/ids.js";
 import { mergedStateReads, stageOperationContract } from "./operation-contracts.js";
+import { withFulltextCheckpoints } from "./fulltext-checkpoints.js";
 import { action, agentStage, foreachStage, loopStage, scriptStage } from "malaclaw/sdk";
 import path from "node:path";
 import type { LongWriteModeDef } from "../lib/mode-schema.js";
@@ -2451,10 +2452,10 @@ export function compileModeToManifest(
         { offlineRehearsal: (opts.researchProvider ?? "seed") === "seed" },
       )
     : adaptiveWorkflow;
-  const workflow = declareProductionEffects(applyExecutionDefaults(
+  const workflow = declareProductionEffects(withFulltextCheckpoints(applyExecutionDefaults(
     applyStageOverrides(applyRuntimeProfile(productionWorkflow, opts.runtimeProfile), opts.stageOverrides),
     opts.executionDefaults,
-  ));
+  )));
   return {
     version: 1,
     project: {

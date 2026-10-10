@@ -157,13 +157,15 @@ describe("compileModeToManifest", () => {
     const modelMetrics = [...metricsOfTier("release"), ...metricsOfTier("round")]
       .filter((metric) => metricDefinition(metric).measurement_kind !== "script");
     expect(roundTrip.workflow.stages)
-      .toHaveLength(mode.workflow.stages.length + 9 + modelMetrics.length);
+      .toHaveLength(mode.workflow.stages.length + 11 + modelMetrics.length);
     // The ledger is populated BEFORE the first selector reads it. Declared but
     // never scheduled, `reconcile-targets` left every selector reserving
     // against an empty ledger and ranking whatever it happened to see.
     const stageIds = roundTrip.workflow.stages.map((stage: { id: string }) => stage.id);
     expect(stageIds).toContain("reconcile_targets");
     expect(stageIds.indexOf("reconcile_targets")).toBeLessThan(stageIds.indexOf("fulltext"));
+    expect(stageIds.indexOf("fulltext_selection_plan") + 1).toBe(stageIds.indexOf("fulltext_sources"));
+    expect(stageIds.indexOf("fulltext_sources") + 1).toBe(stageIds.indexOf("fulltext"));
     // The adjudication branch is executable, and it runs BEFORE the acquisition
     // that refuses an unadjudicated value. Declared without it, the acquisition
     // made review_score permanently unavailable on any real disagreement.
@@ -518,8 +520,8 @@ describe("compileModeToManifest", () => {
     expect(initialDraft.steps.find((step) => step.id === "draft")?.inputs).toEqual(expect.arrayContaining(["reviews/artifact-plan.json"]));
     const loop = workflow.stages.find((stage) => stage.id === "improve") as { stages: Array<Record<string, unknown>> };
     expect(loop.stages.slice(0, 4).map((stage) => stage.id)).toEqual(["final_release_baseline", "final_release_plan", "action_plan_split", "research_action_dispatch"]);
-    expect(loop.stages.slice(4, 14).map((stage) => stage.id)).toEqual([
-      "quality_dispatch_metrics", "quality_semantic_screen", "quality_fulltext_refresh",
+    expect(loop.stages.slice(4, 16).map((stage) => stage.id)).toEqual([
+      "quality_dispatch_metrics", "quality_semantic_screen", "quality_fulltext_refresh_selection_plan", "quality_fulltext_refresh_sources", "quality_fulltext_refresh",
       "quality_evidence_index_refresh", "quality_source_evidence_candidate_select", "quality_source_evidence_extract",
       // No checkpoint backfill: recovering evidence from `.malaclaw/flow/
       // checkpoints/**` needed artifact bodies a worker can never be given,
@@ -528,7 +530,7 @@ describe("compileModeToManifest", () => {
       "quality_certify_source_evidence",
       "quality_finalize_evidence_depth", "quality_corpus_gates", "quality_allocate_evidence",
     ]);
-    expect(loop.stages.slice(14, 19).map((stage) => stage.id)).toEqual([
+    expect(loop.stages.slice(16, 21).map((stage) => stage.id)).toEqual([
       "outline_action_dispatch",
       "quality_outline_survey_contract", "quality_outline_structure_audit",
       "quality_outline_reopen_validate", "quality_reallocate_outline_evidence",

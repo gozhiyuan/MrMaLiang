@@ -65,6 +65,8 @@ export async function evaluatePaperRun(workspaceDir: string, review?: PaperQuali
       completed_units: state ? Object.values(state.units).filter((unit) => unit.status === "succeeded").length : 0,
       pending_approvals: state?.pendingApprovals.length ?? 0,
       recorded_tokens: state?.telemetry.recordedTokens ?? null, active_ms: state?.telemetry.activeMs ?? null,
+      // Attempts whose spend is unknown are excluded from recorded_tokens, not zero.
+      unmetered_attempts: state?.telemetry.unmeteredAttempts.length ?? null,
       failures_by_class: failureCounts,
     },
     release: { reported_pass: releaseReportedPass, policy_current: policyCurrent, bundle_present: bundlePresent,

@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { ingestFulltext, htmlToText } from "../src/lib/research/fulltext.js";
+import { ingestFulltext, htmlToText, planFulltextAcquisition } from "../src/lib/research/fulltext.js";
+import { TargetRecord, writeTargets } from "../src/lib/research/targets.js";
+import { createTaskWorkspace, destroyTaskWorkspace } from "malaclaw/dist/lib/workflow/task-workspace.js";
+import { commitEffects, diffTaskWorkspace, validateDiff } from "malaclaw/dist/lib/workflow/effects.js";
+import { stageOperationContract } from "../src/workflow/operation-contracts.js";
 
 const tempDirs: string[] = [];
 async function makeWorkspace(sources: object[]): Promise<string> {
@@ -29,6 +33,177 @@ const source = (id: string, depth: string, arxivId?: string, openAccessPdf?: str
 const paperHtml = `<html><body><nav>skip</nav><h1>Title</h1>${"<p>Real paper prose. </p>".repeat(200)}</body></html>`;
 
 describe("fulltext ingestion", () => {
+  it("commits planning through task isolation and rematerializes it for acquisition", async () => {
+    const ws = await makeWorkspace([source("planned", "A", "2601.00001v1")]);
+    const contract = (operation: string) => {
+      const effects = stageOperationContract({ command: { cmd: "node", args: ["cli.js", "research", operation, "."] } });
+      return { unitKey: operation, reads: effects.reads ?? [], writes: [], owns: effects.owns ?? [] };
+    };
+    const planning = contract("fulltext-plan");
+    const task = await createTaskWorkspace(ws, planning, { invocationId: "plan", snapshotId: "plan-inputs" });
+    try {
+      await planFulltextAcquisition(task.root);
+      await expect(fs.stat(path.join(ws, "fulltext/selection-plan.json"))).rejects.toMatchObject({ code: "ENOENT" });
+      const diff = await diffTaskWorkspace(task, planning);
+      expect(validateDiff(diff, planning)).toBeNull();
+      await commitEffects(ws, task, diff);
+    } finally { await destroyTaskWorkspace(task); }
+    const acquisition = contract("fulltext");
+    const next = await createTaskWorkspace(ws, acquisition, { invocationId: "fetch", snapshotId: "accepted-plan" });
+    try {
+      let calls = 0;
+      await ingestFulltext(next.root, async () => { calls++; return new Response(paperHtml); }, undefined, { requireSelectionPlan: true });
+      expect(calls).toBe(1);
+      const diff = await diffTaskWorkspace(next, acquisition);
+      expect(validateDiff(diff, acquisition)).toBeNull();
+      await commitEffects(ws, next, diff);
+    } finally { await destroyTaskWorkspace(next); }
+    expect(JSON.parse(await fs.readFile(path.join(ws, "fulltext/manifest.json"), "utf8")).selection.selected).toEqual(["planned"]);
+  });
+
+  it("plans without acquisition and consumes the exact revision before fetching", async () => {
+    const ws = await makeWorkspace([source("planned", "A", "2601.00001v1")]);
+    const plan = await planFulltextAcquisition(ws);
+    expect(plan.selected).toEqual(["planned"]);
+    await expect(fs.stat(path.join(ws, "fulltext/manifest.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    let calls = 0;
+    const result = await ingestFulltext(ws, async () => { calls++; return new Response(paperHtml); }, undefined, { requireSelectionPlan: true });
+    expect(calls).toBe(1);
+    expect(result.selected).toEqual(plan.selected);
+  });
+
+  it.each(["missing", "malformed", "selection", "policy", "source"])("rejects a %s plan before any provider call", async fault => {
+    const ws = await makeWorkspace([source("planned", "A", "2601.00001v1")]);
+    const plan = await planFulltextAcquisition(ws);
+    const target = path.join(ws, "fulltext/selection-plan.json");
+    if (fault === "missing") await fs.rm(target);
+    if (fault === "malformed") await fs.writeFile(target, "{}");
+    if (fault === "selection") await fs.writeFile(target, JSON.stringify({ ...plan, selected: [] }));
+    if (fault === "source") await fs.writeFile(path.join(ws, "sources/classified_sources.jsonl"), JSON.stringify(source("planned", "A", "2601.00002v1")) + "\n");
+    let calls = 0;
+    await expect(ingestFulltext(ws, async () => { calls++; return new Response(paperHtml); }, undefined,
+      { requireSelectionPlan: true, ...(fault === "policy" ? { allowPdfDownload: false } : {}) })).rejects.toThrow(/plan/);
+    expect(calls).toBe(0);
+    await expect(fs.stat(path.join(ws, "fulltext/manifest.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("reuses only revision-bound byte-verified fulltext during a provider outage", async () => {
+    const ws = await makeWorkspace([source("cached", "A", "2601.00001v1")]);
+    const first = await ingestFulltext(ws, async () => new Response(paperHtml));
+    let calls = 0;
+    const second = await ingestFulltext(ws, async () => { calls++; throw new Error("offline"); });
+    expect(calls).toBe(0);
+    expect(second.results[0]).toMatchObject({ status: "ingested", acquisition: first.results[0].acquisition });
+    const manifest = JSON.parse(await fs.readFile(path.join(ws, "fulltext/manifest.json"), "utf8"));
+    expect(manifest.selection).toMatchObject({ version: 1, selected: ["cached"], capacity: 6 });
+    expect(manifest.selection.input_sha256).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("changes the selection revision without reacquiring unchanged source bytes after reranking", async () => {
+    const item = source("cached", "A", "2601.00001v1");
+    const ws = await makeWorkspace([item]);
+    await ingestFulltext(ws, async () => new Response(paperHtml));
+    const first = JSON.parse(await fs.readFile(path.join(ws, "fulltext/manifest.json"), "utf8"));
+    await fs.writeFile(path.join(ws, "sources/classified_sources.jsonl"),
+      JSON.stringify({ ...item, citation_depth: "B", quality_score: 0.8 }) + "\n");
+    let calls = 0;
+    await ingestFulltext(ws, async () => { calls++; throw new Error("offline"); });
+    const second = JSON.parse(await fs.readFile(path.join(ws, "fulltext/manifest.json"), "utf8"));
+    expect(calls).toBe(0);
+    expect(second.selection.input_sha256).not.toBe(first.selection.input_sha256);
+    expect(second.results[0].acquisition).toEqual(first.results[0].acquisition);
+  });
+
+  it.each(["text", "raw", "legacy", "policy", "identity"])("does not reuse a %s-stale acquisition", async (fault) => {
+    const item = source("cached", "A", "2601.00001v1");
+    const ws = await makeWorkspace([item]);
+    await ingestFulltext(ws, async () => new Response(paperHtml));
+    if (fault === "text") await fs.writeFile(path.join(ws, "fulltext/cached.md"), "corrupted");
+    if (fault === "raw") await fs.writeFile(path.join(ws, "sources/documents/cached.html"), "corrupted");
+    if (fault === "legacy") {
+      const manifest = JSON.parse(await fs.readFile(path.join(ws, "fulltext/manifest.json"), "utf8"));
+      delete manifest.results[0].acquisition;
+      await fs.writeFile(path.join(ws, "fulltext/manifest.json"), JSON.stringify(manifest));
+    }
+    if (fault === "identity") await fs.writeFile(path.join(ws, "sources/classified_sources.jsonl"),
+      JSON.stringify({ ...item, identifiers: { arxiv_id: "2601.00002v1" } }) + "\n");
+    let calls = 0;
+    const result = await ingestFulltext(ws, async () => { calls++; return new Response(paperHtml); }, undefined,
+      fault === "policy" ? { allowPdfDownload: false } : {});
+    expect(calls).toBe(1);
+    expect(result.results[0].detail).not.toMatch(/^cached:/);
+  });
+
+  it("rejects source path traversal before network or artifact writes", async () => {
+    const ws = await makeWorkspace([source("../outside", "A", "2601.00001v1")]);
+    let calls = 0;
+    await expect(ingestFulltext(ws, async () => { calls++; return new Response(paperHtml); }))
+      .rejects.toThrow("Unsafe fulltext source id");
+    expect(calls).toBe(0);
+    await expect(fs.access(path.join(ws, "fulltext"))).rejects.toThrow();
+  });
+
+  it("never treats a manifest path as permission to read outside owned source paths", async () => {
+    const ws = await makeWorkspace([source("cached", "A", "2601.00001v1")]);
+    await ingestFulltext(ws, async () => new Response(paperHtml));
+    const manifest = JSON.parse(await fs.readFile(path.join(ws, "fulltext/manifest.json"), "utf8"));
+    manifest.results[0].sourcePath = "../private.html";
+    await fs.writeFile(path.join(ws, "fulltext/manifest.json"), JSON.stringify(manifest));
+    let calls = 0;
+    await ingestFulltext(ws, async () => { calls++; return new Response(paperHtml); });
+    expect(calls).toBe(1);
+  });
+
+  it("reserves depth-D targets before applying generic depth preferences", async () => {
+    const ws = await makeWorkspace([
+      source("ordinary", "A", "2601.00001v1"),
+      source("reserved", "D", "2601.00002v1"),
+    ]);
+    await writeTargets(ws, [TargetRecord.parse({
+      target_key: "landmark:reserved", source_id: "reserved",
+      status: "identity_verified", reserved: true,
+    })]);
+    const calls: string[] = [];
+    const result = await ingestFulltext(ws, async (url) => {
+      calls.push(url);
+      return new Response(paperHtml);
+    }, undefined, { maxSources: 1 });
+    expect(result.selected).toEqual(["reserved"]);
+    expect(result.results[0]).toMatchObject({ sourceId: "reserved", status: "ingested" });
+    expect(calls).toEqual(["https://arxiv.org/html/2601.00002v1"]);
+  });
+
+  it("rejects a missing reserved source before fetching or writing fulltext", async () => {
+    const ws = await makeWorkspace([source("ordinary", "A", "2601.00001v1")]);
+    await writeTargets(ws, [TargetRecord.parse({
+      target_key: "landmark:missing", source_id: "missing",
+      status: "identity_verified", reserved: true,
+    })]);
+    let calls = 0;
+    await expect(ingestFulltext(ws, async () => {
+      calls += 1;
+      return new Response(paperHtml);
+    })).rejects.toThrow(/missing/);
+    expect(calls).toBe(0);
+    await expect(fs.access(path.join(ws, "fulltext"))).rejects.toThrow();
+  });
+
+  it("uses one acquisition slot for two targets resolving to the same source", async () => {
+    const ws = await makeWorkspace([source("shared", "D", "2601.00001v1")]);
+    await writeTargets(ws, ["first", "second"].map((key) => TargetRecord.parse({
+      target_key: `landmark:${key}`, source_id: "shared", status: "identity_verified", reserved: true,
+    })));
+    let calls = 0;
+    const result = await ingestFulltext(ws, async () => {
+      calls += 1;
+      return new Response(paperHtml);
+    }, undefined, { maxSources: 1 });
+    expect(result.selected).toEqual(["shared"]);
+    expect(calls).toBe(1);
+    expect(JSON.parse(await fs.readFile(path.join(ws, "research", "target-ledger.json"), "utf-8")).targets)
+      .toHaveLength(2);
+  });
+
   it("creates explicitly labelled local evidence documents for the seed provider only", async () => {
     const ws = await makeWorkspace([{
       ...source("seed-demo", "A"),

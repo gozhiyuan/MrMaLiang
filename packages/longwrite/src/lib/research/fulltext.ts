@@ -7,6 +7,9 @@ import { parseJsonl } from "./jsonl.js";
 import { reserveForSelector, settleSelectorReservation } from "./reservation.js";
 import type { ClassifiedSource } from "./types.js";
 import { SemanticScreen, SEMANTIC_SCREEN_PATH } from "./semantic-screen.js";
+import { planFulltextSelection, FulltextSelectionRevision, FulltextCheckpointInvalid, FULLTEXT_SELECTION_PATH, type FulltextScreening } from "./fulltext-selection.js";
+import { acquisitionInputDigest, assertFulltextSourceId, fulltextDigest, reusableFulltext, revisionDigest,
+  FULLTEXT_ACQUISITION_VERSION, type AcquisitionBinding } from "./fulltext-provenance.js";
 
 /** Full-text ingestion for core sources (citation depth A, then B up to the
  *  cap). Strategy is HTML-first: arXiv's HTML rendering, then ar5iv, then an
@@ -22,6 +25,7 @@ export type FulltextOptions = {
   maxSources?: number;
   allowPdfDownload?: boolean;
   refresh?: boolean;
+  requireSelectionPlan?: boolean;
 };
 
 export type FulltextResult = {
@@ -32,6 +36,7 @@ export type FulltextResult = {
   sourcePath?: string;
   sha256?: string;
   chars?: number;
+  acquisition?: AcquisitionBinding;
 };
 
 const MAX_SOURCES = 6;
@@ -55,15 +60,6 @@ export function htmlToText(html: string): string {
 }
 
 type CandidateUrl = { url: string; kind: "html" | "pdf" | "open_access" };
-
-/** An arXiv identifier gives us known, machine-readable retrieval endpoints.
- * `open_access_pdf` comes from heterogeneous metadata providers and is often a
- * publisher landing page despite its name, so it is only a fallback. */
-function accessibilityRank(source: ClassifiedSource): number {
-  if (source.identifiers?.arxiv_id) return 2;
-  if (source.links?.open_access_pdf) return 1;
-  return 0;
-}
 
 function candidateUrls(source: ClassifiedSource, allowPdfDownload: boolean): CandidateUrl[] {
   const arxivId = source.identifiers?.arxiv_id;
@@ -115,8 +111,8 @@ async function ingestSeedMetadataDocument(
   ].join("\n");
   await fs.mkdir(path.join(workspaceDir, "sources", "documents"), { recursive: true });
   await fs.writeFile(path.join(workspaceDir, rel), excerpt, "utf-8");
-  const raw = JSON.stringify(source, null, 2);
-  await fs.writeFile(path.join(workspaceDir, sourceRel), `${raw}\n`, "utf-8");
+  const raw = `${JSON.stringify(source, null, 2)}\n`;
+  await fs.writeFile(path.join(workspaceDir, sourceRel), raw, "utf-8");
   return {
     sourceId: source.id,
     status: "ingested",
@@ -223,14 +219,10 @@ async function fetchOpenAccessText(
   }
 }
 
-export async function ingestFulltext(
-  workspaceDir: string,
-  fetchImpl: FulltextFetch = fetch,
-  pdfExtractor: PdfTextExtractor = extractPdfWithPdftotext,
-  opts: FulltextOptions = {},
-): Promise<{ results: FulltextResult[]; selected: string[]; written: string[] }> {
+async function prepareFulltextSelection(workspaceDir: string, opts: FulltextOptions) {
   const raw = await fs.readFile(path.join(workspaceDir, "sources", "classified_sources.jsonl"), "utf-8");
   const sources = parseJsonl<ClassifiedSource>(raw);
+  for (const source of sources) assertFulltextSourceId(source.id);
   // Before ranking, and before a byte is fetched.
   const { reservedIds, excluded } = await reserveForSelector(
     workspaceDir, "fulltext_ingest", opts.maxSources ?? MAX_SOURCES);
@@ -238,46 +230,97 @@ export async function ingestFulltext(
   // validated, it decides *which* bounded sources deserve deep reading;
   // access rank still breaks ties so the retrieval budget is not spent on
   // unreadable publisher landing pages when an equivalent candidate is open.
-  let screenings = new Map<string, { fulltext_priority: boolean; semantic_relevance: "high" | "medium" | "low"; recommended_depth: "A" | "B" | "C" | "D" }>();
+  let screenings = new Map<string, FulltextScreening>();
   try {
     const screen = SemanticScreen.parse(JSON.parse(await fs.readFile(path.join(workspaceDir, SEMANTIC_SCREEN_PATH), "utf-8")));
     screenings = new Map(screen.screenings.map((item) => [item.source_id, item]));
   } catch {
     // Stable V2 and pre-screen workspaces retain the original metadata order.
   }
-  function semanticRank(source: ClassifiedSource): number {
-    const screening = screenings.get(source.id);
-    if (!screening?.fulltext_priority || screening.semantic_relevance === "low") return 0;
-    return (screening.semantic_relevance === "high" ? 8 : 4) + (screening.recommended_depth === "A" ? 2 : screening.recommended_depth === "B" ? 1 : 0);
+  const selection = planFulltextSelection({
+    sources, reservedIds, excluded, screenings, capacity: opts.maxSources ?? MAX_SOURCES,
+  });
+  const selectionRevision = FulltextSelectionRevision.parse({ version: 1, ...selection,
+    input_sha256: revisionDigest({ sources, reservedIds, excluded,
+      screenings: [...screenings].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+      capacity: selection.capacity, allowPdfDownload: opts.allowPdfDownload !== false,
+      acquisition_version: FULLTEXT_ACQUISITION_VERSION }) });
+  return { sources, reservedIds, excluded, selection, selectionRevision };
+}
+
+/** One source's effects only: no selector, shared manifest or target-ledger
+ * mutation. The caller supplies the source from a validated committed plan. */
+export async function acquireFulltextSource(workspaceDir: string, source: ClassifiedSource,
+  fetchImpl: FulltextFetch = fetch, pdfExtractor: PdfTextExtractor = extractPdfWithPdftotext,
+  opts: FulltextOptions = {}, cached?: FulltextResult): Promise<FulltextResult> {
+  assertFulltextSourceId(source.id);
+  await fs.mkdir(path.join(workspaceDir, "fulltext"), { recursive: true });
+  if (!opts.refresh && cached?.status === "ingested" && cached.path && cached.sourcePath
+    && await reusableFulltext(workspaceDir, source, opts.allowPdfDownload !== false, cached))
+    return { ...cached, detail: `cached: ${cached.detail}` };
+  if (source.source === "seed") {
+    const seeded = await ingestSeedMetadataDocument(workspaceDir, source);
+    seeded.acquisition = { version: 1,
+      input_sha256: acquisitionInputDigest(source, opts.allowPdfDownload !== false),
+      text_sha256: fulltextDigest(await fs.readFile(path.join(workspaceDir, seeded.path!))) };
+    return seeded;
   }
-  const depthRank: Record<ClassifiedSource["citation_depth"], number> = { A: 0, B: 1, C: 2, D: 3 };
-  const ranked = [...sources].sort((a, b) =>
-    // An arXiv identifier is a stronger access signal than a metadata
-    // provider's `open_access_pdf`: the latter is frequently a landing page,
-    // not a downloadable PDF. Prefer arXiv before that fallback so a broad
-    // multi-provider corpus cannot exhaust its ingestion cap on unreadable
-    // publisher records while reachable primary text is available.
-    semanticRank(b) - semanticRank(a) ||
-    accessibilityRank(b) - accessibilityRank(a) ||
-    depthRank[a.citation_depth] - depthRank[b.citation_depth] ||
-    b.quality_score - a.quality_score,
-  );
-  // Prefer established A/B sources, then admit C candidates. C means
-  // incomplete metadata, not that its full text lacks value; retrieving it is
-  // how a keyless arXiv-only corpus can gain direct evidence. Only fall back
-  // to D when no stronger candidate exists.
-  const excludedIds = new Set(excluded.map((entry) => entry.source_id));
-  const admissible = (ranked.filter((source) => source.citation_depth !== "D").length > 0
-    ? ranked.filter((source) => source.citation_depth !== "D")
-    : ranked).filter((source) => !excludedIds.has(source.id));
-  // Reserved targets take their slots first; the access/depth ranking spends
-  // the remainder. Filling by rank first would drop a reserved target at the
-  // cap without recording that it was ever wanted.
-  const reservedSet = new Set(reservedIds);
-  const eligible = [
-    ...admissible.filter((source) => reservedSet.has(source.id)),
-    ...admissible.filter((source) => !reservedSet.has(source.id)),
-  ].slice(0, opts.maxSources ?? MAX_SOURCES);
+  const urls = candidateUrls(source, opts.allowPdfDownload !== false);
+  if (urls.length === 0) return { sourceId: source.id, status: "skipped", detail: "no arXiv id or open-access PDF link" };
+  for (const candidate of urls) {
+    const resolved = candidate.kind === "open_access"
+      ? await fetchOpenAccessText(fetchImpl, pdfExtractor, candidate.url, source.id, workspaceDir) : null;
+    const extracted = resolved?.extracted ?? (candidate.kind === "html"
+      ? await fetchText(fetchImpl, candidate.url)
+      : candidate.kind === "pdf" ? await fetchPdfText(fetchImpl, pdfExtractor, candidate.url, source.id, workspaceDir) : null);
+    if (!extracted) continue;
+    const resolvedUrl = resolved?.resolvedUrl ?? candidate.url;
+    const rel = `fulltext/${source.id}.md`;
+    const clipped = extracted.text.slice(0, MAX_CHARS);
+    const sourceRel = `sources/documents/${source.id}.${extracted.extension}`;
+    await fs.mkdir(path.join(workspaceDir, "sources", "documents"), { recursive: true });
+    await fs.writeFile(path.join(workspaceDir, sourceRel), extracted.raw);
+    await fs.writeFile(path.join(workspaceDir, rel),
+      `# ${source.title}\n\nSource: ${resolvedUrl}\nFormat: ${extracted.extension}\nRetrieved: ${new Date().toISOString()}\n\n---\n\n${clipped}\n`, "utf8");
+    return { sourceId: source.id, status: "ingested", detail: resolvedUrl, path: rel, sourcePath: sourceRel,
+      sha256: fulltextDigest(extracted.raw), chars: clipped.length,
+      acquisition: { version: 1, input_sha256: acquisitionInputDigest(source, opts.allowPdfDownload !== false),
+        text_sha256: fulltextDigest(await fs.readFile(path.join(workspaceDir, rel))) } };
+  }
+  return { sourceId: source.id, status: "failed", detail: `no readable HTML/PDF at ${urls.map(candidate => candidate.url).join(", ")}` };
+}
+
+/** Separate declared task operation: commit this artifact before acquisition.
+ * No provider call occurs here. The engine, not this function, owns commit. */
+export async function planFulltextAcquisition(workspaceDir: string, opts: FulltextOptions = {}): Promise<FulltextSelectionRevision> {
+  const { selectionRevision, sources } = await prepareFulltextSelection(workspaceDir, opts);
+  const { buildFulltextAcquisitionItems, FULLTEXT_ITEMS_PATH } = await import("./fulltext-items.js");
+  await fs.mkdir(path.join(workspaceDir, "fulltext"), { recursive: true });
+  await fs.writeFile(path.join(workspaceDir, FULLTEXT_SELECTION_PATH), JSON.stringify(selectionRevision, null, 2), "utf8");
+  await fs.writeFile(path.join(workspaceDir, FULLTEXT_ITEMS_PATH),
+    JSON.stringify(buildFulltextAcquisitionItems(sources, selectionRevision, opts.allowPdfDownload !== false), null, 2), "utf8");
+  return selectionRevision;
+}
+
+export async function ingestFulltext(
+  workspaceDir: string,
+  fetchImpl: FulltextFetch = fetch,
+  pdfExtractor: PdfTextExtractor = extractPdfWithPdftotext,
+  opts: FulltextOptions = {},
+): Promise<{ results: FulltextResult[]; selected: string[]; written: string[] }> {
+  const { sources, reservedIds, excluded, selection, selectionRevision } = await prepareFulltextSelection(workspaceDir, opts);
+  if (opts.requireSelectionPlan) {
+    let recorded: FulltextSelectionRevision;
+    try {
+      recorded = FulltextSelectionRevision.parse(JSON.parse(await fs.readFile(path.join(workspaceDir, FULLTEXT_SELECTION_PATH), "utf8")));
+    } catch {
+      throw new FulltextCheckpointInvalid("Fulltext selection plan is missing or invalid; run the planning operation and commit its result before acquisition");
+    }
+    if (revisionDigest(recorded) !== revisionDigest(selectionRevision))
+      throw new FulltextCheckpointInvalid("Fulltext selection plan is stale or inconsistent; replan and commit before acquisition");
+  }
+  const byId = new Map(sources.map((source) => [source.id, source]));
+  const eligible = selection.selected.map((id) => byId.get(id)!);
 
   const results: FulltextResult[] = [];
   const written: string[] = [];
@@ -293,76 +336,16 @@ export async function ingestFulltext(
   }
 
   for (const source of eligible) {
-    const cached = prior.get(source.id);
-    if (cached?.status === "ingested" && cached.path && cached.sourcePath) {
-      try {
-        await Promise.all([
-          fs.access(path.join(workspaceDir, cached.path)),
-          fs.access(path.join(workspaceDir, cached.sourcePath)),
-        ]);
-        results.push({ ...cached, detail: `cached: ${cached.detail}` });
-        written.push(cached.path, cached.sourcePath);
-        continue;
-      } catch {
-        // Cache is incomplete; re-fetch and replace it below.
-      }
-    }
-    if (source.source === "seed") {
-      const seeded = await ingestSeedMetadataDocument(workspaceDir, source);
-      results.push(seeded);
-      written.push(seeded.path!, seeded.sourcePath!);
-      continue;
-    }
-    const urls = candidateUrls(source, opts.allowPdfDownload !== false);
-    if (urls.length === 0) {
-      results.push({
-        sourceId: source.id,
-        status: "skipped",
-        detail: "no arXiv id or open-access PDF link",
-      });
-      continue;
-    }
-    let ingested = false;
-    for (const candidate of urls) {
-      const resolved = candidate.kind === "open_access"
-        ? await fetchOpenAccessText(fetchImpl, pdfExtractor, candidate.url, source.id, workspaceDir)
-        : null;
-      const extracted = resolved?.extracted ?? (candidate.kind === "html"
-        ? await fetchText(fetchImpl, candidate.url)
-        : candidate.kind === "pdf" ? await fetchPdfText(fetchImpl, pdfExtractor, candidate.url, source.id, workspaceDir) : null);
-      if (!extracted) continue;
-      const resolvedUrl = resolved?.resolvedUrl ?? candidate.url;
-      const rel = `fulltext/${source.id}.md`;
-      const clipped = extracted.text.slice(0, MAX_CHARS);
-      const sourceRel = `sources/documents/${source.id}.${extracted.extension}`;
-      await fs.mkdir(path.join(workspaceDir, "sources", "documents"), { recursive: true });
-      await fs.writeFile(path.join(workspaceDir, sourceRel), extracted.raw);
-      await fs.writeFile(
-        path.join(workspaceDir, rel),
-        `# ${source.title}\n\nSource: ${resolvedUrl}\nFormat: ${extracted.extension}\nRetrieved: ${new Date().toISOString()}\n\n---\n\n${clipped}\n`,
-        "utf-8",
-      );
-      results.push({
-        sourceId: source.id,
-        status: "ingested",
-        detail: resolvedUrl,
-        path: rel,
-        sourcePath: sourceRel,
-        sha256: crypto.createHash("sha256").update(extracted.raw).digest("hex"),
-        chars: clipped.length,
-      });
-      written.push(rel, sourceRel);
-      ingested = true;
-      break;
-    }
-    if (!ingested) {
-      results.push({ sourceId: source.id, status: "failed", detail: `no readable HTML/PDF at ${urls.map((candidate) => candidate.url).join(", ")}` });
-    }
+    const result = await acquireFulltextSource(workspaceDir, source, fetchImpl, pdfExtractor, opts, prior.get(source.id));
+    results.push(result);
+    if (result.path) written.push(result.path);
+    if (result.sourcePath) written.push(result.sourcePath);
   }
 
   const manifest = {
     version: 1,
     generated_at: new Date().toISOString(),
+    selection: selectionRevision,
     results,
   };
   await fs.writeFile(path.join(workspaceDir, "fulltext", "manifest.json"), JSON.stringify(manifest, null, 2), "utf-8");
@@ -384,7 +367,7 @@ export async function ingestFulltext(
   await fs.mkdir(path.join(workspaceDir, "reports"), { recursive: true });
   await fs.writeFile(path.join(workspaceDir, "reports", "fulltext.md"), report, "utf-8");
   written.push("fulltext/manifest.json", "reports/fulltext.md");
-  const selected = eligible.map((source) => source.id);
+  const selected = selection.selected;
   await settleSelectorReservation(workspaceDir, "fulltext_ingest", selected, reservedIds, excluded);
   return { results, selected, written };
 }

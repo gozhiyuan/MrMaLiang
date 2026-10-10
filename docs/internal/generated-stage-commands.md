@@ -43,7 +43,9 @@ resulting manifests still invoke the same subcommands.
 | `research expand` | `--action-plan` | `corpus_recovery_expand`, `targeted_research_expansion` |
 | `research final-release-baseline` | — | `final_release_baseline` |
 | `research finalize-evidence-depth` | `--without-citation-plan` | `corpus_recovery_finalize_evidence_depth`, `finalize_evidence_depth`, `quality_finalize_evidence_depth` |
-| `research fulltext` | `--max-sources` `--no-pdf-download` | `corpus_recovery_fulltext`, `fulltext`, `quality_fulltext_refresh` |
+| `research fulltext-finalize` | — | `corpus_recovery_fulltext`, `fulltext`, `quality_fulltext_refresh` |
+| `research fulltext-item` | — | `acquire` |
+| `research fulltext-plan` | `--max-sources` `--no-pdf-download` | `corpus_recovery_fulltext_selection_plan`, `fulltext_selection_plan`, `quality_fulltext_refresh_selection_plan` |
 | `research gate-reachability` | — | `gate_reachability` |
 | `research generate-final-release-plan` | — | `final_release_plan` |
 | `research import-experiment` | `--manifest` | `experiment_import` |
