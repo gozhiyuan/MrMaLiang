@@ -860,8 +860,12 @@ export async function runResearchDispatchMetrics(workspaceDir: string): Promise<
   }
   // Changed evidence also changes what the prose must be checked against, even
   // when no section is revised this round.
+  // Required claim review that has never run, or judgments no longer bound to
+  // this revision, are judged this round even if no section is revised.
   const binding = await claimJudgmentBinding(resolved);
-  if (binding.status === "stale" || binding.status === "unbound") manuscriptRevisionPlanned = 1;
+  const required = await loadProjectConfig(resolved)
+    .then((config) => config.research.release_gates.claim_review === "required", () => true);
+  if (binding.status !== "current" && (binding.status !== "no_judgments" || required)) manuscriptRevisionPlanned = 1;
   const metricsPath = path.join(resolved, "reports", "metrics.json");
   let metrics: Record<string, unknown> = {};
   try {

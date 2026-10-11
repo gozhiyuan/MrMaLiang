@@ -1,3 +1,4 @@
+import { writeClaimJudgmentBinding } from "../src/lib/ops/claim-binding.js";
 import { afterEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -27,6 +28,17 @@ async function makeWorkspace(files: Record<string, string | Buffer>): Promise<st
 afterEach(async () => {
   while (tempDirs.length > 0) await fs.rm(tempDirs.pop()!, { recursive: true, force: true });
 });
+
+/** Claim review is required for release: a double-reviewed sample of the
+ * chapter's cited claim, bound as the judge's accepted task binds it. */
+async function withBoundClaimReview(ws: string): Promise<string> {
+  const judged = (reviewer: string) => JSON.stringify({ sample_id: "claim-001", reviewer_id: reviewer,
+    source_id: "source-1", chapter: "chapters/section-1.md", claim: "Grounded research agents cite source records.", verdict: "entailed" });
+  await fs.mkdir(path.join(ws, "reviews"), { recursive: true });
+  await fs.writeFile(path.join(ws, "reviews", "claim-judgments.jsonl"), `${judged("reviewer_a")}\n${judged("reviewer_b")}\n`);
+  await writeClaimJudgmentBinding(ws);
+  return ws;
+}
 
 const sources: ClassifiedSource[] = [
   {
@@ -84,7 +96,7 @@ function validFiles(): Record<string, string | Buffer> {
 
 describe("research workspace validation", () => {
   it("passes a workspace with citations, source coverage, bibliography, and build artifact", async () => {
-    const ws = await makeWorkspace(validFiles());
+    const ws = await withBoundClaimReview(await makeWorkspace(validFiles()));
     const report = await validateResearchWorkspace(ws);
     expect(report.pass).toBe(true);
     expect(report.checks.map((check) => check.id)).toEqual([
@@ -130,7 +142,7 @@ describe("research workspace validation", () => {
   it("accepts evidence-chunk citation locators as citations to their base source", async () => {
     const files = validFiles();
     files["chapters/section-1.md"] = "# Background\n\nGrounded claim [source:source-1:p12] and supporting context [source:source-2].\n";
-    const ws = await makeWorkspace(files);
+    const ws = await withBoundClaimReview(await makeWorkspace(files));
     const report = await validateResearchWorkspace(ws);
     expect(report.pass).toBe(true);
   });

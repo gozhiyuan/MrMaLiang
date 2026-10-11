@@ -136,8 +136,12 @@ export async function gateAcceptanceCriterion(
   // table answered a preference question instead, and its default sent every
   // unclassified gate to prose.
   if (gateOwnedByCapability(gateId, "revise_visual_plan")) return { metric: "rendered_visual_review", operator: "equals", target: 1, scope: "fresh rebuilt and rendered PDF review" };
-  if (gateId === "claim_support") return { metric: "claim_support", operator: "at_least", target: 0.9, scope: "fresh independently double-reviewed claim sample" };
-  if (gateId === "review_target") return { metric: "review_score", operator: "at_least", target: 8, scope: "fresh independent multi-persona review" };
+  if (gateId === "claim_support" || gateId === "review_target") {
+    const release = (loadedConfig ?? await loadProjectConfig(workspaceDir).catch(() => null))?.research.release_gates;
+    return gateId === "claim_support"
+      ? { metric: "claim_support", operator: "at_least", target: release?.min_claim_support_rate ?? 0.9, scope: "fresh independently double-reviewed claim sample" }
+      : { metric: "review_score", operator: "at_least", target: release?.min_review_score ?? 8, scope: "fresh independent multi-persona review" };
+  }
   return { metric: "citation_depth_per_section", operator: "at_least", target: 1, scope: "sections named by the current release assessment" };
 }
 
@@ -439,8 +443,10 @@ export async function criterionForFinding(
     citations_per_page: release?.min_citations_per_page ?? 1,
     landmark_coverage_ratio: corpusGates?.min_landmark_coverage_ratio ?? 1,
     landmark_citation_coverage_ratio: corpusGates?.min_landmark_citation_coverage_ratio ?? 1,
-    claim_support: 0.9,
-    review_score: 8,
+    // The configured release policy, not constants: a criterion must ask for
+    // exactly what release will require.
+    claim_support: release?.min_claim_support_rate ?? 0.9,
+    review_score: release?.min_review_score ?? 8,
     rendered_visual_review: 1,
     claim_contradictions: 0,
     prose_redundancy: 0,

@@ -85,8 +85,11 @@ describe("frozen gate metrics", () => {
   it("keeps the claim-support release threshold enforced", async () => {
     // MM-5.3: claim judgment and support scoring may not be collapsed away.
     const validation = await fs.readFile(path.join(packageRoot, "src/lib/validation/research.ts"), "utf-8");
-    expect(validation).toContain("claim_support_rate");
-    expect(validation).toMatch(/must contain claim_support_rate/);
+    // Release derives support from validated, bound judgments against the
+    // configured threshold, and an absent required review blocks.
+    expect(validation).toContain("assessClaimJudgments(workspaceDir)");
+    expect(validation).toMatch(/claim support has not been verified/);
+    expect(validation).toContain("min_claim_support_rate");
   });
 
   it("keeps experiment-side metrics present in the LongExperiment goldens", async () => {

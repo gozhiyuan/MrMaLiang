@@ -374,7 +374,11 @@ describe("offline live-provider boundary", () => {
       ].join("\n"), "utf-8");
     }
     const claimRows = outlineSections.flatMap((section, index) => {
-      const source = allocatedSources.get(section.id as string)![0]!;
+      // The scripted judge replays one sample, so it must describe a claim the
+      // manuscript makes in every version it judges: a source the draft and
+      // every scripted revision both cite. Release validates exactly that.
+      const allocated = allocatedSources.get(section.id as string)!;
+      const source = (revisionSources.get(section.id as string) ?? []).find((id) => allocated.includes(id)) ?? allocated[0]!;
       return ["reviewer-a", "reviewer-b"].map((reviewer_id) => JSON.stringify({
         sample_id: `fixture-claim-${index + 1}`,
         reviewer_id,

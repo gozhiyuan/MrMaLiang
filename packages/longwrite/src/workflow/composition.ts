@@ -1,3 +1,4 @@
+import { withClaimJudgeAcceptance } from "./claim-judge.js";
 import { stringify as stringifyYaml } from "yaml";
 import { CAPABILITY_TEMPLATES, toolCeilingFor } from "../lib/registry/capabilities.js";
 import { capabilitiesOfPhase, phaseOf, type PhaseId } from "../lib/registry/phases.js";
@@ -322,15 +323,7 @@ function withResearchScriptStages(
         command: longwriteCommand(["review", "claims", "."]),
       };
     }
-    if (String(stage.id) === "claim_judge") {
-      return {
-        ...stage,
-        validator_commands: [
-          ...((stage.validator_commands as Array<Record<string, unknown>> | undefined) ?? []),
-          longwriteCommand(["review", "repair-claims", "."]),
-        ],
-      };
-    }
+    if (String(stage.id) === "claim_judge") return withClaimJudgeAcceptance(stage);
     if (String(stage.id) === "expand_research") {
       return {
         ...stage,
@@ -1398,7 +1391,13 @@ function withAgenticResearchStages(workflow: Record<string, unknown>, policy?: C
         // Post-repair acquisition must obtain a new producer result before
         // reducing it; otherwise it only relabels pre-repair evidence.
         refresh_producers: true,
-        refresh_producer_outputs: metricDefinition(metricId(metric)).raw_output,
+        // Claim judgments are only as current as the ledger and audit they
+        // judge against, and a repair invalidates both. Refreshing the judge
+        // alone judged pre-consolidation inputs, and the round then rebuilt them
+        // underneath it. The chain runs in workflow (dependency) order.
+        refresh_producer_outputs: metric === "claim_support"
+          ? ["evidence/citation-ledger.jsonl", "reports/evidence-audit.md", ...metricDefinition(metricId(metric)).raw_output]
+          : metricDefinition(metricId(metric)).raw_output,
         owns: [],
         // The final production-effects pass adds the producer's compiled read
         // surface, after it has derived operation and merged-state reads.

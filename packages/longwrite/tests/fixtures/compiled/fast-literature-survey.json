@@ -27,6 +27,7 @@
       "citation_markers_present",
       "citation_plan_consistent",
       "citation_url_liveness",
+      "claim_support",
       "code_validation",
       "codebase_evidence",
       "figure_references",
@@ -1667,6 +1668,132 @@
         ]
       },
       {
+        "id": "claim_judge",
+        "title": "Double-review citation-backed sampled claims",
+        "owner": "skeptical-reviewer",
+        "inputs": [
+          "chapters/*.md",
+          "evidence/citation-ledger.jsonl",
+          "reports/evidence-audit.md"
+        ],
+        "skills": [
+          "evidence/section-*.json",
+          "evidence/citation-ledger.jsonl"
+        ],
+        "instructions": [
+          "Deterministically sample substantive cited claims from every section. Use stable sample ids like claim-001.",
+          "Write reviews/claim-judgments.jsonl with TWO independent JSONL judgments per sample_id, reviewer_id values reviewer_a and reviewer_b, and fields {sample_id,reviewer_id,source_id,chapter,claim,evidence_locators,prompt_hash,model,runtime,verdict,rationale,subject_key,polarity}. verdict must be entailed, partial, or unsupported. chapter is the chapter file path, e.g. chapters/introduction.md, and source_id must be a source that chapter cites.",
+          "subject_key is a short, normalized lowercase-hyphenated id naming the specific real-world mechanism or finding the claim is about (e.g. \"stale-constraint-provenance-mechanism\"), not the source or the chapter. Two claims about the same mechanism MUST share the same subject_key even when worded differently, so contradictions across sections can be detected automatically. polarity is affirms, denies, or qualifies: affirms asserts the mechanism holds, denies asserts the evidence cannot establish it or that it does not hold, qualifies neither affirms nor denies but narrows scope.",
+          "Judge the exact evidence packet/chunk locators, not source metadata. Any disagreement must be routed to human review or revision before release."
+        ],
+        "outputs": [
+          "reviews/claim-judgments.jsonl",
+          "reviews/claim-judgments.jsonl.pre-normalization.json",
+          "reports/claim-judgment-repair.md"
+        ],
+        "validators": [
+          "required_output_exists",
+          "jsonl_parseable"
+        ],
+        "reads": [
+          "chapters/*.md",
+          "evidence/citation-ledger.jsonl",
+          "evidence/section-*.json",
+          "longwrite.yaml",
+          "reports/evidence-audit.md",
+          "reviews/claim-judgments.jsonl"
+        ],
+        "owns": [
+          "reports/claim-judgment-repair.md",
+          "reports/claim-judgment-repair.md.pre-normalization.json",
+          "reports/claim-judgment-repair.md.pre-normalization.md",
+          "reviews/claim-judgments.binding.json",
+          "reviews/claim-judgments.jsonl",
+          "reviews/claim-judgments.jsonl.pre-normalization.json",
+          "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.json",
+          "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.md",
+          "reviews/claim-judgments.jsonl.pre-normalization.md"
+        ],
+        "validator_commands": [
+          {
+            "cmd": "<node>",
+            "args": [
+              "<longwrite-cli>",
+              "review",
+              "repair-claims",
+              "."
+            ]
+          },
+          {
+            "cmd": "<node>",
+            "args": [
+              "<longwrite-cli>",
+              "review",
+              "bind-claims",
+              "."
+            ]
+          }
+        ],
+        "phase": "improve",
+        "kind": "mutation",
+        "writes": [
+          "reports/claim-judgment-repair.md",
+          "reports/claim-judgment-repair.md.pre-normalization.json",
+          "reports/claim-judgment-repair.md.pre-normalization.md",
+          "reviews/claim-judgments.binding.json",
+          "reviews/claim-judgments.jsonl",
+          "reviews/claim-judgments.jsonl.pre-normalization.json",
+          "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.json",
+          "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.md",
+          "reviews/claim-judgments.jsonl.pre-normalization.md"
+        ]
+      },
+      {
+        "id": "claim_score",
+        "title": "Score claim support gate",
+        "owner": "analyst",
+        "inputs": [
+          "reviews/claim-judgments.jsonl"
+        ],
+        "outputs": [
+          "reports/claim-gate.md",
+          "reports/metrics.json"
+        ],
+        "validators": [
+          "required_output_exists"
+        ],
+        "runtime": "script",
+        "command": {
+          "cmd": "<node>",
+          "args": [
+            "<longwrite-cli>",
+            "review",
+            "claims",
+            "."
+          ]
+        },
+        "phase": "improve",
+        "kind": "mutation",
+        "owns": [
+          "reports/claim-gate.md",
+          "reports/metrics.json"
+        ],
+        "writes": [
+          "reports/claim-gate.md",
+          "reports/metrics.json"
+        ],
+        "reads": [
+          "chapters/*.md",
+          "evidence/citation-ledger.jsonl",
+          "evidence/section-*.json",
+          "longwrite.yaml",
+          "reports/evidence-audit.md",
+          "reports/metrics.json",
+          "reviews/claim-judgments.binding.json",
+          "reviews/claim-judgments.jsonl"
+        ]
+      },
+      {
         "id": "assess",
         "title": "Literature quality and citation verification",
         "owner": "analyst",
@@ -2142,6 +2269,8 @@
         "kind": "measurement",
         "refresh_producers": true,
         "refresh_producer_outputs": [
+          "evidence/citation-ledger.jsonl",
+          "reports/evidence-audit.md",
           "reviews/claim-judgments.jsonl"
         ],
         "owns": [],
@@ -2150,6 +2279,7 @@
           "chapters/*.md",
           "evidence/active-validated-source-evidence.json",
           "evidence/citation-ledger.jsonl",
+          "evidence/section-*.json",
           "longwrite.yaml",
           "reports/evidence-audit.md",
           "reviews/claim-judgments.jsonl"
@@ -2774,7 +2904,7 @@
             ],
             "instructions": [
               "Deterministically sample substantive cited claims from every section. Use stable sample ids like claim-001.",
-              "Write reviews/claim-judgments.jsonl with TWO independent JSONL judgments per sample_id, reviewer_id values reviewer_a and reviewer_b, and fields {sample_id,reviewer_id,source_id,chapter,claim,evidence_locators,prompt_hash,model,runtime,verdict,rationale,subject_key,polarity}. verdict must be entailed, partial, or unsupported.",
+              "Write reviews/claim-judgments.jsonl with TWO independent JSONL judgments per sample_id, reviewer_id values reviewer_a and reviewer_b, and fields {sample_id,reviewer_id,source_id,chapter,claim,evidence_locators,prompt_hash,model,runtime,verdict,rationale,subject_key,polarity}. verdict must be entailed, partial, or unsupported. chapter is the chapter file path, e.g. chapters/introduction.md, and source_id must be a source that chapter cites.",
               "subject_key is a short, normalized lowercase-hyphenated id naming the specific real-world mechanism or finding the claim is about (e.g. \"stale-constraint-provenance-mechanism\"), not the source or the chapter. Two claims about the same mechanism MUST share the same subject_key even when worded differently, so contradictions across sections can be detected automatically. polarity is affirms, denies, or qualifies: affirms asserts the mechanism holds, denies asserts the evidence cannot establish it or that it does not hold, qualifies neither affirms nor denies but narrows scope.",
               "Judge the exact evidence packet/chunk locators, not source metadata. Any disagreement must be routed to human review or revision before release."
             ],
@@ -2787,6 +2917,25 @@
               "required_output_exists",
               "jsonl_parseable"
             ],
+            "reads": [
+              "chapters/*.md",
+              "evidence/citation-ledger.jsonl",
+              "evidence/section-*.json",
+              "longwrite.yaml",
+              "reports/evidence-audit.md",
+              "reviews/claim-judgments.jsonl"
+            ],
+            "owns": [
+              "reports/claim-judgment-repair.md",
+              "reports/claim-judgment-repair.md.pre-normalization.json",
+              "reports/claim-judgment-repair.md.pre-normalization.md",
+              "reviews/claim-judgments.binding.json",
+              "reviews/claim-judgments.jsonl",
+              "reviews/claim-judgments.jsonl.pre-normalization.json",
+              "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.json",
+              "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.md",
+              "reviews/claim-judgments.jsonl.pre-normalization.md"
+            ],
             "validator_commands": [
               {
                 "cmd": "<node>",
@@ -2796,36 +2945,30 @@
                   "repair-claims",
                   "."
                 ]
+              },
+              {
+                "cmd": "<node>",
+                "args": [
+                  "<longwrite-cli>",
+                  "review",
+                  "bind-claims",
+                  "."
+                ]
               }
             ],
             "when": "manuscript_revision_planned >= 1",
             "phase": "improve",
             "kind": "mutation",
-            "owns": [
-              "reports/claim-judgment-repair.md",
-              "reports/claim-judgment-repair.md.pre-normalization.json",
-              "reports/claim-judgment-repair.md.pre-normalization.md",
-              "reviews/claim-judgments.jsonl",
-              "reviews/claim-judgments.jsonl.pre-normalization.json",
-              "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.json",
-              "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.md",
-              "reviews/claim-judgments.jsonl.pre-normalization.md"
-            ],
             "writes": [
               "reports/claim-judgment-repair.md",
               "reports/claim-judgment-repair.md.pre-normalization.json",
               "reports/claim-judgment-repair.md.pre-normalization.md",
+              "reviews/claim-judgments.binding.json",
               "reviews/claim-judgments.jsonl",
               "reviews/claim-judgments.jsonl.pre-normalization.json",
               "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.json",
               "reviews/claim-judgments.jsonl.pre-normalization.json.pre-normalization.md",
               "reviews/claim-judgments.jsonl.pre-normalization.md"
-            ],
-            "reads": [
-              "chapters/*.md",
-              "evidence/citation-ledger.jsonl",
-              "longwrite.yaml",
-              "reports/evidence-audit.md"
             ]
           },
           {
@@ -2857,20 +3000,20 @@
             "kind": "mutation",
             "owns": [
               "reports/claim-gate.md",
-              "reports/metrics.json",
-              "reviews/claim-judgments.binding.json"
+              "reports/metrics.json"
             ],
             "writes": [
               "reports/claim-gate.md",
-              "reports/metrics.json",
-              "reviews/claim-judgments.binding.json"
+              "reports/metrics.json"
             ],
             "reads": [
               "chapters/*.md",
               "evidence/citation-ledger.jsonl",
+              "evidence/section-*.json",
               "longwrite.yaml",
               "reports/evidence-audit.md",
               "reports/metrics.json",
+              "reviews/claim-judgments.binding.json",
               "reviews/claim-judgments.jsonl"
             ]
           },

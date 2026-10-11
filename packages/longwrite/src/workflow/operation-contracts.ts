@@ -88,9 +88,14 @@ export const OPERATION_CONTRACTS: Readonly<Record<string, OperationContract>> = 
   // ---- claim support ---------------------------------------------------
   // Scoring stamps which manuscript and evidence revision was judged; the
   // dispatch metric re-judges when that revision is no longer current.
-  "review claims": {
+  // The judge's accepted task binds what it was given; the scorer and the
+  // dispatch metric only verify that binding against the current revision.
+  "review bind-claims": {
     reads: ["reviews/claim-judgments.jsonl", ...CLAIM_JUDGED_INPUTS],
     owns: [CLAIM_BINDING_PATH],
+  },
+  "review claims": {
+    reads: ["reviews/claim-judgments.jsonl", CLAIM_BINDING_PATH, ...CLAIM_JUDGED_INPUTS],
   },
   "research dispatch-metrics": {
     reads: ["reports/action-dispatch-research.json", "reviews/revision-action-plan.json",

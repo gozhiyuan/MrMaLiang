@@ -411,6 +411,15 @@ review
   });
 
 review
+  .command("bind-claims <workspace>")
+  .description("Bind accepted claim judgments to the exact manuscript and evidence the judge task was given (runs as the judge's validator)")
+  .action(async (workspace) => {
+    const { writeClaimJudgmentBinding } = await import("./lib/ops/claim-binding.js");
+    await writeClaimJudgmentBinding(workspace);
+    console.log("claim judgments bound to the judged manuscript and evidence revision");
+  });
+
+review
   .command("repair-claims <workspace>")
   .description("Normalize a safe JSON-array/object envelope into valid claim-judgment JSONL; fail visibly on malformed judgment rows")
   .action(async (workspace) => {
@@ -499,6 +508,10 @@ review
   .action(async (workspace) => {
     const { scoreClaimGate } = await import("./lib/ops/claim-gate.js");
     const result = await scoreClaimGate(workspace);
+    if ("withheld" in result) {
+      console.log(`claim_support_rate withheld: ${result.withheld}`);
+      return;
+    }
     console.log(`claim_support_rate: ${result.supportRate} (${result.entailed} entailed / ${result.partial} partial / ${result.unsupported} unsupported of ${result.judged})`);
     for (const finding of result.findings) console.error(`  ! ${finding}`);
   });

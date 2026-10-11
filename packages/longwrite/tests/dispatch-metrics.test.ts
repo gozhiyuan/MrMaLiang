@@ -1,3 +1,4 @@
+import { writeClaimJudgmentBinding } from "../src/lib/ops/claim-binding.js";
 import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -60,6 +61,10 @@ describe("research dispatch-metrics", () => {
 
   it("skips fresh claim judging for a visual-only revision plan", async () => {
     const dir = await makeWorkspace({ version: 1, executions: [] });
+    // Current, bound judgments: nothing the visual plan changes needs re-judging.
+    await fs.mkdir(path.join(dir, "reviews"), { recursive: true });
+    await fs.writeFile(path.join(dir, "reviews", "claim-judgments.jsonl"), "{}\n");
+    await writeClaimJudgmentBinding(dir);
     await writeRevisionPlan(dir, ["revise_visual_plan"]);
     await runResearchDispatchMetrics(dir);
     expect((await readMetrics(dir)).manuscript_revision_planned).toBe(0);

@@ -1,4 +1,4 @@
-import { claimJudgmentBinding } from "../ops/claim-binding.js";
+import { assessClaimJudgments, claimJudgmentBinding } from "../ops/claim-binding.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execFile as execFileCallback } from "node:child_process";
@@ -715,9 +715,11 @@ async function checkReviewTarget(workspaceDir: string): Promise<ValidationCheck>
     gate: GATE, kind: "chapter_prose", effect: "remove_unsupported_claim", subject, diagnostic,
     acceptance_metric: metricId("review_score") });
   if (typeof score !== "number") return checkOf(GATE, [fail("score", "reports/metrics.json must contain numeric review_score after a scorecard review")]);
-  return score >= 8
-    ? note(GATE, true, `review_score ${score.toFixed(1)} meets the research release target 8.0`)
-    : checkOf(GATE, [fail("score", `review_score ${score.toFixed(1)} is below the research release target 8.0`)]);
+  // The target is the configured release policy, recorded in its fingerprint.
+  const target = (await loadProjectConfig(workspaceDir).catch(() => null))?.research.release_gates.min_review_score ?? 8;
+  return score >= target
+    ? note(GATE, true, `review_score ${score.toFixed(1)} meets the research release target ${target.toFixed(1)}`)
+    : checkOf(GATE, [fail("score", `review_score ${score.toFixed(1)} is below the research release target ${target.toFixed(1)}`)]);
 }
 
 async function checkEmpiricalExperiment(workspaceDir: string): Promise<ValidationCheck> {
@@ -778,23 +780,40 @@ async function checkTargetLength(
   })]);
 }
 
-export async function checkClaimSupport(workspaceDir: string): Promise<ValidationCheck> {
+export async function checkClaimSupport(
+  workspaceDir: string, policy: { required: boolean; minRate: number },
+): Promise<ValidationCheck> {
   const GATE = "claim_support";
-  const judgments = await statIfExists(path.join(workspaceDir, "reviews", "claim-judgments.jsonl"));
-  if (judgments === null) return note(GATE, true, "no claim judgments found; claim gate check skipped");
-  const metrics = await jsonIfExists(path.join(workspaceDir, "reports", "metrics.json"));
-  const rate = metrics?.claim_support_rate;
   const fail = (subject: string, diagnostic: string): Finding => rFinding({
     gate: GATE, kind: "chapter_prose", effect: "remove_unsupported_claim", subject, diagnostic,
     acceptance_metric: metricId("claim_support") });
-  // A support rate judged against another manuscript or evidence revision says
-  // nothing about this one, however high it is.
+  // Not yet judged, or judged against another revision: the repair is a fresh
+  // judgment, which the quality round forces itself. It carries no claim
+  // metric, because none can exist until that judgment runs; measuring the
+  // round's revision on it made the repair unsatisfiable.
+  const unjudged = (diagnostic: string): Finding => rFinding({
+    gate: GATE, kind: "chapter_prose", effect: "remove_unsupported_claim", subject: "judgments", diagnostic,
+    acceptance_metric: null });
   const binding = await claimJudgmentBinding(workspaceDir);
-  if (binding.status !== "current") return checkOf(GATE, [fail("judgments", `claim_support: ${binding.detail}`)]);
-  if (typeof rate !== "number") return checkOf(GATE, [fail("rate", "reports/metrics.json must contain claim_support_rate after claim judgments")]);
-  return rate >= 0.9
-    ? note(GATE, true, `claim_support_rate ${rate.toFixed(3)} meets the release target 0.900`)
-    : checkOf(GATE, [fail("rate", `claim_support_rate ${rate.toFixed(3)} is below the release target 0.900`)]);
+  if (binding.status === "no_judgments") {
+    // Absence is not support. Required review blocks; optional review is
+    // reported as unverified, never as a verified pass.
+    return policy.required
+      ? checkOf(GATE, [unjudged("claim_support: claim support has not been verified; no claim judgments exist")])
+      : note(GATE, true, "claim_support: UNVERIFIED — claim review is optional for this policy and was not performed");
+  }
+  // Judgments about another manuscript or evidence revision say nothing about
+  // this one, however favourable they are.
+  if (binding.status !== "current") return checkOf(GATE, [unjudged(`claim_support: ${binding.detail}`)]);
+  // Derived from the validated judgments themselves; a number in metrics.json
+  // is a report, not the authority.
+  const assessed = await assessClaimJudgments(workspaceDir);
+  if (assessed.problems.length > 0) {
+    return checkOf(GATE, assessed.problems.map((problem, index) => fail(`judgment-${index + 1}`, `claim_support: ${problem}`)));
+  }
+  return assessed.rate >= policy.minRate
+    ? note(GATE, true, `claim support ${assessed.rate.toFixed(3)} over ${assessed.judged} validated judgments meets the release target ${policy.minRate.toFixed(3)}`)
+    : checkOf(GATE, [fail("rate", `claim support ${assessed.rate.toFixed(3)} over ${assessed.judged} validated judgments is below the release target ${policy.minRate.toFixed(3)}`)]);
 }
 
 async function checkNoContradictions(workspaceDir: string): Promise<ValidationCheck> {
@@ -1037,7 +1056,10 @@ export async function validateResearchWorkspace(
     await checkTargetLength(workspaceDir, chapters),
     await checkReviewTarget(workspaceDir),
     await checkEmpiricalExperiment(workspaceDir),
-    await checkClaimSupport(workspaceDir),
+    await checkClaimSupport(workspaceDir, {
+      required: (config?.research.release_gates.claim_review ?? "required") === "required",
+      minRate: config?.research.release_gates.min_claim_support_rate ?? 0.9,
+    }),
     await checkNoContradictions(workspaceDir),
     ...(await checkLandmarkCoverage(workspaceDir, sources, chapters)),
     ...(await checkFullResearchContracts(workspaceDir)),
@@ -1225,6 +1247,10 @@ export const PRODUCER = defineProducer({
     { id: "claim_support", class: "manuscript", observes: ["claim_support"], findings: [
       { kind: "chapter_prose", effect: "remove_unsupported_claim", capability: "revise_sections",
         acceptance_metric: "claim_support" },
+      // Unjudged or judged against another revision: re-established by the
+      // round's forced claim judgment, so no claim metric can measure it yet.
+      { kind: "chapter_prose", effect: "remove_unsupported_claim", capability: "revise_sections",
+        acceptance_metric: null },
     ] },
     { id: "claim_contradictions", class: "manuscript", observes: ["claim_contradictions"], findings: [
       { kind: "chapter_prose", effect: "resolve_contradiction", capability: "revise_sections",

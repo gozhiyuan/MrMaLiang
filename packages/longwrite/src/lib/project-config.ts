@@ -111,6 +111,13 @@ export const LongWriteProjectConfig = z
             max_cited_arxiv_only_ratio: Ratio.default(1),
             min_citation_depths_per_section: CitationDepthTargets,
             min_cited_ab_sources_per_taxonomy_cell: z.number().int().min(0).max(100).default(0),
+            /** Explicit release policy rather than constants inside a gate, so a
+             * change is deliberate and visible in the policy fingerprint. */
+            min_claim_support_rate: Ratio.default(0.9),
+            min_review_score: z.number().min(0).max(10).default(8),
+            /** Whether claim support must be verified before release. When
+             * optional, an unjudged manuscript is reported as unverified. */
+            claim_review: z.enum(["required", "optional"]).default("required"),
           })
           .strict()
           .default({ min_cited_sources: 0, min_citations_per_page: 0, min_cited_within_one_year_ratio: 0, min_accepted_cited_ratio: 0, max_cited_arxiv_only_ratio: 1, min_citation_depths_per_section: { A: 0, B: 0, C: 0 }, min_cited_ab_sources_per_taxonomy_cell: 0 }),

@@ -3,6 +3,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { repairClaimJudgments, scoreClaimGate } from "../src/lib/ops/claim-gate.js";
+import { writeClaimJudgmentBinding } from "../src/lib/ops/claim-binding.js";
+// Judgments are scored only once the judge task that wrote them is accepted and bound.
+const scoreBound = async (ws: string) => { await writeClaimJudgmentBinding(ws); return scoreClaimGate(ws); };
 
 const tempDirs: string[] = [];
 afterEach(async () => { while (tempDirs.length) await fs.rm(tempDirs.pop()!, { recursive: true, force: true }); });
@@ -20,7 +23,7 @@ describe("claim gate scorer", () => {
     await fs.writeFile(path.join(ws, "reviews", "claim-judgments.jsonl"),
       [judgment("entailed", 1), judgment("entailed", 2), judgment("partial", 3), judgment("unsupported", 4), "not json"].join("\n"), "utf-8");
 
-    const result = await scoreClaimGate(ws);
+    const result = await scoreBound(ws);
     expect(result.supportRate).toBe(0.625); // (2 + 0.5) / 4
     expect(result.findings).toHaveLength(1); // malformed line reported, not fatal
     const metrics = JSON.parse(await fs.readFile(path.join(ws, "reports", "metrics.json"), "utf-8"));
@@ -35,7 +38,7 @@ describe("claim gate scorer", () => {
     tempDirs.push(ws);
     await fs.mkdir(path.join(ws, "reviews"), { recursive: true });
     await fs.writeFile(path.join(ws, "reviews", "claim-judgments.jsonl"), "nope\n", "utf-8");
-    await expect(scoreClaimGate(ws)).rejects.toThrow(/no valid judgments/);
+    await expect(scoreBound(ws)).rejects.toThrow(/no valid judgments/);
   });
 
   it("normalizes a model-produced JSON array into validated JSONL without losing provenance", async () => {
@@ -54,7 +57,7 @@ describe("claim gate scorer", () => {
     const normalized = await fs.readFile(path.join(ws, "reviews", "claim-judgments.jsonl"), "utf-8");
     expect(normalized.trim().startsWith("{")).toBe(true);
     await fs.access(path.join(ws, "reviews", "claim-judgments.jsonl.pre-normalization.json"));
-    const scored = await scoreClaimGate(ws);
+    const scored = await scoreBound(ws);
     expect(scored.supportRate).toBe(1);
   });
 

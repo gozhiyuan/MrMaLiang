@@ -119,6 +119,11 @@ export const VERIFIERS: Record<string, VerifierFn> = {
   codebase_evidence: fromProducer("codebase_evidence", [
     producer("research.validateResearchWorkspace", async (ws) => (await research()).validateResearchWorkspace(ws)),
   ]),
+  // Unjudged or stale claim judgments are re-established by the round's forced
+  // claim judgment; the release producer decides whether that happened.
+  claim_support: fromProducer("claim_support", [
+    producer("research.validateResearchWorkspace", async (ws) => (await research()).validateResearchWorkspace(ws)),
+  ]),
   citation_evidence_ledger: fromProducer("citation_evidence_ledger", [
     producer("research.validateResearchWorkspace", async (ws) => (await research()).validateResearchWorkspace(ws)),
   ]),

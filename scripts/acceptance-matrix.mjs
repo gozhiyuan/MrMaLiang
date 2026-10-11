@@ -78,8 +78,8 @@ const scenarios = [
       "orphan-recovery-kill.test.ts",
     ] },
   { id: "engine-lifecycle-kill", repo: "engine", level: "production", path: "public", requirements: ["E1", "E3", "E4", "E5", "E7", "E8"],
-    label: "engine: real kill at every lifecycle boundary, recovered through public commands", files: [
-      "lifecycle-kill-matrix.test.ts",
+    label: "engine: real kill at every lifecycle boundary and its interactions (changed inputs, budget, judgment context, usage, reopen identity)", files: [
+      "lifecycle-kill-matrix.test.ts", "committed-continuation.test.ts",
     ] },
   { id: "engine-ownership", repo: "engine", level: "boundary", path: "public", requirements: ["E2", "E3"],
     label: "engine: leases, superseded owners, cancellation fencing", files: [

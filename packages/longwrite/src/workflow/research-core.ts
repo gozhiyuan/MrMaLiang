@@ -1,3 +1,4 @@
+import { withClaimJudgeAcceptance } from "./claim-judge.js";
 import type { LongWriteModeDef } from "../lib/mode-schema.js";
 import type { ResearchProviderId } from "../lib/research/providers.js";
 import {
@@ -213,15 +214,7 @@ export function withResearchScriptStages(
         command: longwriteCommand(["review", "claims", "."]),
       };
     }
-    if (String(stage.id) === "claim_judge") {
-      return {
-        ...stage,
-        validator_commands: [
-          ...((stage.validator_commands as Array<Record<string, unknown>> | undefined) ?? []),
-          longwriteCommand(["review", "repair-claims", "."]),
-        ],
-      };
-    }
+    if (String(stage.id) === "claim_judge") return withClaimJudgeAcceptance(stage);
     if (String(stage.id) === "expand_research") {
       return {
         ...stage,

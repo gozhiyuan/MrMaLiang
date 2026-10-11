@@ -1,4 +1,4 @@
-import { writeClaimJudgmentBinding } from "./claim-binding.js";
+import { claimJudgmentBinding } from "./claim-binding.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -135,11 +135,29 @@ export async function repairClaimJudgments(workspaceDir: string): Promise<ClaimJ
   return { normalized, judgments: judgments.length, reportPath: "reports/claim-judgment-repair.md" };
 }
 
-export async function scoreClaimGate(workspaceDir: string): Promise<ClaimGateResult> {
-  const result = await scoreClaimJudgments(workspaceDir);
-  // The rate is only meaningful for the revision it was judged against.
-  await writeClaimJudgmentBinding(workspaceDir);
-  return result;
+export type ClaimGateOutcome = ClaimGateResult | { withheld: string };
+
+export async function scoreClaimGate(workspaceDir: string): Promise<ClaimGateOutcome> {
+  // The judge's accepted task binds its judgments; scoring only verifies that
+  // binding. Re-minting it here re-labelled stale judgments as current.
+  //
+  // Stale judgments are not scored, and no rate is left behind for anything to
+  // read: the next quality round re-judges them in their proper place, and
+  // release independently refuses them. That is a withheld score, not a
+  // failure of this stage — judgments go stale when evidence legitimately
+  // changes after them within a round.
+  const binding = await claimJudgmentBinding(workspaceDir);
+  if (binding.status !== "current") {
+    const metricsPath = path.join(workspaceDir, "reports", "metrics.json");
+    const metrics = JSON.parse(await fs.readFile(metricsPath, "utf-8").catch(() => "{}")) as Record<string, unknown>;
+    delete metrics.claim_support_rate;
+    await fs.mkdir(path.dirname(metricsPath), { recursive: true });
+    await fs.writeFile(metricsPath, `${JSON.stringify(metrics, null, 2)}\n`, "utf-8");
+    await fs.writeFile(path.join(workspaceDir, "reports", "claim-gate.md"),
+      `# Claim Support Gate\n\nNot scored: ${binding.detail}\n`, "utf-8");
+    return { withheld: binding.detail };
+  }
+  return scoreClaimJudgments(workspaceDir);
 }
 
 async function scoreClaimJudgments(workspaceDir: string): Promise<ClaimGateResult> {
