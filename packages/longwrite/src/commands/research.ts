@@ -1,3 +1,4 @@
+import { claimJudgmentBinding } from "../lib/ops/claim-binding.js";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { prepareResearchWorkspace } from "../lib/research/pipeline.js";
@@ -857,6 +858,10 @@ export async function runResearchDispatchMetrics(workspaceDir: string): Promise<
   } catch {
     // Fail open: an unavailable split plan must not suppress claim review.
   }
+  // Changed evidence also changes what the prose must be checked against, even
+  // when no section is revised this round.
+  const binding = await claimJudgmentBinding(resolved);
+  if (binding.status === "stale" || binding.status === "unbound") manuscriptRevisionPlanned = 1;
   const metricsPath = path.join(resolved, "reports", "metrics.json");
   let metrics: Record<string, unknown> = {};
   try {

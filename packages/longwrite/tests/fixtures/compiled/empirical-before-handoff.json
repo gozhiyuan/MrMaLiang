@@ -2854,14 +2854,19 @@
             "kind": "mutation",
             "owns": [
               "reports/claim-gate.md",
-              "reports/metrics.json"
+              "reports/metrics.json",
+              "reviews/claim-judgments.binding.json"
             ],
             "writes": [
               "reports/claim-gate.md",
-              "reports/metrics.json"
+              "reports/metrics.json",
+              "reviews/claim-judgments.binding.json"
             ],
             "reads": [
+              "chapters/*.md",
+              "evidence/citation-ledger.jsonl",
               "longwrite.yaml",
+              "reports/evidence-audit.md",
               "reports/metrics.json",
               "reviews/claim-judgments.jsonl"
             ]

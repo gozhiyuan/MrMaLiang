@@ -1,3 +1,4 @@
+import { claimJudgmentBinding } from "../ops/claim-binding.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execFile as execFileCallback } from "node:child_process";
@@ -777,7 +778,7 @@ async function checkTargetLength(
   })]);
 }
 
-async function checkClaimSupport(workspaceDir: string): Promise<ValidationCheck> {
+export async function checkClaimSupport(workspaceDir: string): Promise<ValidationCheck> {
   const GATE = "claim_support";
   const judgments = await statIfExists(path.join(workspaceDir, "reviews", "claim-judgments.jsonl"));
   if (judgments === null) return note(GATE, true, "no claim judgments found; claim gate check skipped");
@@ -786,6 +787,10 @@ async function checkClaimSupport(workspaceDir: string): Promise<ValidationCheck>
   const fail = (subject: string, diagnostic: string): Finding => rFinding({
     gate: GATE, kind: "chapter_prose", effect: "remove_unsupported_claim", subject, diagnostic,
     acceptance_metric: metricId("claim_support") });
+  // A support rate judged against another manuscript or evidence revision says
+  // nothing about this one, however high it is.
+  const binding = await claimJudgmentBinding(workspaceDir);
+  if (binding.status !== "current") return checkOf(GATE, [fail("judgments", `claim_support: ${binding.detail}`)]);
   if (typeof rate !== "number") return checkOf(GATE, [fail("rate", "reports/metrics.json must contain claim_support_rate after claim judgments")]);
   return rate >= 0.9
     ? note(GATE, true, `claim_support_rate ${rate.toFixed(3)} meets the release target 0.900`)

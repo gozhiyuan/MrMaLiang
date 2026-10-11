@@ -127,5 +127,81 @@
       "text": "Undergo a separate assessment of argument, claim support and usefulness"
     }
   ],
-  "knownDefects": []
+  "knownDefects": [],
+  "failureRoutes": [
+    {
+      "failure": "Temporary provider failure",
+      "route": "bounded retry with backoff; quota pauses without consuming an attempt",
+      "tests": [
+        "engine:flow-engine.test.ts",
+        "engine:contract-engine-recovery.test.ts",
+        "engine:contract-engine-resume.test.ts",
+        "longwrite:fulltext.test.ts"
+      ]
+    },
+    {
+      "failure": "Malformed model output",
+      "route": "normalize or refuse with validator feedback, bounded correction",
+      "tests": [
+        "longwrite:release-matrix.test.ts",
+        "longwrite:script-failure.test.ts",
+        "longwrite:live-provider-boundary.test.ts",
+        "engine:worker-process-boundary.test.ts"
+      ]
+    },
+    {
+      "failure": "Paper-quality finding",
+      "route": "scoped repair routed by finding, then revalidation",
+      "tests": [
+        "longwrite:recovery-repair.test.ts",
+        "longwrite:gate-routing.test.ts",
+        "longwrite:claim-binding.test.ts"
+      ]
+    },
+    {
+      "failure": "Invalid configuration or stale checkpoint",
+      "route": "stop before work, naming the drift",
+      "tests": [
+        "longwrite:execution-consistency.test.ts",
+        "longwrite:paper-brief.test.ts",
+        "engine:contract-engine-recovery.test.ts",
+        "engine:recovery-plan.test.ts"
+      ]
+    },
+    {
+      "failure": "Uncertain external dispatch",
+      "route": "reconcile before repeating; finish committed attempts without rerunning",
+      "tests": [
+        "engine:lifecycle-kill-matrix.test.ts",
+        "engine:orphan-recovery-kill.test.ts",
+        "engine:attempt-reconciliation.test.ts",
+        "engine:remote-reconciliation.test.ts",
+        "longwrite:fulltext-item-restart.test.ts"
+      ]
+    },
+    {
+      "failure": "Missing or stale approval",
+      "route": "wait; refuse to proceed on an edited approved artifact and name the reopen",
+      "tests": [
+        "engine:flow-human-review.test.ts",
+        "engine:approval-revision-binding.test.ts"
+      ]
+    },
+    {
+      "failure": "Exhausted budget or ineffective repair",
+      "route": "preserve work and stop with an actionable reason",
+      "tests": [
+        "engine:usage-accounting.test.ts",
+        "engine:contract-engine-standard.test.ts",
+        "longwrite:recovery-repair.test.ts"
+      ]
+    },
+    {
+      "failure": "Worker timeout or operator cancellation",
+      "route": "kill the worker group, record unknown usage, keep the unit runnable",
+      "tests": [
+        "engine:worker-process-boundary.test.ts"
+      ]
+    }
+  ]
 }

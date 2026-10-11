@@ -33,16 +33,16 @@ const scenarios = [
   { id: "configuration", repo: "longwrite", level: "boundary", path: "public", requirements: ["P4"],
     label: "configuration: quick/standard/thorough, stale generation, invalid ceilings", files: [
       "brief-fidelity.test.ts", "derived-defaults.test.ts", "paper-brief.test.ts", "sync-and-metrics.test.ts",
-      "paper-policy-acceptance.test.ts",
+      "paper-policy-acceptance.test.ts", "execution-consistency.test.ts",
     ] },
   { id: "module-catalog", repo: "longwrite", level: "boundary", path: "public", requirements: [],
-    label: "module catalog: declared subcommands match what the compilers emit", files: [
-      "modules.test.ts",
+    label: "compiled contracts: module catalog, operation effect envelopes, frozen IR goldens", files: [
+      "modules.test.ts", "operation-contracts.test.ts", "compiled-golden.test.ts",
     ] },
   { id: "evidence", repo: "longwrite", level: "boundary", path: "public", requirements: ["P1", "P2"],
     label: "evidence: reservations, rotation, rejected revisions, policy changes, legacy history", files: [
       "release-matrix.test.ts", "evidence-trust.test.ts", "evidence-certification.test.ts", "normalization-commit.test.ts",
-      "selector-reservation.test.ts", "reservation-capacity.test.ts",
+      "selector-reservation.test.ts", "reservation-capacity.test.ts", "claim-binding.test.ts",
     ] },
   { id: "source-acquisition", repo: "longwrite", level: "boundary", path: "public", requirements: ["E1", "E4", "P2"],
     label: "source acquisition: committed selection, per-source receipts, drift and stale-receipt refusal", files: [
@@ -96,6 +96,10 @@ const scenarios = [
   { id: "engine-accounting", repo: "engine", level: "boundary", path: "public", requirements: ["E5", "E6", "E7"],
     label: "engine: unknown usage, attempt counts and operator reconciliation across restart and retry", files: [
       "usage-accounting.test.ts", "attempt-reconciliation.test.ts",
+    ] },
+  { id: "engine-failure-routes", repo: "engine", level: "production", path: "public", requirements: ["E2", "E5", "E6", "E7"],
+    label: "engine: rate-limit backoff, ineffective strategy, approval binding, worker process boundary", files: [
+      "flow-engine.test.ts", "contract-engine-standard.test.ts", "approval-revision-binding.test.ts", "worker-process-boundary.test.ts",
     ] },
   { id: "engine-failure", repo: "engine", level: "boundary", path: "public", requirements: ["E7"],
     label: "engine: failure protocol classification", files: [
@@ -273,6 +277,17 @@ function runScenario(s, reportDir) {
     outcome, exitCode, durationMs: Date.now() - started, notExecuted, ...summary };
 }
 
+/** A failure route is evidenced only when every test it names ran and passed. */
+function failureRouteStatus(scope, results) {
+  return (scope.failureRoutes ?? []).map(route => {
+    const missing = route.tests.filter(ref => {
+      const [repo, file] = ref.split(":");
+      return !results.some(r => r.repo === repo && r.path === "public" && r.outcome === "passed" && r.files.includes(file) && !r.notExecuted.includes(file));
+    });
+    return { ...route, status: missing.length ? "not-evidenced" : "evidenced", missing };
+  });
+}
+
 /** Only fully passing public-path scenarios are evidence for a requirement. */
 function requirementStatus(scope, results) {
   return scope.requirements.map(req => {
@@ -351,11 +366,12 @@ try {
     selection: { engineOnly: options.engineOnly, scenarios: selected.map(s => s.id), complete: selected.length === scenarios.length },
     valid: invalidation === null,
     invalidation,
-    verdict: invalidation ? "invalid" : failed.length ? "failed" : (scope.knownDefects ?? []).length ? "blocked-by-known-defects" : selected.length === scenarios.length ? "passed" : "passed-partial-selection",
+    verdict: invalidation ? "invalid" : failed.length ? "failed" : (scope.knownDefects ?? []).length ? "blocked-by-known-defects" : failureRouteStatus(scope, results).some(r => r.status !== "evidenced") && selected.length === scenarios.length ? "failed" : selected.length === scenarios.length ? "passed" : "passed-partial-selection",
     exclusions: scope.exclusions,
     knownDefects: scope.knownDefects ?? [],
     frozen: scope.frozen,
     requirements: requirementStatus(scope, results),
+    failureRoutes: failureRouteStatus(scope, results),
     scenarios: results,
   };
   const ledgerPath = path.join(options.ledgerDir, `${candidate.id}-${startedAt.replace(/[:.]/g, "-")}.json`);
@@ -374,6 +390,8 @@ try {
   for (const req of ledger.requirements) process.stdout.write(`  ${req.status.padEnd(20)} ${req.id} ${req.text}\n`);
   if (invalidation) process.stdout.write(`\nINVALID: ${invalidation.changed.join(" and ")} changed after scenario ${invalidation.afterScenario}.\n`);
   process.stdout.write(`\nVerdict: ${ledger.verdict}. Ledger: ${path.relative(process.cwd(), ledgerPath)}\n`);
+  process.stdout.write("Failure routes:\n");
+  for (const route of ledger.failureRoutes) process.stdout.write(`  ${route.status.padEnd(20)} ${route.failure}${route.missing.length ? ` (missing: ${route.missing.join(", ")})` : ""}\n`);
   for (const d of ledger.knownDefects) process.stdout.write(`Known defect ${d.id} (${d.requirements.join(", ")}): ${d.summary}\n`);
   exitCode = ledger.verdict === "passed" || ledger.verdict === "passed-partial-selection" ? 0 : 1;
 } finally {

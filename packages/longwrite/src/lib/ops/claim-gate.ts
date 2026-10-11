@@ -1,3 +1,4 @@
+import { writeClaimJudgmentBinding } from "./claim-binding.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -135,6 +136,13 @@ export async function repairClaimJudgments(workspaceDir: string): Promise<ClaimJ
 }
 
 export async function scoreClaimGate(workspaceDir: string): Promise<ClaimGateResult> {
+  const result = await scoreClaimJudgments(workspaceDir);
+  // The rate is only meaningful for the revision it was judged against.
+  await writeClaimJudgmentBinding(workspaceDir);
+  return result;
+}
+
+async function scoreClaimJudgments(workspaceDir: string): Promise<ClaimGateResult> {
   const raw = await fs.readFile(path.join(workspaceDir, CLAIM_JUDGMENTS_PATH), "utf-8");
   const lines = raw.split("\n").filter((l) => l.trim().length > 0);
   const findings: string[] = [];

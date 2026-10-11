@@ -1,3 +1,4 @@
+import { CLAIM_BINDING_PATH, CLAIM_JUDGED_INPUTS } from "../lib/ops/claim-binding.js";
 /**
  * What each deterministic operation actually reads and writes.
  *
@@ -84,6 +85,17 @@ function merge(...contracts: OperationContract[]): OperationContract {
 }
 
 export const OPERATION_CONTRACTS: Readonly<Record<string, OperationContract>> = {
+  // ---- claim support ---------------------------------------------------
+  // Scoring stamps which manuscript and evidence revision was judged; the
+  // dispatch metric re-judges when that revision is no longer current.
+  "review claims": {
+    reads: ["reviews/claim-judgments.jsonl", ...CLAIM_JUDGED_INPUTS],
+    owns: [CLAIM_BINDING_PATH],
+  },
+  "research dispatch-metrics": {
+    reads: ["reports/action-dispatch-research.json", "reviews/revision-action-plan.json",
+      "reviews/claim-judgments.jsonl", CLAIM_BINDING_PATH, ...CLAIM_JUDGED_INPUTS],
+  },
   // ---- retrieval -------------------------------------------------------
   "research assess": {
     // Coverage supersedes the provisional citation plan once allocation has
@@ -407,7 +419,6 @@ export const OPERATIONS_WITHOUT_EXTRA_EFFECTS: readonly string[] = [
   "research cited-source-upgrade-packet",
   "research classify",
   "research comparison-registry",
-  "research dispatch-metrics",
   "research enrich",
   "research final-release-baseline",
   "research gate-reachability",
@@ -420,7 +431,6 @@ export const OPERATIONS_WITHOUT_EXTRA_EFFECTS: readonly string[] = [
   "research snowball",
   "research venue-upgrade",
   "review assess-disagreement",
-  "review claims",
   "review diagnose-objective",
   "review outline-approval",
   "review repair-artifact-plan",
@@ -477,7 +487,6 @@ export const TRANSITIVE_OPERATION_AUDIT: Readonly<Record<string, TransitiveOpera
   "research cited-source-upgrade-packet": { implementation: "commands/research.ts#runResearchCitedSourceUpgradePacket", reads: ["sources/classified_sources.jsonl", "chapters/*.md"], writes: ["reviews/cited-source-upgrade-packet.json"] },
   "research classify": { implementation: "commands/research.ts#runResearchClassify", reads: ["sources/scored_sources.jsonl"], writes: ["sources/classified_sources.jsonl", "sources/bibliography.bib"] },
   "research comparison-registry": { implementation: "commands/research.ts#runResearchComparisonRegistry", reads: ["evidence/validated-source-evidence.json"], writes: ["evidence/comparison-dimensions.json"] },
-  "research dispatch-metrics": { implementation: "commands/research.ts#runResearchDispatchMetrics", reads: ["reports/action-dispatch-research.json", "reports/metrics.json"], writes: ["reports/metrics.json"] },
   "research enrich": { implementation: "commands/research.ts#runResearchEnrich", reads: ["sources/deduped_sources.jsonl"], writes: ["sources/metadata-upgrades.jsonl", "reports/metadata-enrichment.md"] },
   "research final-release-baseline": { implementation: "commands/research.ts#runResearchFinalReleaseBaseline", reads: ["reports/evidence-audit.json", "reports/release-gates.json"], writes: ["reports/final-release-baseline.json"] },
   "research gate-reachability": { implementation: "commands/research.ts#runResearchGateReachability", reads: ["sources/classified_sources.jsonl", "outline.json"], writes: ["reports/gate-reachability.json", "reports/gate-reachability.md"] },
@@ -490,7 +499,6 @@ export const TRANSITIVE_OPERATION_AUDIT: Readonly<Record<string, TransitiveOpera
   "research snowball": { implementation: "commands/research.ts#runResearchSnowball", reads: ["sources/deduped_sources.jsonl"], writes: ["sources/snowball_results.jsonl", "reports/snowball.md"] },
   "research venue-upgrade": { implementation: "commands/research.ts#runResearchVenueUpgrade", reads: ["sources/deduped_sources.jsonl"], writes: ["sources/venue-upgrades.jsonl", "reports/venue-upgrade.md"] },
   "review assess-disagreement": { implementation: "lib/ops/adjudication.ts#assessReviewDisagreement", reads: ["reviews/scorecard.json", "reports/metrics.json"], writes: ["reports/review-disagreement.json"] },
-  "review claims": { implementation: "lib/ops/claim-gate.ts#scoreClaimGate", reads: ["reviews/claim-judgments.jsonl", "reports/metrics.json"], writes: ["reports/claim-gate.md"] },
   "review diagnose-objective": { implementation: "commands/research.ts#runReviewDiagnoseObjective", reads: ["repair/**", ".malaclaw/flow/engine-snapshot/observations.json"], writes: ["repair/diagnosis-packet.json"] },
   "review outline-approval": { implementation: "lib/ops/outline-review.ts#writeOutlineApprovalBrief", reads: ["outline.json", "reports/outline-readiness.md"], writes: ["reports/outline-approval.md"] },
   "review repair-artifact-plan": { implementation: "lib/ops/artifact-plan.ts#repairAgenticArtifactPlan", reads: ["outline.json", "evidence/coverage.json"], writes: ["reviews/artifact-plan.json", "reports/artifact-plan-repair.md"] },
