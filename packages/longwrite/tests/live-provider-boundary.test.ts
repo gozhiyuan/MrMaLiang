@@ -1,3 +1,7 @@
+import { parse } from "yaml";
+import { workflowShapeDigest } from "../src/lib/qualification/workflow-shape.js";
+// @ts-expect-error -- plain ESM qualification script shared with the ledger.
+import * as candidate from "../../../scripts/candidate-workflow.mjs";
 import { afterAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
@@ -104,9 +108,17 @@ describe("offline live-provider boundary", () => {
     // exercises a real pause/resume checkpoint instead of silently choosing
     // the scaffold's automatic approval default.
     const briefPath = path.join(workspace, "writing", "project-brief.yaml");
+    // The general-paper run IS the qualified candidate: its brief, with only
+    // this paper's topic, scope and length. Qualification records the same
+    // workflow, so the shape asserted below is the one that executes.
+    if (profile === "general_paper") candidate.applyCandidateBrief(workspace);
     const brief = await fs.readFile(briefPath, "utf-8");
     await fs.writeFile(briefPath, brief.replace("outline_approval: auto", "outline_approval: human"), "utf-8");
     command(["writing", "sync", workspace]);
+    if (profile === "general_paper") {
+      const compiled = parse(await fs.readFile(path.join(workspace, "writing", "malaclaw.yaml"), "utf-8"));
+      expect(workflowShapeDigest(compiled)).toBe(candidate.candidateWorkflow().digest);
+    }
     // Keep the deterministic landmark in the same live-shaped corpus.  This
     // exercises landmark coverage as a real release condition rather than
     // letting the scaffold name a source that the fake providers cannot have.

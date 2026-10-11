@@ -13,37 +13,9 @@
   },
   "profile": {
     "template": "paper.survey",
-    "mode": "auto_research_agentic",
+    "brief": "qualification/candidate-brief.yaml",
     "runtime": "codex",
-    "note": "Mirrors the last operator-approved live scope (rag-evaluation-canary-20261009). The ledger compiles these options with the candidate's built compiler and records the digest of the emitted IR.",
-    "compile": {
-      "projectId": "qualification-survey",
-      "projectName": "Qualification Survey",
-      "topic": "Qualification topic",
-      "researchProvider": "multi",
-      "runLimits": {
-        "max_recorded_tokens": 1000000,
-        "max_unit_minutes": 20,
-        "max_active_run_minutes": 120,
-        "on_limit": "pause"
-      },
-      "researchPolicy": {
-        "workflowProfile": "deep",
-        "paperProfile": "general_paper",
-        "targetCandidates": 90,
-        "queryBudget": 20,
-        "taxonomy": [],
-        "maxLandmarkCandidates": 12,
-        "fulltextMaxSources": 30,
-        "allowPdfDownload": true,
-        "semanticScreenEnabled": true,
-        "outlineReviewEnabled": true,
-        "outlineReviewMaxRounds": 2,
-        "outlineApprovalMode": "human",
-        "verificationMaxSources": 24,
-        "writingStrategy": "llm_sections"
-      }
-    }
+    "note": "The candidate is defined by its brief. Qualification syncs it through the public `writing sync` to obtain the workflow identity, and the complete offline general_paper fixture executes the same brief and asserts that identity."
   },
   "exclusions": [
     "Empirical experiments, novels, technical books and other templates or profiles",
@@ -203,5 +175,13 @@
         "engine:worker-process-boundary.test.ts"
       ]
     }
-  ]
+  ],
+  "approvedCeilings": {
+    "maxLoopRounds": 2,
+    "runLimits": {
+      "max_recorded_tokens": 1000000,
+      "max_unit_minutes": 20,
+      "max_active_run_minutes": 120
+    }
+  }
 }

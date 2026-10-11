@@ -1,0 +1,35 @@
+# The qualified candidate's paper brief. Qualification syncs exactly this brief
+# through the public `writing sync` to obtain the candidate workflow, and the
+# complete offline paper fixture executes it. Only per-paper fields — topic,
+# project id, scope and length — are supplied by each workspace.
+version: 1
+kind: survey
+paper_profile: general_paper
+provider: multi
+effort: standard
+budget:
+  max_recorded_tokens: 1000000
+  max_unit_minutes: 20
+  max_active_run_minutes: 120
+review:
+  outline_approval: human
+  cadence: manual
+evidence_domain: generic
+advanced:
+  research:
+    workflow_profile: deep
+    target_candidates: 90
+    query_budget: 20
+    writing_strategy: llm_sections
+    fulltext:
+      max_core_sources: 30
+      allow_pdf_download: true
+    semantic_screen:
+      enabled: true
+    outline_review:
+      enabled: true
+      max_rounds: 2
+    quality_control:
+      max_improvement_rounds: 2
+    verification:
+      max_sources: 24

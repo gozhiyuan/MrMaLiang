@@ -41,32 +41,26 @@ fingerprint) · **H** writing heuristic. "Blocks" is for the audited profile.
 | `publication_*`, `latex_*`, `manuscript_build`, `figure_*` | I / R | yes | Build and provenance are integrity; page limits and required sections are configured. |
 | `citation_verification` (aggregate) | I | diagnosis only | Asks for diagnosis when every component passes but the aggregate fails. |
 
-## Fixed in this slice
+## Resolved since the audit
 
-`claim_support` trusted `claim_support_rate` from `reports/metrics.json`
-without knowing which manuscript or evidence it described. An evidence refresh
-in the quality loop skips the claim judge unless sections are revised, so a
-rate judged against the previous revision could release the new paper. Scored
-judgments now carry `reviews/claim-judgments.binding.json` (digest of
-`chapters/*.md`, `evidence/citation-ledger.jsonl`, `reports/evidence-audit.md`
-and the judgments). Release refuses a stale, altered or unbound binding, and the
-quality loop re-judges claims whenever it is stale (`claim-binding.test.ts`).
+Claim acceptance (`claim_support`) now rests on judgments, not on a number:
 
-## Decisions required
+- The judge's accepted task binds its judgments to every input it was given
+  (`reviews/claim-judgments.binding.json`, written by `review bind-claims`).
+  The scorer verifies that binding and withholds the rate when it is stale.
+- Release derives support from validated judgments: each must name a chapter
+  that cites its source, every sample needs two agreeing reviewers, and every
+  citing chapter must be sampled.
+- Claims are judged in the normal pipeline before the release assessment, and
+  a post-repair measurement refreshes ledger, audit and judgments in order.
 
-- **D1 `review_target`.** A model reviewer's composite score gates release at a
-  fixed 8.0 for every profile. It is not configurable and not in the policy
-  fingerprint, so it is a heuristic acting as an integrity gate. Options: make
-  it an explicit configured requirement recorded in the policy, or make it
-  advisory for `general_paper` while keeping claim support and citation
-  integrity blocking.
-- **D2 `claim_support` threshold.** Claim support is integrity, but its 0.9
-  threshold is a constant outside the policy fingerprint. Recording it in the
-  policy would make a deliberate change visible in qualification ledgers.
-- **D3 absent judgments.** `claim_support` and `review_target` pass as
-  "skipped" when their artifacts do not exist. The claim judge runs only in a
-  quality round that plans a section revision, or once judgments exist and the
-  evidence or manuscript has changed. A paper whose review never plans a
-  revision is therefore released without any claim-support check. Options: require one claim-judging pass before release (cost: one
-  model pass), or report its absence prominently in the release and run
-  evaluation as unverified claim support.
+The audit's decisions are now explicit, fingerprinted policy in
+`research.release_gates`, with defaults equal to the previous behaviour:
+
+- **D1** `min_review_score` (default 8) — used by release and repair criteria.
+- **D2** `min_claim_support_rate` (default 0.9) — likewise.
+- **D3** `claim_review` (`required` by default): absent required review blocks
+  release; when `optional`, release reports claim support as UNVERIFIED.
+
+Whether the review score should remain a blocking gate for `general_paper` is
+still a policy choice; it is now a visible, configurable one.

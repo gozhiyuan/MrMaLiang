@@ -69,7 +69,7 @@ const scenarios = [
       "publication.test.ts", "latex.test.ts", "latex-compile.test.ts", "visual-review.test.ts", "run-evaluation.test.ts",
     ] },
   { id: "paper-complete", repo: "longwrite", level: "paper", path: "public", requirements: ["E8", "P1", "P3", "P4", "P5"],
-    label: "complete offline non-seed paper: research to clean-directory package with repair", files: [
+    label: "complete offline non-seed papers, including the exact candidate brief: research to clean-directory package with repair", files: [
       "live-provider-boundary.test.ts",
     ] },
   { id: "engine-recovery", repo: "engine", level: "production", path: "public", requirements: ["E1", "E3", "E4", "E5", "E6", "E7"],
@@ -218,30 +218,20 @@ function canonical(value) {
   return value;
 }
 
-/** Same normalisation as the compiled goldens, so the digest is machine-independent. */
-function normalize(value) {
-  if (Array.isArray(value)) return value.map(normalize);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, normalize(v)]));
-  if (typeof value !== "string") return value;
-  if (value === process.execPath) return "<node>";
-  return value
-    .replace(/^.*[/\\]packages[/\\]longwrite[/\\]dist[/\\]cli\.js$/, "<longwrite-cli>")
-    .replace(/^.*[/\\]packages[/\\]longexperiment[/\\]dist[/\\]cli\.js$/, "<longexperiment-cli>");
-}
-
 async function workflowIdentity(scope) {
-  const dist = path.join(root, "packages", "longwrite", "dist", "lib");
-  const { compileModeToManifest } = await import(pathToFileURL(path.join(dist, "compiler.js")).href);
-  const { loadMode } = await import(pathToFileURL(path.join(dist, "modes.js")).href);
-  const manifest = canonical(normalize(compileModeToManifest(await loadMode(scope.profile.mode), scope.profile.compile)));
-  const stages = manifest.workflow?.stages ?? [];
-  return {
-    template: scope.profile.template,
-    mode: scope.profile.mode,
-    runtime: scope.profile.runtime,
-    digest: crypto.createHash("sha256").update(JSON.stringify(manifest)).digest("hex"),
-    stageCount: stages.length,
-  };
+  // The workflow a user gets from the candidate brief through the public
+  // sync — the same one the complete offline paper fixture executes.
+  const { candidateWorkflow } = await import(pathToFileURL(path.join(root, "scripts", "candidate-workflow.mjs")).href);
+  const workflow = candidateWorkflow();
+  const ceilings = scope.approvedCeilings ?? {};
+  const exceeded = [
+    ...workflow.bounds.loops.filter(loop => loop.max_rounds > (ceilings.maxLoopRounds ?? Infinity))
+      .map(loop => `${loop.id} allows ${loop.max_rounds} rounds (ceiling ${ceilings.maxLoopRounds})`),
+    ...Object.entries(ceilings.runLimits ?? {}).filter(([key, max]) => !(Number(workflow.bounds.run_limits[key]) <= max))
+      .map(([key, max]) => `run_limits.${key} is ${workflow.bounds.run_limits[key] ?? "unset"} (ceiling ${max})`),
+  ];
+  return { template: scope.profile.template, brief: scope.profile.brief, runtime: scope.profile.runtime,
+    digest: workflow.digest, stageCount: workflow.stageCount, bounds: workflow.bounds, ceilingViolations: exceeded };
 }
 
 function summarizeReport(reportPath) {
@@ -366,7 +356,11 @@ try {
     selection: { engineOnly: options.engineOnly, scenarios: selected.map(s => s.id), complete: selected.length === scenarios.length },
     valid: invalidation === null,
     invalidation,
-    verdict: invalidation ? "invalid" : failed.length ? "failed" : (scope.knownDefects ?? []).length ? "blocked-by-known-defects" : failureRouteStatus(scope, results).some(r => r.status !== "evidenced") && selected.length === scenarios.length ? "failed" : selected.length === scenarios.length ? "passed" : "passed-partial-selection",
+    verdict: invalidation ? "invalid" : failed.length ? "failed" :
+      candidate.workflow?.ceilingViolations?.length ? "failed" :
+      // A complete qualification must evidence every declared requirement; a
+      // gap is not a pass merely because nothing mapped to it failed.
+      selected.length === scenarios.length && requirementStatus(scope, results).some(r => r.status !== "evidenced") ? "failed" : (scope.knownDefects ?? []).length ? "blocked-by-known-defects" : failureRouteStatus(scope, results).some(r => r.status !== "evidenced") && selected.length === scenarios.length ? "failed" : selected.length === scenarios.length ? "passed" : "passed-partial-selection",
     exclusions: scope.exclusions,
     knownDefects: scope.knownDefects ?? [],
     frozen: scope.frozen,
@@ -383,6 +377,7 @@ try {
     process.stdout.write(`${name}: ${src.head.slice(0, 12)}${src.clean ? "" : ` + ${src.dirtyPaths.length} uncommitted path(s)`} content ${src.contentDigest.slice(0, 12)}\n`);
   }
   process.stdout.write(`malaclaw runtime ${candidate.builds.malaclaw.runtimeDigest.slice(0, 12)}${candidate.workflow ? `; workflow ${candidate.workflow.digest.slice(0, 12)} (${candidate.workflow.stageCount} stages)` : ""}\n`);
+  for (const violation of candidate.workflow?.ceilingViolations ?? []) process.stdout.write(`CEILING EXCEEDED: ${violation}\n`);
   for (const r of results) {
     process.stdout.write(`  ${r.outcome.padEnd(18)} ${r.id} [${r.path}/${r.level}] ${r.passed} passed, ${r.skipped} skipped, ${r.failed} failed${r.notExecuted.length ? `; not executed: ${r.notExecuted.join(", ")}` : ""}\n`);
   }
