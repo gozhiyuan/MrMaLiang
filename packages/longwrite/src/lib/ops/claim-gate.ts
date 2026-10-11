@@ -1,4 +1,4 @@
-import { claimJudgmentBinding } from "./claim-binding.js";
+import { assessClaimJudgments, claimJudgmentBinding } from "./claim-binding.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -187,10 +187,14 @@ async function scoreClaimJudgments(workspaceDir: string): Promise<ClaimGateResul
     .filter((rows) => new Set(rows.map((row) => row.verdict)).size > 1)
     .length;
 
-  const entailed = judgments.filter((j) => j.verdict === "entailed").length;
-  const partial = judgments.filter((j) => j.verdict === "partial").length;
-  const unsupported = judgments.length - entailed - partial;
-  const supportRate = Number(((entailed + 0.5 * partial) / judgments.length).toFixed(3));
+  // The same assessment release applies: unique samples, each validated
+  // against the manuscript and evidence. Counting rows let duplicates inflate
+  // support and let unrelated judgments count at all.
+  const assessed = await assessClaimJudgments(workspaceDir);
+  const { entailed, partial, unsupported } = assessed;
+  const supportRate = assessed.rate;
+  // One list of problems, the assessment's, which also reports malformed rows.
+  findings.splice(0, findings.length, ...assessed.problems);
 
   const metricsPath = path.join(workspaceDir, "reports", "metrics.json");
   let metrics: Record<string, unknown> = {};
@@ -211,12 +215,12 @@ async function scoreClaimJudgments(workspaceDir: string): Promise<ClaimGateResul
   await fs.writeFile(path.join(workspaceDir, "reports", "claim-gate.md"), [
     "# Claim Support Gate",
     "",
-    `Judged ${judgments.length} claims: ${entailed} entailed, ${partial} partial, ${unsupported} unsupported.`,
+    `Judged ${assessed.samples} unique samples (${judgments.length} rows): ${entailed} entailed, ${partial} partial, ${unsupported} unsupported.`,
     `Samples: ${grouped.size}; double-reviewed: ${doubleReviewed}; disagreements: ${disagreements}.`,
     `Official claim_support_rate: ${supportRate} (computed by the deterministic scorer, not the judge).`,
     "",
     ...(unsupportedList.length > 0 ? ["## Unsupported claims (fix or re-cite)", "", ...unsupportedList, ""] : []),
-    ...(findings.length > 0 ? ["## Malformed judgment lines", "", ...findings.map((f) => `- ${f}`), ""] : []),
+    ...(findings.length > 0 ? ["## Judgments release will not accept", "", ...findings.map((f) => `- ${f}`), ""] : []),
   ].join("\n"), "utf-8");
 
   return { judged: judgments.length, entailed, partial, unsupported, supportRate, doubleReviewed, disagreements, findings };

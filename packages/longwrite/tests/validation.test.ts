@@ -31,10 +31,12 @@ afterEach(async () => {
 
 /** Claim review is required for release: a double-reviewed sample of the
  * chapter's cited claim, bound as the judge's accepted task binds it. */
-async function withBoundClaimReview(ws: string): Promise<string> {
+async function withBoundClaimReview(ws: string, claim = "Grounded research agents cite source records"): Promise<string> {
   const judged = (reviewer: string) => JSON.stringify({ sample_id: "claim-001", reviewer_id: reviewer,
-    source_id: "source-1", chapter: "chapters/section-1.md", claim: "Grounded research agents cite source records.", verdict: "entailed" });
+    source_id: "source-1", chapter: "chapters/section-1.md", claim, evidence_ref: "source-1:p1", verdict: "entailed" });
   await fs.mkdir(path.join(ws, "reviews"), { recursive: true });
+  await fs.mkdir(path.join(ws, "evidence"), { recursive: true });
+  await fs.writeFile(path.join(ws, "evidence", "citation-ledger.jsonl"), `${JSON.stringify({ source_id: "source-1" })}\n${JSON.stringify({ source_id: "source-2" })}\n`);
   await fs.writeFile(path.join(ws, "reviews", "claim-judgments.jsonl"), `${judged("reviewer_a")}\n${judged("reviewer_b")}\n`);
   await writeClaimJudgmentBinding(ws);
   return ws;
@@ -142,7 +144,7 @@ describe("research workspace validation", () => {
   it("accepts evidence-chunk citation locators as citations to their base source", async () => {
     const files = validFiles();
     files["chapters/section-1.md"] = "# Background\n\nGrounded claim [source:source-1:p12] and supporting context [source:source-2].\n";
-    const ws = await withBoundClaimReview(await makeWorkspace(files));
+    const ws = await withBoundClaimReview(await makeWorkspace(files), "Grounded claim and supporting context");
     const report = await validateResearchWorkspace(ws);
     expect(report.pass).toBe(true);
   });

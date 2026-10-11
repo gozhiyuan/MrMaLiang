@@ -88,22 +88,37 @@ const Judgment = z.object({
   source_id: z.string().min(1),
   chapter: z.string().min(1),
   claim: z.string().min(1),
+  evidence_ref: z.string().min(1).optional(),
   verdict: z.enum(["entailed", "partial", "unsupported"]),
 }).passthrough();
+type Judgment = z.infer<typeof Judgment>;
 
 export type ClaimJudgmentAssessment = {
   /** Problems that make the judgments unusable as evidence of support. */
   problems: string[];
+  /** Judgment rows that parsed. */
   judged: number;
+  /** Distinct samples, each counted once whatever its row count. */
+  samples: number;
+  entailed: number;
+  partial: number;
+  unsupported: number;
+  /** Mean over unique samples. */
   rate: number;
 };
 
-/** Validate judgments against the manuscript and the reviewer policy, and
- * derive the support rate from those that survive. */
+const MARKER = /\[source:([^:\]\s]+)(?::[^\]]*)?\]/g;
+/** Text as a reader sees it: citation markers removed, whitespace collapsed. */
+const plain = (text: string) => text.replace(MARKER, " ").replace(/\s+/g, " ").replace(/\s+([.,;:!?])/g, "$1").trim();
+const VERDICT_SCORE: Record<Judgment["verdict"], number> = { entailed: 1, partial: 0.5, unsupported: 0 };
+
+/** Validate judgments against the manuscript, the evidence and the reviewer
+ * policy, and derive support from unique samples. Shared by the scorer and by
+ * release, so the two can never disagree about what a judgment is worth. */
 export async function assessClaimJudgments(root: string): Promise<ClaimJudgmentAssessment> {
   const raw = await fs.readFile(path.join(root, CLAIM_JUDGMENTS_PATH), "utf-8");
   const problems: string[] = [];
-  const valid: z.infer<typeof Judgment>[] = [];
+  const valid: Judgment[] = [];
   raw.split("\n").forEach((line, index) => {
     if (!line.trim()) return;
     let value: unknown;
@@ -115,6 +130,10 @@ export async function assessClaimJudgments(root: string): Promise<ClaimJudgmentA
   for (const name of await fs.readdir(path.join(root, "chapters")).catch(() => [] as string[])) {
     if (name.endsWith(".md")) chapters.set(`chapters/${name}`, await fs.readFile(path.join(root, "chapters", name), "utf-8"));
   }
+  const ledgerSources = new Set((await fs.readFile(path.join(root, "evidence", "citation-ledger.jsonl"), "utf-8").catch(() => ""))
+    .split("\n").filter((line) => line.trim()).flatMap((line) => {
+      try { const id = (JSON.parse(line) as { source_id?: unknown }).source_id; return typeof id === "string" ? [id] : []; } catch { return []; }
+    }));
   // A chapter may be named by its path or by its file id ("introduction" for
   // chapters/introduction.md); anything that resolves to no chapter, or to
   // more than one, names nothing in the manuscript.
@@ -123,35 +142,55 @@ export async function assessClaimJudgments(root: string): Promise<ClaimJudgmentA
     const candidates = [`chapters/${name}`, `chapters/${name}.md`].filter((rel) => chapters.has(rel));
     return candidates.length === 1 ? candidates[0] : undefined;
   };
-  // A judgment is evidence about the manuscript only if it names a chapter
-  // that exists and a source that chapter actually cites.
+
+  // Each judgment must reference exactly what the manuscript and evidence
+  // contain: the claim verbatim in its chapter, the source cited by that claim's
+  // paragraph (an exact marker, so s1 is not s10), backed by the ledger, and
+  // any evidence reference drawn from that source.
   for (const judgment of valid) {
+    const label = judgment.sample_id ?? judgment.claim;
     const chapter = resolve(judgment.chapter);
-    const text = chapter === undefined ? undefined : chapters.get(chapter);
-    if (chapter === undefined || text === undefined) problems.push(`${judgment.sample_id ?? judgment.claim}: ${judgment.chapter} is not a manuscript chapter`);
-    else {
-      judgment.chapter = chapter;
-      if (!text.includes(`[source:${judgment.source_id}`)) problems.push(`${judgment.sample_id ?? judgment.claim}: ${chapter} does not cite ${judgment.source_id}`);
+    if (chapter === undefined) { problems.push(`${label}: ${judgment.chapter} is not a manuscript chapter`); continue; }
+    judgment.chapter = chapter;
+    const claim = plain(judgment.claim);
+    const paragraph = chapters.get(chapter)!.split(/\n\s*\n|\n/).find((block) => claim.split(" ").length >= 3 && plain(block).includes(claim));
+    if (!paragraph) { problems.push(`${label}: "${judgment.claim.slice(0, 80)}" is not a claim ${chapter} makes`); continue; }
+    const cited = new Set([...paragraph.matchAll(MARKER)].map((match) => match[1]));
+    if (!cited.has(judgment.source_id)) problems.push(`${label}: ${chapter} does not cite ${judgment.source_id} for that claim`);
+    if (!ledgerSources.has(judgment.source_id)) problems.push(`${label}: ${judgment.source_id} has no citation-ledger entry`);
+    if (judgment.evidence_ref !== undefined && !judgment.evidence_ref.startsWith(`${judgment.source_id}:`) && judgment.evidence_ref !== judgment.source_id) {
+      problems.push(`${label}: evidence ${judgment.evidence_ref} is not from ${judgment.source_id}`);
     }
   }
-  // The judge is instructed to double-review every sample: two independent
-  // reviewers, with disagreement resolved before release.
-  const samples = new Map<string, z.infer<typeof Judgment>[]>();
+
+  // One sample is one claim. Its rows must agree on what was judged, each
+  // reviewer judges it once, two independent reviewers are required, and their
+  // verdicts must agree before release.
+  const samples = new Map<string, Judgment[]>();
   for (const judgment of valid) {
-    const key = judgment.sample_id ?? `${judgment.chapter}|${judgment.source_id}|${judgment.claim}`;
+    const key = judgment.sample_id ?? `${judgment.chapter}|${judgment.source_id}|${plain(judgment.claim)}`;
     samples.set(key, [...(samples.get(key) ?? []), judgment]);
   }
+  let entailed = 0; let partial = 0; let unsupported = 0; let score = 0;
   for (const [sample, rows] of samples) {
-    if (new Set(rows.map((r) => r.reviewer_id ?? "anonymous")).size < 2) problems.push(`${sample}: needs two independent reviewers`);
+    if (new Set(rows.map((r) => `${r.chapter}|${r.source_id}|${plain(r.claim)}`)).size > 1) problems.push(`${sample}: rows describe different claims under one sample id`);
+    const reviewers = rows.map((r) => r.reviewer_id ?? "anonymous");
+    for (const reviewer of new Set(reviewers)) {
+      if (reviewers.filter((r) => r === reviewer).length > 1) problems.push(`${sample}: ${reviewer} judged it more than once`);
+    }
+    if (new Set(reviewers).size < 2) problems.push(`${sample}: needs two independent reviewers`);
     else if (new Set(rows.map((r) => r.verdict)).size > 1) problems.push(`${sample}: reviewers disagree; resolve before release`);
+    // The sample's score is its reviewers' mean, each reviewer counted once.
+    const byReviewer = new Map(rows.map((r) => [r.reviewer_id ?? "anonymous", VERDICT_SCORE[r.verdict]]));
+    const sampleScore = [...byReviewer.values()].reduce((a, b) => a + b, 0) / byReviewer.size;
+    score += sampleScore;
+    if (sampleScore === 1) entailed += 1; else if (sampleScore === 0) unsupported += 1; else partial += 1;
   }
   // Samples must come from every section that cites evidence.
   const sampled = new Set(valid.map((j) => j.chapter));
   for (const [chapter, text] of chapters) {
     if (/\[source:[^\]]+\]/.test(text) && !sampled.has(chapter)) problems.push(`${chapter} cites evidence but has no sampled claim`);
   }
-  const entailed = valid.filter((j) => j.verdict === "entailed").length;
-  const partial = valid.filter((j) => j.verdict === "partial").length;
-  const rate = valid.length === 0 ? 0 : Number(((entailed + 0.5 * partial) / valid.length).toFixed(3));
-  return { problems, judged: valid.length, rate };
+  const rate = samples.size === 0 ? 0 : Number((score / samples.size).toFixed(3));
+  return { problems, judged: valid.length, samples: samples.size, entailed, partial, unsupported, rate };
 }

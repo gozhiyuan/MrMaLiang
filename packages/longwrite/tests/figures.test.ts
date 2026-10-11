@@ -80,6 +80,7 @@ afterEach(async () => {
 
 let previousEngine: string | undefined;
 let previousMmdc: string | undefined;
+let previousPython: string | undefined;
 beforeAll(() => {
   previousEngine = process.env.LONGWRITE_LATEX_ENGINE;
   process.env.LONGWRITE_LATEX_ENGINE = "none";
@@ -89,12 +90,19 @@ beforeAll(() => {
   // TikZ/SVG contract under test (green in CI, red on a dev laptop).
   previousMmdc = process.env.LONGWRITE_MMDC_BIN;
   process.env.LONGWRITE_MMDC_BIN = path.join(os.tmpdir(), "no-such-mmdc-binary");
+  // The same for Python: each build otherwise launched the machine's real
+  // python3 and matplotlib, about a second per test, which under full-suite
+  // load exceeded the timeout. The Python backend has its own stubbed tests.
+  previousPython = process.env.LONGWRITE_PYTHON_BIN;
+  process.env.LONGWRITE_PYTHON_BIN = path.join(os.tmpdir(), "no-such-python-binary");
 });
 afterAll(() => {
   if (previousEngine === undefined) delete process.env.LONGWRITE_LATEX_ENGINE;
   else process.env.LONGWRITE_LATEX_ENGINE = previousEngine;
   if (previousMmdc === undefined) delete process.env.LONGWRITE_MMDC_BIN;
   else process.env.LONGWRITE_MMDC_BIN = previousMmdc;
+  if (previousPython === undefined) delete process.env.LONGWRITE_PYTHON_BIN;
+  else process.env.LONGWRITE_PYTHON_BIN = previousPython;
 });
 
 describe("research figures and tables", () => {

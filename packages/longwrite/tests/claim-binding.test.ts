@@ -17,20 +17,20 @@ afterEach(async () => { while (dirs.length) await fs.rm(dirs.pop()!, { recursive
 
 const row = (sample: string, reviewer: string, verdict: string, over: Record<string, string> = {}) => JSON.stringify({
   sample_id: sample, reviewer_id: reviewer, source_id: "s1", chapter: "chapters/section-a.md",
-  claim: "Retrieval quality bounds answer faithfulness.", verdict, ...over });
+  claim: "Retrieval quality bounds answer faithfulness.", evidence_ref: "s1:p1", verdict, ...over });
 const agreed = (sample: string, verdict: string, over: Record<string, string> = {}) =>
   [row(sample, "reviewer_a", verdict, over), row(sample, "reviewer_b", verdict, over)];
 
 async function workspace(judgments: string[] = [
   ...agreed("claim-001", "entailed"),
-  ...agreed("claim-002", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics." }),
+  ...agreed("claim-002", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics.", evidence_ref: "s2:p4" }),
 ]): Promise<string> {
   const ws = await fs.mkdtemp(path.join(os.tmpdir(), "claim-binding-"));
   dirs.push(ws);
   for (const dir of ["chapters", "evidence", "reports", "reviews"]) await fs.mkdir(path.join(ws, dir), { recursive: true });
   await fs.writeFile(path.join(ws, "chapters", "section-a.md"), "# A\n\nRetrieval quality bounds answer faithfulness [source:s1:p1].\n");
   await fs.writeFile(path.join(ws, "chapters", "section-b.md"), "# B\n\nUtility needs task metrics [source:s2:p4].\n");
-  await fs.writeFile(path.join(ws, "evidence", "citation-ledger.jsonl"), `${JSON.stringify({ source_id: "s1" })}\n`);
+  await fs.writeFile(path.join(ws, "evidence", "citation-ledger.jsonl"), `${JSON.stringify({ source_id: "s1" })}\n${JSON.stringify({ source_id: "s2" })}\n`);
   await fs.writeFile(path.join(ws, "evidence", "section-a.json"), JSON.stringify({ packets: [{ source_id: "s1", excerpt: "p1" }] }));
   await fs.writeFile(path.join(ws, "reports", "evidence-audit.md"), "# Evidence Audit\n\nStatus: pass\n");
   await fs.writeFile(path.join(ws, "reports", "metrics.json"), "{}");
@@ -80,7 +80,7 @@ it.each([
 
 it("derives the release score from the judgments, not from an editable metric", async () => {
   const ws = await workspace([...agreed("claim-001", "unsupported"),
-    ...agreed("claim-002", "unsupported", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics." })]);
+    ...agreed("claim-002", "unsupported", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics.", evidence_ref: "s2:p4" })]);
   await acceptJudgeTask(ws);
   await scoreClaimGate(ws);
   await fs.writeFile(path.join(ws, "reports", "metrics.json"), JSON.stringify({ claim_support_rate: 1 }));
@@ -99,19 +99,19 @@ it("refuses a judgment that does not describe a claim the manuscript makes", asy
 
 it("refuses a judgment whose source the chapter never cites", async () => {
   const ws = await workspace([...agreed("claim-001", "entailed", { source_id: "s2" }),
-    ...agreed("claim-002", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics." })]);
+    ...agreed("claim-002", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics.", evidence_ref: "s2:p4" })]);
   await acceptJudgeTask(ws);
   expect(JSON.stringify(await checkClaimSupport(ws, { required: true, minRate: 0.9 }))).toMatch(/does not cite s2/);
 });
 
 it("enforces two independent reviewers per sample and resolved disagreement", async () => {
   const single = await workspace([row("claim-001", "reviewer_a", "entailed"),
-    ...agreed("claim-002", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics." })]);
+    ...agreed("claim-002", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics.", evidence_ref: "s2:p4" })]);
   await acceptJudgeTask(single);
   expect(JSON.stringify(await checkClaimSupport(single, { required: true, minRate: 0.9 }))).toMatch(/claim-001.*two independent reviewers/);
 
   const disputed = await workspace([row("claim-001", "reviewer_a", "entailed"), row("claim-001", "reviewer_b", "unsupported"),
-    ...agreed("claim-002", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics." })]);
+    ...agreed("claim-002", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics.", evidence_ref: "s2:p4" })]);
   await acceptJudgeTask(disputed);
   expect(JSON.stringify(await checkClaimSupport(disputed, { required: true, minRate: 0.9 }))).toMatch(/claim-001.*disagree/);
 });
@@ -159,7 +159,47 @@ it("asks the quality loop to judge claims when none exist or the evidence change
 
 it("resolves a chapter named by its file id, and still refuses one that names nothing", async () => {
   const ws = await workspace([...agreed("claim-001", "entailed", { chapter: "section-a" }),
-    ...agreed("claim-002", "entailed", { chapter: "section-b", source_id: "s2", claim: "Utility needs task metrics." })]);
+    ...agreed("claim-002", "entailed", { chapter: "section-b", source_id: "s2", claim: "Utility needs task metrics.", evidence_ref: "s2:p4" })]);
   await acceptJudgeTask(ws);
   expect((await checkClaimSupport(ws, { required: true, minRate: 0.9 })).pass).toBe(true);
+});
+
+
+it("refuses a judgment about a claim the manuscript does not make", async () => {
+  const ws = await workspace([...agreed("claim-001", "entailed", { claim: "Retrieval quality guarantees every answer." }),
+    ...agreed("claim-002", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics.", evidence_ref: "s2:p4" })]);
+  await acceptJudgeTask(ws);
+  expect(JSON.stringify(await checkClaimSupport(ws, { required: true, minRate: 0.9 }))).toMatch(/claim-001.*not a claim chapters\/section-a\.md makes/);
+});
+
+it("does not read a citation of s10 as a citation of s1", async () => {
+  const ws = await workspace();
+  await fs.writeFile(path.join(ws, "chapters", "section-a.md"), "# A\n\nRetrieval quality bounds answer faithfulness [source:s10:p1].\n");
+  await fs.appendFile(path.join(ws, "evidence", "citation-ledger.jsonl"), `${JSON.stringify({ source_id: "s10" })}\n`);
+  await acceptJudgeTask(ws);
+  expect(JSON.stringify(await checkClaimSupport(ws, { required: true, minRate: 0.9 }))).toMatch(/claim-001.*does not cite s1 for that claim/);
+});
+
+it("refuses two different claims sharing one sample identity", async () => {
+  const ws = await workspace([row("claim-001", "reviewer_a", "entailed"),
+    row("claim-001", "reviewer_b", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics.", evidence_ref: "s2:p4" })]);
+  await acceptJudgeTask(ws);
+  expect(JSON.stringify(await checkClaimSupport(ws, { required: true, minRate: 0.9 }))).toMatch(/claim-001.*rows describe different claims/);
+});
+
+it("scores unique samples, so duplicate favourable rows cannot inflate support", async () => {
+  const ws = await workspace([...agreed("claim-001", "entailed"),
+    ...agreed("claim-002", "unsupported", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics.", evidence_ref: "s2:p4" }),
+    row("claim-001", "reviewer_a", "entailed"), row("claim-001", "reviewer_a", "entailed")]);
+  await acceptJudgeTask(ws);
+  const result = await scoreClaimGate(ws);
+  expect("withheld" in result ? -1 : result.supportRate).toBe(0.5);
+  expect(JSON.stringify(await checkClaimSupport(ws, { required: true, minRate: 0.4 }))).toMatch(/claim-001.*reviewer_a judged it more than once/);
+});
+
+it("refuses evidence that is not the cited source's", async () => {
+  const ws = await workspace([...agreed("claim-001", "entailed", { evidence_ref: "s2:p1" }),
+    ...agreed("claim-002", "entailed", { chapter: "chapters/section-b.md", source_id: "s2", claim: "Utility needs task metrics.", evidence_ref: "s2:p4" })]);
+  await acceptJudgeTask(ws);
+  expect(JSON.stringify(await checkClaimSupport(ws, { required: true, minRate: 0.9 }))).toMatch(/claim-001.*evidence s2:p1 is not from s1/);
 });

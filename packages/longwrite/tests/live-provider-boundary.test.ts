@@ -346,6 +346,15 @@ describe("offline live-provider boundary", () => {
       revisionSources.set(section.id as string, available);
     }
     expect(assignedRevisionSources.size).toBeGreaterThanOrEqual(profile === "general_paper" ? 1 : 30);
+    // One sampled claim per section, present verbatim in every scripted version
+    // of that chapter and citing a source each version cites. The scripted
+    // judge quotes it exactly, which release now verifies.
+    const anchorSource = (id: string) => {
+      const allocated = allocatedSources.get(id)!;
+      return (revisionSources.get(id) ?? []).find((source) => allocated.includes(source)) ?? allocated[0]!;
+    };
+    const anchorClaim = (id: string) => `Anchor ${id} grounds ${id} scoped comparison in certified ${id} evidence.`;
+    const anchorLine = (id: string) => `${anchorClaim(id).slice(0, -1)} [source:${anchorSource(id)}:p1].`;
     for (const section of outlineSections) {
       const citations = allocatedSources.get(section.id as string)!;
       const sentences = Array.from({ length: 82 }, (_, index) => {
@@ -354,7 +363,7 @@ describe("offline live-provider boundary", () => {
         return `In locus-${ordinal}, analytic-${ordinal} compares mechanism-${ordinal} with context-${ordinal}, traces implication-${ordinal} through constraint-${ordinal}, and qualifies interpretation-${ordinal} against alternative-${ordinal} [source:${source}:p1].`;
       });
       await fs.writeFile(path.join(chapterFixtures, `${section.id}.md`), [
-        `# ${section.title}`, "", ...sentences, "",
+        `# ${section.title}`, "", anchorLine(section.id as string), "", ...sentences, "",
       ].join("\n"), "utf-8");
       // The first draft deliberately has a cross-section phrase pattern that
       // the real redundancy gate catches. The dispatched revision's fixture
@@ -367,36 +376,38 @@ describe("offline live-provider boundary", () => {
         // A source identifier itself contains several words. Repeating one in
         // every otherwise-unique sentence is still real n-gram redundancy, so
         // keep every certified marker at or below the gate's duplicate limit.
-        const source = index < sources.length * 2 ? sources[Math.floor(index / 2)] : undefined;
+        const candidate = index < sources.length * 2 ? sources[Math.floor(index / 2)] : undefined;
+        // The anchor line cites its source once; drop one of that source's two
+        // in-text citations so it stays within the duplicate limit too.
+        const source = candidate === anchorSource(section.id as string) && index % 2 === 0 ? undefined : candidate;
         const token = `${section.id}glyph${index + 1}`;
         const citation = source === undefined ? "" : ` [source:${source}:p1]`;
         return `${token} frames ${token} evidence; ${token} compares ${token} mechanisms; ${token} situates ${token} constraints; ${token} qualifies ${token} implications.${citation}`;
       });
       await fs.writeFile(path.join(revisionFixtures, `${section.id}.md`), [
-        `# ${section.title}`, "", ...revised, "",
+        `# ${section.title}`, "", anchorLine(section.id as string), "", ...revised, "",
       ].join("\n"), "utf-8");
       // The review-score repair uses the same bounded prose revision. Its
       // fixture must not fall back to the shared initial draft and silently
       // undo the preceding redundancy repair between two valid actions.
       await fs.writeFile(path.join(reviewRevisionFixtures, `${section.id}.md`), [
-        `# ${section.title}`, "", ...revised, "",
+        `# ${section.title}`, "", anchorLine(section.id as string), "", ...revised, "",
       ].join("\n"), "utf-8");
       await fs.writeFile(path.join(followupReviewFixtures, `${section.id}.md`), [
-        `# ${section.title}`, "", ...revised, "",
+        `# ${section.title}`, "", anchorLine(section.id as string), "", ...revised, "",
       ].join("\n"), "utf-8");
     }
     const claimRows = outlineSections.flatMap((section, index) => {
       // The scripted judge replays one sample, so it must describe a claim the
       // manuscript makes in every version it judges: a source the draft and
       // every scripted revision both cite. Release validates exactly that.
-      const allocated = allocatedSources.get(section.id as string)!;
-      const source = (revisionSources.get(section.id as string) ?? []).find((id) => allocated.includes(id)) ?? allocated[0]!;
+      const source = anchorSource(section.id as string);
       return ["reviewer-a", "reviewer-b"].map((reviewer_id) => JSON.stringify({
         sample_id: `fixture-claim-${index + 1}`,
         reviewer_id,
         source_id: source,
         chapter: section.id,
-        claim: `The ${section.id} section qualifies its comparison with the cited fixture evidence.`,
+        claim: anchorClaim(section.id as string),
         evidence_ref: `${source}:p1`,
         evidence_locators: ["fixture opening paragraph"],
         verdict: "entailed",
