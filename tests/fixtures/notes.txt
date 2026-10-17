@@ -1,0 +1,2 @@
+Notes on retrieval.
+Retrieval adds 4 ms latency per query.

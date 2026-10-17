@@ -1,0 +1,263 @@
+"""Deterministic source preparation: immutable bundle, text extraction, catalogue, inventory. No model calls."""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import io
+import json
+import re
+import shutil
+import subprocess
+import tarfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+TEXT_EXT = {".md", ".markdown", ".txt"}
+PDF_EXT = {".pdf"}
+REQUIRED_META = ("dataset", "method", "configuration", "units")
+
+
+class PreparationError(Exception):
+    def __init__(self, problems: list[str]):
+        super().__init__("source preparation failed:\n" + "\n".join(f"- {p}" for p in problems))
+        self.problems = problems
+
+
+@dataclass
+class RepoSpec:
+    path: str
+    commit: str
+    paths: list[str] = field(default_factory=lambda: ["."])
+
+
+@dataclass
+class SourceEntry:
+    key: str
+    kind: str
+    title: str
+    original_path: str
+    sha256: str
+    extraction: str
+    pages: int | None = None
+    lines: int | None = None
+    identity: str = "declared"
+    identity_source: str = "extraction"
+    csl: dict = field(default_factory=dict)
+    data_meta: dict | None = None
+    problems: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Bundle:
+    dir: Path
+    entries: list[SourceEntry]
+
+    def entry(self, key: str) -> SourceEntry:
+        for e in self.entries:
+            if e.key == key:
+                return e
+        raise KeyError(key)
+
+    def keys(self) -> set[str]:
+        return {e.key for e in self.entries}
+
+    def text_path(self, key: str) -> Path:
+        return self.dir / "text" / f"{key}.txt"
+
+    def page_count(self, key: str) -> int | None:
+        return self.entry(key).pages
+
+    def line_count(self, key: str) -> int | None:
+        return self.entry(key).lines
+
+    def page_text(self, key: str, page: int) -> str:
+        text = self.text_path(key).read_text()
+        parts = re.split(r"<<page (\d+)>>\n?", text)
+        pages = {int(parts[i]): parts[i + 1] for i in range(1, len(parts) - 1, 2)}
+        return pages.get(page, "")
+
+    def repo_lines(self, rel: str) -> int | None:
+        p = self.dir / "repo" / rel
+        if not p.is_file() or not p.resolve().is_relative_to((self.dir / "repo").resolve()):
+            return None
+        return len(p.read_text(errors="replace").splitlines())
+
+    def sha(self) -> str:
+        return hashlib.sha256((self.dir / "inventory.json").read_bytes()).hexdigest()
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _expand(paths: list[Path]) -> list[Path]:
+    out: list[Path] = []
+    for p in paths:
+        p = Path(p)
+        if p.is_dir():
+            out += [f for f in p.rglob("*") if f.is_file() and f.suffix.lower() in TEXT_EXT | PDF_EXT]
+        else:
+            out.append(p)
+    return sorted(set(out), key=str)
+
+
+def _extract_pdf(path: Path) -> tuple[str, int, int]:
+    from pypdf import PdfReader
+
+    reader = PdfReader(str(path))
+    chunks, empty = [], 0
+    for i, page in enumerate(reader.pages, 1):
+        try:
+            t = page.extract_text() or ""
+        except Exception:
+            t = ""
+        if not re.sub(r"\s", "", t):
+            empty += 1
+        chunks.append(f"<<page {i}>>\n{t.strip()}\n")
+    return "".join(chunks), len(reader.pages), empty
+
+
+def _title(text: str, fallback: str) -> str:
+    for line in text.splitlines():
+        m = re.match(r"#\s+(.+?)\s*(\{#[^}]*\})?\s*$", line)
+        if m:
+            return m.group(1)
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("<<page"):
+            return line[:120]
+    return fallback
+
+
+def _document(path: Path, key: str, bdir: Path) -> SourceEntry:
+    ext = path.suffix.lower()
+    dest = bdir / "files" / f"{key}{ext}"
+    shutil.copy2(path, dest)
+    e = SourceEntry(key=key, kind="document", title=path.stem, original_path=str(path.resolve()),
+                    sha256=_sha(path), extraction="ok")
+    text = ""
+    if ext in TEXT_EXT:
+        text = path.read_text(errors="replace")
+        e.lines = len(text.splitlines())
+        if not text.strip():
+            e.extraction, e.problems = "failed", [f"{path.name}: empty file"]
+    elif ext in PDF_EXT:
+        e.kind = "pdf"
+        try:
+            text, e.pages, empty = _extract_pdf(path)
+        except Exception as exc:
+            e.extraction, e.problems = "failed", [f"{path.name}: unreadable PDF ({exc})"]
+        else:
+            if e.pages == 0 or empty == e.pages:
+                e.extraction = "failed"
+                e.problems = [f"{path.name}: no extractable text (scanned or image-only PDF?)"]
+            elif empty:
+                e.extraction = "partial"
+                e.problems = [f"{path.name}: {empty} of {e.pages} pages have no extractable text"]
+    else:
+        e.extraction, e.problems = "failed", [f"{path.name}: unsupported file type {ext}"]
+    (bdir / "text" / f"{key}.txt").write_text(text)
+    e.title = _title(text, path.stem) if text.strip() else path.stem
+    e.csl = {"title": e.title}
+    return e
+
+
+def _repo(spec: RepoSpec, bdir: Path) -> SourceEntry:
+    root = Path(spec.path)
+    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, check=True)
+    commit = git("rev-parse", f"{spec.commit}^{{commit}}").stdout.decode().strip()
+    data = git("archive", "--format=tar", commit, "--", *spec.paths).stdout
+    with tarfile.open(fileobj=io.BytesIO(data)) as tf:
+        tf.extractall(bdir / "repo", filter="data")
+    try:
+        url = git("remote", "get-url", "origin").stdout.decode().strip()
+    except subprocess.CalledProcessError:
+        url = None
+    csl = {"title": root.resolve().name, "commit": commit, "version": commit[:12]}
+    if url:
+        csl["URL"] = url
+    return SourceEntry(key="repo", kind="repo", title=root.resolve().name, original_path=str(root.resolve()),
+                       sha256=hashlib.sha256(data).hexdigest(), extraction="ok", identity="pinned",
+                       identity_source="git", csl={**csl, "paths": spec.paths})
+
+
+def _results(csv: Path, meta: Path, key: str, bdir: Path) -> SourceEntry:
+    shutil.copy2(csv, bdir / "files" / f"{key}.csv")
+    text = csv.read_text(errors="replace")
+    (bdir / "text" / f"{key}.txt").write_text(text)
+    m = json.loads(Path(meta).read_text())
+    missing = [k for k in REQUIRED_META if not m.get(k)]
+    return SourceEntry(key=key, kind="empirical", title=m.get("dataset") or csv.stem,
+                       original_path=str(csv.resolve()), sha256=_sha(csv), extraction="ok",
+                       lines=len(text.splitlines()), csl={"title": m.get("dataset") or csv.stem},
+                       data_meta={**m, "complete": not missing, "missing": missing},
+                       problems=[f"{csv.name}: results metadata missing {', '.join(missing)}"] if missing else [])
+
+
+def parse_bibtex(text: str) -> dict[str, dict]:
+    entries = {}
+    for m in re.finditer(r"@(\w+)\s*\{\s*([^,\s]+)\s*,(.*?)\n\}", text, re.S):
+        etype, key, body = m.groups()
+        fields = {k.lower(): (v1 or v2).strip() for k, v1, v2 in
+                  re.findall(r"(\w+)\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|\"([^\"]*)\")", body)}
+        csl: dict = {"type": etype.lower()}
+        if "title" in fields:
+            csl["title"] = fields["title"].replace("{", "").replace("}", "")
+        if "author" in fields:
+            authors = []
+            for a in re.split(r"\s+and\s+", fields["author"]):
+                fam, _, giv = a.partition(",")
+                authors.append({"family": fam.strip(), "given": giv.strip()} if giv else {"literal": a.strip()})
+            csl["author"] = authors
+        if fields.get("year", "").isdigit():
+            csl["issued"] = {"date-parts": [[int(fields["year"])]]}
+        for src, dst in (("doi", "DOI"), ("url", "URL"), ("eprint", "arXiv"), ("journal", "container-title")):
+            if src in fields:
+                csl[dst] = fields[src]
+        entries[key] = csl
+    return entries
+
+
+def prepare_bundle(paths: list[Path], out_dir: Path, repo: RepoSpec | None = None, bib: Path | None = None,
+                   results: list[tuple[Path, Path]] = (), bib_map: dict[str, str] | None = None) -> Bundle:
+    out_dir = Path(out_dir)
+    for sub in ("files", "text"):
+        (out_dir / sub).mkdir(parents=True, exist_ok=True)
+    entries = [_document(p, f"src{i:02d}", out_dir) for i, p in enumerate(_expand(paths), 1)]
+    if repo is not None:
+        entries.append(_repo(repo, out_dir))
+    entries += [_results(Path(c), Path(m), f"data{i:02d}", out_dir) for i, (c, m) in enumerate(results, 1)]
+    if bib is not None:
+        bibs = parse_bibtex(Path(bib).read_text(errors="replace"))
+        stem_to_key = {Path(e.original_path).stem: e.key for e in entries}
+        mapping = dict(bib_map or {})
+        for bkey in bibs:
+            if bkey not in mapping and bkey in stem_to_key:
+                mapping[bkey] = stem_to_key[bkey]
+        for bkey, skey in mapping.items():
+            for e in entries:
+                if e.key == skey and bkey in bibs:
+                    e.csl = {**e.csl, **bibs[bkey]}
+                    e.title = e.csl.get("title", e.title)
+                    e.identity_source = "bibtex"  # supplied metadata is declared, never verified
+    usable = [e for e in entries if e.extraction != "failed"]
+    if not usable:
+        problems = [p for e in entries for p in e.problems] or ["no sources were supplied"]
+        raise PreparationError(problems)
+    data = [dataclasses.asdict(e) for e in entries]
+    (out_dir / "inventory.json").write_text(json.dumps(data, indent=1))
+    (out_dir / "catalogue.json").write_text(json.dumps(
+        [{k: d[k] for k in ("key", "kind", "title", "pages", "lines", "extraction", "sha256")} for d in data],
+        indent=1))
+    rows = ["| key | kind | title | pages/lines | extraction |", "|---|---|---|---|---|"]
+    for e in entries:
+        size = f"{e.pages} pages" if e.pages else (f"{e.lines} lines" if e.lines else "-")
+        rows.append(f"| {e.key} | {e.kind} | {e.title} | {size} | {e.extraction} |")
+    (out_dir / "catalogue.md").write_text("\n".join(rows) + "\n")
+    return Bundle(out_dir, entries)
+
+
+def load_bundle(dir: Path) -> Bundle:
+    dir = Path(dir)
+    return Bundle(dir, [SourceEntry(**d) for d in json.loads((dir / "inventory.json").read_text())])
