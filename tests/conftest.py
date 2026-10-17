@@ -71,3 +71,40 @@ def make_repo(root: Path) -> tuple[Path, str]:
     (root / "src" / "model.py").write_text("changed later\n")
     run("commit", "-qam", "two")
     return root, commit
+
+
+FAKE_CLAUDE = str(FAKES / "fake_claude.py")
+
+
+@pytest.fixture
+def settings(home, monkeypatch):
+    """App settings wired to the fake claude CLI with a test-only qualification record."""
+    monkeypatch.setenv("MALACLAW_ALLOW_TEST_QUALIFICATION", "1")
+    monkeypatch.delenv("FAKE_CLAUDE_SCENARIO", raising=False)
+    from malaclaw import qualify
+    from malaclaw.adapters.claude_code import ClaudeCodeAdapter
+    from mrmaliang.app import Settings
+
+    qualify.write_test_qualification(home, ClaudeCodeAdapter(executable=FAKE_CLAUDE))
+    return Settings(home=home, adapter_options={"executable": FAKE_CLAUDE}, wall_seconds=120)
+
+
+def fake_writes(monkeypatch, files: dict):
+    import json as _json
+
+    monkeypatch.setenv("FAKE_CLAUDE_WRITE", _json.dumps(files))
+
+
+GOOD_DRAFT = {
+    "out/manuscript.md": "# Introduction {#sec:intro}\n\nLatency was 4 ms [@src01, ll. 3].\n\n"
+                         "# Discussion\n\nWe interpret this as fast, see @sec:intro.\n",
+    "out/completion.json": '{"title": "Latency", "sections": ["Introduction", "Discussion"], "gaps": [], '
+                           '"central_claims": ["Latency was 4 ms [@src01, ll. 3]."]}',
+}
+
+
+@pytest.fixture
+def source_file(tmp_path):
+    p = tmp_path / "results.md"
+    p.write_text("# Results\n\nModel A had latency 4 ms.\nModel B had latency 7 ms.\n")
+    return p

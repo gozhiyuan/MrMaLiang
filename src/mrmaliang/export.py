@@ -116,7 +116,7 @@ def _report(status: str, problems: list[str], bundle: Bundle, usage: dict, check
 
 def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage: dict,
                    checks: dict[str, CheckResult], checks_dir: Path, problems: list[str],
-                   formats=("md",), label: str = "draft") -> Path:
+                   formats=("md",), label: str = "draft", meta: dict | None = None) -> Path:
     root = home.exports / run_id
     root.mkdir(parents=True, exist_ok=True)
     tmp = root / f".tmp-{uuid.uuid4().hex}"
@@ -156,7 +156,7 @@ def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage
     (tmp / "export.json").write_text(json.dumps({
         "run_id": run_id, "version": n, "label": label, "status": status, "manuscript_sha": manuscript_sha,
         "bundle_sha": bundle.sha(), "bundle_dir": str(bundle.dir), "formats": fmt_status,
-        "problems": problems, "xref_problems": xprobs}, indent=1))
+        "problems": problems, "xref_problems": xprobs, **(meta or {})}, indent=1))
     final = root / f"v{n}"
     os.rename(tmp, final)
     return final
@@ -184,3 +184,11 @@ def _render_format(home: Home, vdir: Path, fmt: str, pandoc: str | None) -> str:
         return "error: " + r.stderr.decode(errors="replace")[-400:].strip()
     warn = r.stderr.decode(errors="replace").strip()
     return "ok" + (f" (warnings: {warn[:200]})" if warn else "")
+
+
+def find_export(home: Home, run_id: str, **match) -> Path | None:
+    for v in reversed(versions(home, run_id)):
+        meta = json.loads((v / "export.json").read_text())
+        if all(meta.get(k) == val for k, val in match.items()):
+            return v
+    return None
