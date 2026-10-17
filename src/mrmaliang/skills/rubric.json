@@ -1,0 +1,17 @@
+{
+  "id": "mrmaliang-rubric",
+  "version": 1,
+  "scale": "1-5",
+  "dimensions": ["source_provenance", "citation_support_coverage", "methodological_clarity", "reasoning",
+                 "limitations", "presentation", "reproducibility"],
+  "descriptors": {
+    "source_provenance": "Sources are identified, appropriate for the claims, and their limits acknowledged.",
+    "citation_support_coverage": "Checkable claims carry citations whose cited passages support them.",
+    "methodological_clarity": "Methods of the cited work or inspected code are described accurately enough to evaluate.",
+    "reasoning": "Conclusions follow from the evidence; interpretation is marked as such.",
+    "limitations": "Gaps, conflicting evidence and threats to validity are stated.",
+    "presentation": "Structure, figures, tables and equations are clear and consistent with the prose.",
+    "reproducibility": "A reader could locate every source, datum and code location used."
+  },
+  "advisory": true
+}
