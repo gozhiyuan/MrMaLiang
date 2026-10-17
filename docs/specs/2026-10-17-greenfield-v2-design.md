@@ -21,9 +21,19 @@ In scope:
 - Several **independent runs in parallel**, each with **exactly one** worker. Concurrency is capped by `max_workers` (default 3).
 - Inputs: `.md`, `.txt`, `.pdf` (via `pypdf`), and a local git repo pinned to a commit.
 - One native adapter: Claude Code CLI, qualified against the installed build (2.1.302 at time of writing).
-- Outputs: `manuscript.md`, `sources.md`, `delivery-report.md`. Optional HTML/PDF via pandoc.
+- Outputs: `manuscript.md`, `sources.md`, `delivery-report.md`. Optional HTML/PDF via pandoc (≥ 2.11, `--citeproc`, PDF engine xelatex or tectonic).
+- Scientific-authoring layer (source design §10), specified in §10–§11 below. Includes source/bibliography identity, citation and claim-support ledger, rubric scorecard, host-rendered figures and tables, equation checks, readiness fields and the paper package.
+- Three modes chosen at run creation: `draft`, `research`, `submission` (§11).
 
-Out of scope: parallel agents inside a run, graph DSL, dashboard, web/browsing, running repository code, experiments, cloud scheduler, multi-tenant use.
+**Success definition:** the whole spec, including §10–§11, working from the installed application. The five-day window from the source design covers only the draft path + persistence milestones.
+
+Out of scope: parallel agents inside a run, graph DSL, dashboard, web/browsing by the agent, running repository code or agent-written code, new experiments, formal proof verification, cloud scheduler, multi-tenant use.
+
+**Hard constraints for the scientific layer:**
+1. Plain code wherever possible. Structural checks are pure functions of files.
+2. Model judgment happens only in the single research-review session, which writes a ledger. The host validates the ledger and computes coverage. Model-reported coverage is never trusted.
+3. The agent never executes code. Assets are data + declarative specs rendered by host code.
+4. Network identifier resolution is opt-in (`--resolve-identifiers`). The default is offline, and anything unchecked is labelled unresolved.
 
 ## 2. Repositories and packages
 
@@ -195,7 +205,7 @@ Brief: question, audience, manuscript type, target length, catalogue, citation r
 - `out/manuscript.md` (required)
 - `out/completion.json` `{title, sections: [...], gaps: [...]}` (required)
 
-Citation syntax: `[@src03:p12]`, `[@src03:p12-14]`, `[@src03:L40-55]`, `[@repo:path/file.py#L10-30]`, `[@src03]`.
+Citation syntax is pandoc-native, so citeproc renders the bibliography: `[@src03, p. 12]`, `[@src03, pp. 12-14]`, `[@src03, ll. 40-55]`, `[@repo, src/x.py:10-30]`, `[@src03]`. Multiple citations: `[@src01, p. 3; @src04]`. Manuscript layout and labels are in §10.
 
 ### Validation (deterministic)
 
@@ -217,7 +227,9 @@ Into `$MALACLAW_HOME/exports/<run_id>/v<N>/`:
 
 Export never overwrites a previous version directory.
 
-### Review job (optional)
+### Review job (optional, editorial)
+
+A lightweight advisory editorial review. It is distinct from the scientific `research-review` job in §11, which produces the ledger, scorecard and readiness inputs.
 
 Inputs: the exported manuscript snapshot + bundle. Output `out/review.md`. A row in `reviews(id, run_id, manuscript_sha, status, review_sha)` has status `pending|available|failed|stale`. Failure leaves the draft untouched.
 
@@ -254,6 +266,8 @@ pytest, using the `script` adapter and a fake `claude` executable (a Python scri
 - validate: bad key, out-of-range locator, placeholders
 - review failure keeps draft. Rejected revision keeps original. Review stale after revise.
 - install test: `uv tool install` into a temp tool dir, run `maliang draft` with the fake claude from outside the checkouts.
+- scientific layer: items have stable IDs across unrelated edits. Each plain-code check gets a pass fixture and a fail fixture. Ledger validation rejects unknown IDs and bad locators. Coverage counts are computed by the host. Readiness fields are independent. Package builds, and a PDF failure still delivers everything else.
+- adversarial fixtures (fake claude + scripted ledger): fabricated citation key, unsupported central claim, missing full text, contradictory sources, invented chart data without provenance, inconsistent table totals, broken equation reference, stale review after revision. Each must end with research-ready = false for the right named reason, and the draft still delivered.
 
 Fakes test mechanics only. They do not qualify the adapter or measure writing quality.
 
@@ -265,3 +279,121 @@ Fakes test mechanics only. They do not qualify the adapter or measure writing qu
 4. One deliberate interruption + resume
 
 Record the five-day window start/end in `DECISION.md` and apply the source design's §7 end-of-window decision rules unchanged.
+
+## 10. Manuscript format, assets and plain-code checks
+
+### Layout of `out/` (also the package source)
+
+```
+manuscript.md            pandoc Markdown; labels {#sec:x} {#fig:x} {#tbl:x} {#eq:x}; refs @fig:x @tbl:x @eq:x @sec:x
+assets/figures/<id>/     spec.json + data.csv + provenance.json            (quantitative)
+                         figure.svg + spec.json {"kind":"conceptual"}       (conceptual, agent-written SVG)
+assets/tables/<id>/      table.csv + spec.json + provenance.json
+assets/symbols.json      {symbol: {definition, units, defined_in}}
+assets/checks/<id>.json  declarative numeric spot checks for equation <id>
+completion.json
+```
+
+Figures and tables go into the manuscript with `{{figure:<id>}}` / `{{table:<id>}}` on their own line. At export the host replaces them with the rendered image + caption + label, or a pipe table + caption + label. Equations are written inline as `$$ ... $$ {#eq:<id>}`.
+
+### Figure spec (host-rendered, matplotlib, fixed kinds)
+
+`spec.json`: `{kind: bar|line|scatter|histogram|errorbar|conceptual, title, caption, x: {column, label, units}, y: {column, label, units}, series?: column, error?: column, transformations: [string], discussed_in: [sec-id]}`. Labels and units are required for quantitative kinds. `render.py` writes `figure.svg` and `figure.png`. The renderer is the only code that runs, and it is host code.
+
+`provenance.json`: `{rows: [{row_range|all, source_key, locator, note}], transformations: [...]}`. If provenance is missing or incomplete, the asset is marked **unaudited**: the caption gets a visible `[unaudited data]` suffix and the readiness report lists it. Conceptual figures get the caption suffix `[conceptual]` and can never satisfy an evidence requirement.
+
+### Table spec
+
+`spec.json`: `{caption, columns: [{name, units?, kind: number|text}], denominators?, aggregation?: [{type: sum|mean, of_rows|of_columns, equals_row|equals_column, tolerance}], qualitative: bool, discussed_in}`. Qualitative tables, meaning judgments and comparisons, are labelled as such. Provenance rules are the same as for figures.
+
+### Source inventory (`inventory.json`, CSL-JSON-compatible)
+
+Per key: `id, kind (document|pdf|repo|empirical|user-note), title, author[], issued, DOI|arXiv|URL, version|commit, original_path, sha256, extraction (ok|partial|failed), identity (unverified|user_verified|resolved|unresolvable), identity_source`. Sources of identity:
+
+- The PDF/Markdown front matter heuristics give title only, and identity stays `unverified`.
+- `--bib refs.bib`: entries matched to keys by an explicit `--bib-map` or by citekey = filename stem. Matched entries become `user_verified`.
+- `--resolve-identifiers` is an opt-in network lookup (Crossref for DOI, arXiv API). It becomes `resolved` or `unresolvable`.
+- Repo: `{url?, commit, paths}` with identity `resolved` (pinned software).
+- `--results x.csv --results-meta m.json`: kind `empirical`. It is audited only if meta has `dataset, method, configuration, units`. Otherwise it is unaudited.
+
+The bibliography is rendered from the inventory (CSL JSON → citeproc). A model never writes the bibliography.
+
+### Manuscript inventory (`items.py`, pure)
+
+`inventory(manuscript_dir) -> Items` with stable IDs and content hashes:
+
+- `sec:<label|slug>`
+- `s:<sec-id>:<hash8 of normalised sentence>` (a duplicate gets `~2` appended), so IDs survive unrelated edits
+- `cite:<sentence-id>:<n>` for each citation occurrence, including captions and table cells
+- `fig:<id>`, `tbl:<id>`, `eq:<id>`
+
+Written to `items.json`.
+
+### Plain-code checks (`checks/<name>.json`, per-item pass/fail + message)
+
+- `citations`: unknown key, locator out of range (pages/lines/repo path+lines at pinned commit), duplicate identity (same DOI/sha), unused sources, missing title/author/year.
+- `crossrefs`: undefined label references, defined but never referenced labels.
+- `figures`: spec schema, data columns exist, labels/units, render success, PNG non-empty and ≥ 300 px, provenance status.
+- `tables`: schema, aggregation checks within tolerance, units present, provenance status.
+- `equations`: `pandoc -t html --mathml` renders without warnings, label resolves, every symbol token (single letters + `\greek`, sub/superscripts stripped) appears in `symbols.json`, numeric spot checks via a safe AST arithmetic evaluator (`+ - * / ** ( )`, numbers, declared variables, `sqrt log exp sin cos`). Dimensional analysis is recorded as `not_assessed`.
+- `codebase`: every `@repo` locator exists at the pinned commit.
+
+None of these delete or block the draft. They feed readiness (§11).
+
+## 11. Modes, research review, readiness, package
+
+### Modes
+
+`maliang draft --mode draft|research|submission` is a fixed sequence of jobs with no loop:
+
+- `draft`: prepare → draft → checks → export.
+- `research`: draft + one research-review job under its own declared `--review-budget` (tokens and wall time).
+- `submission`: research + package.
+
+The draft is exported before the review starts. Review failure never revokes it.
+
+### Research-review job
+
+One Claude Code session, skill `research-review.md`. Read-only inputs: manuscript snapshot, bundle, inventory, `items.json`, `rubric.json` (versioned, hash recorded), `checks/*.json`, rendered figure PNGs (inspected visually with the Read tool). Outputs:
+
+- `review/ledger.jsonl`: `{item_id, category: citation-support|claim|figure|table|equation|codebase|empirical, verdict: supported|partly_supported|contradicted|insufficient_evidence|not_assessed, claim_type: attributed|code_observation|interpretation|proposed, central: bool, evidence: [{source_key, locator}], explanation, severity: critical|major|minor|none}`
+- `review/scorecard.json`: `{rubric_id, rubric_sha, dimensions: {name: {score, scale, reasons: [..], finding_ids: [..]}}}`. Dimensions: source_provenance, citation_support_coverage, methodological_clarity, reasoning, limitations, presentation, reproducibility. A dimension may be `not_applicable`. There is no overall score.
+- `review/report.md`.
+
+Host validation and coverage:
+
+- Rows with an unknown `item_id`, bad enum or locator out of range are rejected and listed.
+- The reviewer may mark uncited sentences as claims by `s:` ID.
+- **Checkable claims** = every sentence with a citation occurrence + every sentence the reviewer marked `central`.
+- Per category: `inventoried, inspected, unresolved (contradicted|insufficient_evidence|partly), not_assessed`. A selective review is labelled `selective`.
+- A budget or time stop leaves partial coverage with the exact remaining IDs.
+- `maliang research-review <run> --continue` is a new, explicitly authorised invocation given only the remaining IDs. Its ledger rows merge into the same ledger.
+
+### Dependency-based reuse
+
+Each accepted ledger row records `deps = {item_hash, source_shas, asset_sha?, rubric_sha}`. After a revision, rows whose deps are all unchanged carry over to the new version. Others become `not_assessed` with `stale: true`. This is pure code in `reuse.py`.
+
+### Readiness (`readiness.json`, pure code, independent fields)
+
+| Field | Pass condition |
+|---|---|
+| `manuscript_complete` | validation has no problems |
+| `citation_identity` | every occurrence resolves; every cited source identity ∈ {resolved, user_verified} |
+| `support_coverage` | every checkable claim has a verdict ≠ not_assessed |
+| `unresolved_findings` | no `critical` finding; no `central` claim contradicted or insufficient_evidence |
+| `asset_checks` | all figure/table/equation/codebase checks pass; no unaudited quantitative asset |
+| `package_build` | package built; no missing refs/labels/assets |
+
+`research_ready` = all fields pass. Each field carries a reason and item IDs. Scores are always shown as advisory. **No score threshold participates in readiness** until calibration is documented.
+
+### Calibration
+
+`rubric.json` (versioned) + `maliang calibrate <human-ledger.jsonl> --against <run>` reports per-category agreement and a confusion matrix. Human labels are user work. This builds the tool and format.
+
+### Paper package
+
+`maliang package <run> [--version N]` → `exports/<run>/v<N>/package/`: `manuscript.md` (figures and tables inserted), `references.json`, `refs.bib`, `assets/` (svg, png, data, provenance), `manuscript.pdf` (pandoc `--citeproc`, engine detected: xelatex → tectonic), `review/`, `readiness.json`, `build-report.md` (missing refs/labels/assets, pandoc warnings, engine). Every file is bound to one manuscript sha recorded in `package.json`. A PDF failure still delivers everything else and is recorded.
+
+### Dependencies
+
+`mrmaliang`: `malaclaw`, `pypdf`, `matplotlib`. Optional external tools: `pandoc ≥ 2.11`, xelatex or tectonic, checked by `maliang doctor`.
