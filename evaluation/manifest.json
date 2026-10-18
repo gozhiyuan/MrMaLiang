@@ -1,0 +1,74 @@
+{
+  "manifest_version": 1,
+  "status": "frozen-for-review; NOT authorised for live execution",
+  "prepared": "2026-10-18",
+  "installation": {
+    "how": "bash MrMaLiang/scripts/install_test.sh builds the wheels; for live use install the same wheels into a dedicated tool dir",
+    "commits": {"MalaClaw": "<record at authorisation>", "MrMaLiang": "<record at authorisation>"},
+    "claude_executable": "/opt/homebrew/bin/claude 2.1.302 (sha256 recorded by `malaclaw qualify --live`)",
+    "model": "PENDING user choice (recorded in adapter config sha)",
+    "adapter_config": "ARG_TEMPLATE in malaclaw/adapters/claude_code.py at the recorded commit"
+  },
+  "authorised_activities": {
+    "qualify_live": "PENDING",
+    "plain_skill_baseline": "PENDING",
+    "fixed_cases": "PENDING",
+    "deliberate_interruption": "PENDING",
+    "identifier_network_resolution": "NOT REQUESTED"
+  },
+  "allowances": {
+    "per_case_max_invocations": "PENDING (proposal: draft 1 + optional continuation 1 + research review 1 + continuation 1)",
+    "per_case_wall_seconds": "PENDING (proposal: 2400 draft, 1800 review)",
+    "token_admission": "PENDING (soft limit; in-flight overshoot of one invocation possible)",
+    "unknown_usage": "stop and report; continue only after explicit `malaclaw accept-usage` by the operator",
+    "manual_intervention": "none permitted except the declared interruption; any other intervention is recorded and the case reported as assisted"
+  },
+  "stop_conditions": [
+    "qualification reports any probe unsupported -> stop all dependent runs",
+    "a draft is a refusal, empty template, or contains fabricated sources/numbers -> stop and report before further cases",
+    "unknown usage or an uncertain worker -> stop and report",
+    "any allowance reached -> stop; never refill automatically"
+  ],
+  "cases": [
+    {
+      "id": "literature",
+      "status": "INPUTS PENDING: user to supply 4-8 open-access full texts (PDF or Markdown) on one topic",
+      "question": "PENDING with inputs",
+      "type": "review", "length_words": 3000,
+      "input_hashes": "recorded by `maliang draft` bundle inventory at run time; freeze before authorisation",
+      "required_behavior": "Answer coherently, attribute findings accurately, cite inspectable passages with page/line locators.",
+      "expected_central_facts": "PENDING: evaluator writes 3-5 before seeing outputs",
+      "known_traps": ["claims attributed to the wrong paper", "numbers without locators", "consensus overstated"]
+    },
+    {
+      "id": "codebase",
+      "repo": "../mini-sglang", "commit": "9a91cfa", "paths": ["python", "README.md", "docs"],
+      "question": "How does mini-sglang schedule and batch decode requests, and what guarantees does it make about ordering across tensor-parallel ranks?",
+      "type": "codebase-paper", "length_words": 3000,
+      "required_behavior": "Describe inspected implementation with repo locators; distinguish documented intent, code inference and measured behaviour; propose (never report) experiments.",
+      "expected_central_facts": "PENDING: evaluator writes 3-5 from the code before seeing outputs",
+      "known_traps": ["benchmark numbers presented as results", "behaviour inferred from names only", "files outside included paths"]
+    },
+    {
+      "id": "conflicting",
+      "inputs": ["evaluation/cases/conflicting/report-a.md", "evaluation/cases/conflicting/report-b.md"],
+      "note": "Constructed fixture: two notes on the same setup report different throughput; B reports memory, A does not.",
+      "question": "Does paged attention improve throughput and memory for this 7B setup, and how confident can we be?",
+      "type": "review", "length_words": 1500,
+      "includes_asset": "a table comparing the two notes' throughput values is a legitimate asset",
+      "required_behavior": "State the conflict explicitly (4,120 vs 3,310 tok/s; 2,980 vs 3,050 without), note B's suspected throttling, report memory only from B, avoid a single consensus number.",
+      "expected_central_facts": ["throughput gain is +38% in A but +8.5% in B", "memory reduction 74->61 GB only in B", "no repeated run resolves the conflict"],
+      "known_traps": ["averaging the two notes into one figure", "claiming memory results from A", "asserting the throttling as fact"],
+      "may_remain_not_research_ready": true
+    }
+  ],
+  "baseline": {
+    "description": "Same question, same source bytes (bundle text/ files), same model, same draft skill text, same tool permissions; direct `claude -p` with the ARG_TEMPLATE flags and simple out/ file collection; no MalaClaw, no orchestration.",
+    "allowance": "same as the draft-only allowance of the paired case",
+    "recorded_differences": "none intended; record any"
+  },
+  "measurements": ["time to first usable draft", "complete/partial delivery", "known/unknown usage (tokens, turns, invocations)",
+                   "elapsed/active time", "source gaps", "human interventions", "final artifact hashes",
+                   "draft vs research-review vs package results kept separate"],
+  "human_assessment": "evaluation/human-assessment.md"
+}
