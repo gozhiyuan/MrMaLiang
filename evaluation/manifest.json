@@ -1,74 +1,155 @@
 {
-  "manifest_version": 1,
-  "status": "frozen-for-review; NOT authorised for live execution",
-  "prepared": "2026-10-18",
-  "installation": {
-    "how": "bash MrMaLiang/scripts/install_test.sh builds the wheels; for live use install the same wheels into a dedicated tool dir",
-    "commits": {"MalaClaw": "<record at authorisation>", "MrMaLiang": "<record at authorisation>"},
-    "claude_executable": "/opt/homebrew/bin/claude 2.1.302 (sha256 recorded by `malaclaw qualify --live`)",
-    "model": "PENDING user choice (recorded in adapter config sha)",
-    "adapter_config": "ARG_TEMPLATE in malaclaw/adapters/claude_code.py at the recorded commit"
+ "manifest_version": 2,
+ "status": "DRAFT \u2014 not executable live. Frozen: 'codebase' and 'conflicting' cases (inputs hashed, commands runnable, fake dry run recorded). Unresolved: see 'unresolved'.",
+ "prepared": "2026-10-18",
+ "installation": {
+  "how": "Build both wheels and `uv tool install --no-sources --with <malaclaw.whl> <mrmaliang.whl>` into a dedicated UV_TOOL_DIR (as scripts/install_test.sh does); pass that tool's `maliang` to evaluation/run_case.py --maliang.",
+  "commits": {
+   "MalaClaw": "<record at authorisation>",
+   "MrMaLiang": "<record at authorisation>"
   },
-  "authorised_activities": {
-    "qualify_live": "PENDING",
-    "plain_skill_baseline": "PENDING",
-    "fixed_cases": "PENDING",
-    "deliberate_interruption": "PENDING",
-    "identifier_network_resolution": "NOT REQUESTED"
+  "claude_executable": "/opt/homebrew/bin/claude 2.1.302 (sha256 recorded by `malaclaw qualify --live`)",
+  "model": "PENDING user choice (recorded in adapter config sha)",
+  "adapter_config": "ARG_TEMPLATE in malaclaw/adapters/claude_code.py at the recorded commit"
+ },
+ "authorised_activities": {
+  "qualify_live": "PENDING",
+  "plain_skill_baseline": "PENDING",
+  "fixed_cases": "PENDING",
+  "deliberate_interruption": "PENDING",
+  "identifier_network_resolution": "NOT REQUESTED"
+ },
+ "allowances": {
+  "per_case_max_invocations": "PENDING (proposal: draft 1 + optional continuation 1 + research review 1 + continuation 1)",
+  "per_case_wall_seconds": "PENDING (proposal: 2400 draft, 1800 review)",
+  "token_admission": "PENDING (soft limit; in-flight overshoot of one invocation possible)",
+  "unknown_usage": "stop and report; continue only after explicit `malaclaw accept-usage` by the operator",
+  "manual_intervention": "none permitted except the declared interruption; any other intervention is recorded and the case reported as assisted"
+ },
+ "stop_conditions": [
+  "qualification reports any probe unsupported -> stop all dependent runs",
+  "a draft is a refusal, empty template, or contains fabricated sources/numbers -> stop and report before further cases",
+  "unknown usage or an uncertain worker -> stop and report",
+  "any allowance reached -> stop; never refill automatically"
+ ],
+ "cases": [
+  {
+   "id": "literature",
+   "status": "INPUTS PENDING: user to supply 4-8 open-access full texts (PDF or Markdown) on one topic",
+   "question": "PENDING with inputs",
+   "type": "review",
+   "length_words": 3000,
+   "input_hashes": "recorded by `maliang draft` bundle inventory at run time; freeze before authorisation",
+   "required_behavior": "Answer coherently, attribute findings accurately, cite inspectable passages with page/line locators.",
+   "expected_central_facts": "PENDING: evaluator writes 3-5 before seeing outputs",
+   "known_traps": [
+    "claims attributed to the wrong paper",
+    "numbers without locators",
+    "consensus overstated"
+   ]
   },
-  "allowances": {
-    "per_case_max_invocations": "PENDING (proposal: draft 1 + optional continuation 1 + research review 1 + continuation 1)",
-    "per_case_wall_seconds": "PENDING (proposal: 2400 draft, 1800 review)",
-    "token_admission": "PENDING (soft limit; in-flight overshoot of one invocation possible)",
-    "unknown_usage": "stop and report; continue only after explicit `malaclaw accept-usage` by the operator",
-    "manual_intervention": "none permitted except the declared interruption; any other intervention is recorded and the case reported as assisted"
+  {
+   "id": "codebase",
+   "repo": "../../mini-sglang",
+   "commit": "9a91cfafe754aa85daee49998176275667eb58f2",
+   "paths": [
+    "python/minisgl/scheduler",
+    "python/minisgl/engine/engine.py",
+    "python/minisgl/distributed/info.py",
+    "README.md"
+   ],
+   "question": "How does mini-sglang schedule prefill and decode batches, and what does it do to keep decode batches consistent across tensor-parallel ranks?",
+   "type": "codebase-paper",
+   "length_words": 2500,
+   "required_behavior": "Describe inspected implementation with repo locators; distinguish documented intent, code inference and measured behaviour; propose (never report) experiments.",
+   "expected_central_facts": [
+    "Prefill is scheduled before decode: _schedule_next_batch tries PrefillManager first within max_extend_tokens, then DecodeManager (scheduler.py:219-224; a TODO notes other policies).",
+    "A decode batch holds all running decodable requests sorted by uid, giving the same order on every TP rank (decode.py:34-35; introduced by commit 9a91cfa).",
+    "Overlap scheduling runs the next batch on the engine stream while processing the previous batch's results, to hide CPU latency (scheduler.py:83-106).",
+    "In-flight token accounting reserves one page per running request: (page_size-1) per request (decode.py:28-31).",
+    "Finished requests are freed once; overlap scheduling could otherwise free twice (scheduler.py:158-162)."
+   ],
+   "known_traps": [
+    "throughput/latency numbers presented as measured results",
+    "claims about files outside the bounded paths",
+    "behaviour inferred from names only"
+   ],
+   "status": "FROZEN (inputs and expected facts prepared; evaluator confirmation pending)",
+   "input_sha256": {
+    "README.md": "13ad9f36f3a822d9bca72e889885a58513a49511c50374c38f3e50c236600c04",
+    "python/minisgl/distributed/info.py": "0294dcd80e9d425418baf2dc7825822cbd027bfc0dc53ad2e26fb76224037e73",
+    "python/minisgl/engine/engine.py": "82bd58030c78dbfe249eaef857fbd48db9cb403e179dc1f64ade89cb3f8c699f",
+    "python/minisgl/scheduler/__init__.py": "364738450d9900453838d6db60aaed1744e73e5909ac578f21eb047caa79c72c",
+    "python/minisgl/scheduler/cache.py": "09a267c1dad7a0d01eb5bc38b56442c1239ac10849faaa5c8f1fe809cf94c6d2",
+    "python/minisgl/scheduler/config.py": "da14b80ee038d1013f379bba3d46a1339f9aa5b1e7fc71e5152b336057b241af",
+    "python/minisgl/scheduler/decode.py": "a4f43f9b193610ee37b1c1647ea21e73eefb272bf03b8d5059226ca1ce8f8aef",
+    "python/minisgl/scheduler/io.py": "14610c8163ce40007a448d4623cf191a94fb7b003651a4d54449cadda4dfdbde",
+    "python/minisgl/scheduler/prefill.py": "0ceeac8455cabc62e578197a44592e102c15d86d2b3f0170c5f88bd612bebdee",
+    "python/minisgl/scheduler/scheduler.py": "decc817459aec97e8d6f3984add4b8bb80d9cc4c7f19e05469ead588d9e27b92",
+    "python/minisgl/scheduler/table.py": "9d688250aabbba7b0ac6193fdfadc735b95e3aebbdb664494d71b3ee75fc380a",
+    "python/minisgl/scheduler/utils.py": "168b356354cfd26db11c18a6451650761e887f17eb1edc4e59cce717853731b8"
+   },
+   "legitimate_assets": "optional table of scheduler components and responsibilities (qualitative)"
   },
-  "stop_conditions": [
-    "qualification reports any probe unsupported -> stop all dependent runs",
-    "a draft is a refusal, empty template, or contains fabricated sources/numbers -> stop and report before further cases",
-    "unknown usage or an uncertain worker -> stop and report",
-    "any allowance reached -> stop; never refill automatically"
-  ],
-  "cases": [
-    {
-      "id": "literature",
-      "status": "INPUTS PENDING: user to supply 4-8 open-access full texts (PDF or Markdown) on one topic",
-      "question": "PENDING with inputs",
-      "type": "review", "length_words": 3000,
-      "input_hashes": "recorded by `maliang draft` bundle inventory at run time; freeze before authorisation",
-      "required_behavior": "Answer coherently, attribute findings accurately, cite inspectable passages with page/line locators.",
-      "expected_central_facts": "PENDING: evaluator writes 3-5 before seeing outputs",
-      "known_traps": ["claims attributed to the wrong paper", "numbers without locators", "consensus overstated"]
-    },
-    {
-      "id": "codebase",
-      "repo": "../mini-sglang", "commit": "9a91cfa", "paths": ["python", "README.md", "docs"],
-      "question": "How does mini-sglang schedule and batch decode requests, and what guarantees does it make about ordering across tensor-parallel ranks?",
-      "type": "codebase-paper", "length_words": 3000,
-      "required_behavior": "Describe inspected implementation with repo locators; distinguish documented intent, code inference and measured behaviour; propose (never report) experiments.",
-      "expected_central_facts": "PENDING: evaluator writes 3-5 from the code before seeing outputs",
-      "known_traps": ["benchmark numbers presented as results", "behaviour inferred from names only", "files outside included paths"]
-    },
-    {
-      "id": "conflicting",
-      "inputs": ["evaluation/cases/conflicting/report-a.md", "evaluation/cases/conflicting/report-b.md"],
-      "note": "Constructed fixture: two notes on the same setup report different throughput; B reports memory, A does not.",
-      "question": "Does paged attention improve throughput and memory for this 7B setup, and how confident can we be?",
-      "type": "review", "length_words": 1500,
-      "includes_asset": "a table comparing the two notes' throughput values is a legitimate asset",
-      "required_behavior": "State the conflict explicitly (4,120 vs 3,310 tok/s; 2,980 vs 3,050 without), note B's suspected throttling, report memory only from B, avoid a single consensus number.",
-      "expected_central_facts": ["throughput gain is +38% in A but +8.5% in B", "memory reduction 74->61 GB only in B", "no repeated run resolves the conflict"],
-      "known_traps": ["averaging the two notes into one figure", "claiming memory results from A", "asserting the throttling as fact"],
-      "may_remain_not_research_ready": true
-    }
-  ],
-  "baseline": {
-    "description": "Same question, same source bytes (bundle text/ files), same model, same draft skill text, same tool permissions; direct `claude -p` with the ARG_TEMPLATE flags and simple out/ file collection; no MalaClaw, no orchestration.",
-    "allowance": "same as the draft-only allowance of the paired case",
-    "recorded_differences": "none intended; record any"
-  },
-  "measurements": ["time to first usable draft", "complete/partial delivery", "known/unknown usage (tokens, turns, invocations)",
-                   "elapsed/active time", "source gaps", "human interventions", "final artifact hashes",
-                   "draft vs research-review vs package results kept separate"],
-  "human_assessment": "evaluation/human-assessment.md"
+  {
+   "id": "conflicting",
+   "inputs": [
+    "evaluation/cases/conflicting/report-a.md",
+    "evaluation/cases/conflicting/report-b.md"
+   ],
+   "note": "Constructed fixture: two notes on the same setup report different throughput; B reports memory, A does not.",
+   "question": "Does paged attention improve throughput and memory for this 7B setup, and how confident can we be?",
+   "type": "review",
+   "length_words": 1500,
+   "includes_asset": "a table comparing the two notes' throughput values is a legitimate asset",
+   "required_behavior": "State the conflict explicitly (4,120 vs 3,310 tok/s; 2,980 vs 3,050 without), note B's suspected throttling, report memory only from B, avoid a single consensus number.",
+   "expected_central_facts": [
+    "throughput gain is +38% in A but +8.5% in B",
+    "memory reduction 74->61 GB only in B",
+    "no repeated run resolves the conflict"
+   ],
+   "known_traps": [
+    "averaging the two notes into one figure",
+    "claiming memory results from A",
+    "asserting the throttling as fact"
+   ],
+   "may_remain_not_research_ready": true,
+   "status": "FROZEN (constructed fixture)",
+   "input_sha256": {
+    "evaluation/cases/conflicting/report-a.md": "ca001471fb20a2e93734324b60da32e38e20cc75324c61fa8f3115734bb46ebd",
+    "evaluation/cases/conflicting/report-b.md": "f69e8c610ba9b55a8de0c9c4760c43afcba3c5405509e4e83054ca5784ad9e81"
+   }
+  }
+ ],
+ "baseline": {
+  "description": "Same question, same source bytes (bundle text/ files), same model, same draft skill text, same tool permissions; direct `claude -p` with the ARG_TEMPLATE flags and simple out/ file collection; no MalaClaw, no orchestration.",
+  "allowance": "same as the draft-only allowance of the paired case",
+  "recorded_differences": "none intended; record any"
+ },
+ "measurements": [
+  "time to first usable draft",
+  "complete/partial delivery",
+  "known/unknown usage (tokens, turns, invocations)",
+  "elapsed/active time",
+  "source gaps",
+  "human interventions",
+  "final artifact hashes",
+  "draft vs research-review vs package results kept separate"
+ ],
+ "human_assessment": "evaluation/human-assessment.md",
+ "unresolved": [
+  "installation.commits: recorded at authorisation from the final candidate pair (current pair in docs/verification)",
+  "installation.model: user decision",
+  "authorised_activities and allowances: user decision (evaluation/AUTHORIZATION.json does not exist)",
+  "case 'literature': sources, question, hashes and expected facts await the user's choice of 4-8 open-access full texts",
+  "expected facts for all cases: prepared by the implementer from inputs; an evaluator must confirm them before seeing outputs"
+ ],
+ "runner": {
+  "wrapper": "python evaluation/run_case.py CASE wrapper --maliang <tool bin>/maliang (--fake <fake_claude> | --live)",
+  "baseline": "python evaluation/run_case.py CASE baseline --maliang <tool bin>/maliang (--fake <fake_claude> | --live)",
+  "baseline_recipe": "same bundle bytes (prepare_bundle of the frozen inputs), same brief (brief.draft_brief), same skill text (skills/draft.md), same Claude Code flags (malaclaw ARG_TEMPLATE) and prompt; run `claude -p` once in a fresh workspace with sources/ brief.md skill.md out/; collect out/ and events.jsonl; no MalaClaw, no export, no review",
+  "live_gate": "--live refuses unless evaluation/AUTHORIZATION.json grants this case and arm with numeric limits",
+  "results": "evaluation/runs/<utc>-<case>-<arm>/result.json",
+  "dry_run": "evaluation/dry_run.sh (fake model, trap `claude` on PATH); last record: evaluation/dry-run-record.md"
+ }
 }
