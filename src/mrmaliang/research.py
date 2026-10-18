@@ -88,14 +88,17 @@ def research_review(s: Settings, run_id: str, budget: dict | None = None, cont: 
     if cont and (prior is None or prior.context_sha != ctx):
         raise RuntimeError("nothing to continue: no partial research review for the current manuscript")
     remaining = None
+    # The allowed set includes support obligations derived from classifications validated earlier, so a
+    # continuation can discharge them without repeating the classification.
+    allowed = review.derived_obligations(base, prior) if prior is not None else base
     if prior is not None:
-        remaining = review.coverage(review.derived_obligations(base, prior), prior)["remaining"]
+        remaining = review.coverage(allowed, prior)["remaining"]
         if not remaining:
             return _finish(s, run_id, v, meta, b, items, base, prior, checks, sdir, None, ctx)
     rs = ReviewStore(s.home)
     rid = rs.add_review(run_id, "research", meta["manuscript_sha"], meta["version"], context_sha=ctx)
     staged = _stage_manuscript(s, v)
-    inputs_dir = _stage_inputs(s, items, base, out, checks_dir)
+    inputs_dir = _stage_inputs(s, items, allowed, out, checks_dir)
     ws = WorkspacePlan(readonly={"sources": str(b.dir), "manuscript": str(staged), "review-input": str(inputs_dir)},
                        files={"brief.md": brief.research_review_brief(ctx, remaining),
                               "skill.md": brief.skill_text("research-review")})
@@ -119,7 +122,8 @@ def research_review(s: Settings, run_id: str, budget: dict | None = None, cont: 
             row = c.execute("SELECT attempt_id FROM artifacts WHERE sha256=? AND run_id=?", (sha, adm.run_id)).fetchone()
         attempt_id = row["attempt_id"] if row else adm.attempt_id
         art = artifacts.artifact_path(s.home, sha)
-        ledger = review.parse_ledger(art / "review" / "ledger.jsonl", attempt_id or "att", ctx, set(base), items, b)
+        ledger = review.parse_ledger(art / "review" / "ledger.jsonl", attempt_id or "att", ctx, set(allowed),
+                                     items, b)
         if prior is not None:
             ledger = review.merge(prior, ledger)
         sdir.mkdir(parents=True, exist_ok=True)
