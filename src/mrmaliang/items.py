@@ -56,6 +56,7 @@ class Items:
     label_refs: list[tuple[str, str]] = field(default_factory=list)
     defined_labels: list[str] = field(default_factory=list)
     diagnostics: list[str] = field(default_factory=list)
+    placeholders: list[str] = field(default_factory=list)  # fig:x / tbl:x inserted via {{...}}
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -253,9 +254,11 @@ def inventory(md: str, out_dir=None) -> Items:
             flush_para(); flush_list()
             if m:
                 it.figures.append(m.group(1)); it.defined_labels.append(f"fig:{m.group(1)}")
+                it.placeholders.append(f"fig:{m.group(1)}")
                 asset_items(f"fig:{m.group(1)}")
             else:
                 it.tables.append(m2.group(1)); it.defined_labels.append(f"tbl:{m2.group(1)}")
+                it.placeholders.append(f"tbl:{m2.group(1)}")
                 asset_items(f"tbl:{m2.group(1)}")
             i += 1
             continue

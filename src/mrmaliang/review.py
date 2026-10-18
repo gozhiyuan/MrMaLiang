@@ -28,18 +28,24 @@ def _canon(obj) -> str:
 
 
 def base_obligations(items: Items, out_dir: Path) -> list[str]:
+    """Every obligation the review must discharge. Assets are read through the validated reader; an
+    asset whose kind cannot be established keeps a conservative obligation instead of disappearing."""
+    from .assets import load
+
     obs = [f"classify:{s.id}" for s in items.sentences]
     cited = {c.sentence_id for c in items.citations}
     obs += [f"support:{s.id}" for s in items.sentences if s.id in cited]
     obs += [c.id for c in items.citations]
     for fid in items.figures:
-        spec_p = Path(out_dir) / "assets" / "figures" / fid / "spec.json"
-        kind = json.loads(spec_p.read_text()).get("kind") if spec_p.exists() else None
-        if kind != "conceptual":
+        a = load(Path(out_dir), f"fig:{fid}")
+        if not a.spec or a.quantitative:
             obs.append(f"asset:fig:{fid}")
     for tid in items.tables:
-        spec_p = Path(out_dir) / "assets" / "tables" / tid / "spec.json"
-        if spec_p.exists() and not json.loads(spec_p.read_text()).get("qualitative"):
+        d = Path(out_dir) / "assets" / "tables" / tid
+        if not d.is_dir() and f"tbl:{tid}" not in items.placeholders:
+            continue  # inline pipe table: its rows are already sentence items
+        a = load(Path(out_dir), f"tbl:{tid}")
+        if not a.spec or a.quantitative:
             obs.append(f"asset:tbl:{tid}")
     obs += [f"asset:eq:{e}" for e in items.equations]
     return obs
