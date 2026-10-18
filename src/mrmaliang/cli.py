@@ -185,10 +185,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  next: {run['next_action']}")
         print("  usage: " + ", ".join(f"{k}={u['value']}{'' if u['known'] else ' (unknown)'}"
                                        for k, u in st["usage"].items()))
+        from .assessment import assess
+
         for v in export.versions(s.home, args.run):
             meta = json.loads((v / "export.json").read_text())
-            rd = v / "review" / "readiness.json"
-            ready = json.loads(rd.read_text())["research_ready"] if rd.exists() else "not reviewed"
+            try:
+                cur = assess(s, args.run, meta["version"]) if meta.get("artifact_sha") else None
+            except Exception as e:  # status must still print
+                cur = {"research_ready": f"unavailable ({e!r})"}
+            ready = cur["research_ready"] if cur else "n/a"
             print(f"  {v.name}: {meta['label']} {meta['status']}  research_ready={ready}  {v}")
         for rv in app.reviews_for(s, args.run):
             print(f"  review {rv['id']} {rv['kind']} {rv['status']} (v{rv['version']})")

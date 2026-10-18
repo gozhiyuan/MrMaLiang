@@ -148,9 +148,6 @@ def _finish(s, run_id, v, meta, b, items, base, ledger, checks, sdir: Path, run,
     if (out / "completion.json").exists():
         completion = json.loads((out / "completion.json").read_text())
     obligations = review.derived_obligations(base, ledger) if ledger else base
-    central = review.centrality(items, completion, ledger)
-    rd = readiness.compute(meta.get("problems", []), b, items, checks, obligations if ledger else None, ledger,
-                           central, None, s.home)
     cov = review.coverage(obligations, ledger) if ledger else {"partial": True, "remaining": obligations,
                                                                "categories": {}}
     sdir.mkdir(parents=True, exist_ok=True)
@@ -161,8 +158,11 @@ def _finish(s, run_id, v, meta, b, items, base, ledger, checks, sdir: Path, run,
             (sdir / "scorecard-problems.json").write_text(
                 json.dumps(review.scorecard_problems(card, ledger, brief.rubric()), indent=1))
     (sdir / "coverage.json").write_text(json.dumps(cov, indent=1))
-    (sdir / "readiness.json").write_text(json.dumps(rd, indent=1))
     (sdir / "context.json").write_text(json.dumps({"context_sha": ctx, "manuscript_sha": meta["manuscript_sha"]}))
+    from .assessment import assess
+
+    rd = assess(s, run_id, meta["version"])
+    (sdir / "readiness.json").write_text(json.dumps(rd, indent=1))  # record of the assessment at review time
     if ledger is None or (run is not None and run["exec_status"] not in ("completed",) and not ledger.accepted):
         status = "failed"
     else:
@@ -171,18 +171,8 @@ def _finish(s, run_id, v, meta, b, items, base, ledger, checks, sdir: Path, run,
             "reason": run["reason"] if run else None}
 
 
-def current_readiness(s: Settings, run_id: str) -> dict:
-    """Readiness for the current version; a review of an earlier version counts as stale."""
-    from .export import versions
+def current_readiness(s: Settings, run_id: str, version: int | None = None) -> dict:
+    """Readiness for a version (default: current), recomputed from its current dependencies."""
+    from .assessment import assess
 
-    v, meta, b = _current(s, run_id)
-    sdir = v / "review"
-    if (sdir / "readiness.json").exists():
-        return json.loads((sdir / "readiness.json").read_text())
-    out = artifacts.artifact_path(s.home, meta["artifact_sha"])
-    items = inventory((out / "manuscript.md").read_text(errors="replace"), out)
-    checks = load_checks(s.home.root / "checks" / meta["artifact_sha"])
-    earlier = any((p / "review" / "readiness.json").exists() for p in versions(s.home, run_id) if p != v)
-    base = review.base_obligations(items, out)
-    return readiness.compute(meta.get("problems", []), b, items, checks, base if earlier else None,
-                             review.Ledger(context_sha="") if earlier else None, set(), None, s.home, stale=earlier)
+    return assess(s, run_id, version)

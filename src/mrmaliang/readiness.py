@@ -59,12 +59,12 @@ def compute(manuscript_problems: list[str], bundle: Bundle, items: Items, checks
     r["citation_identity"] = _field(not bad_cites and not weak,
                                     "ok" if not (bad_cites or weak) else
                                     "unresolved citations or unverified source identity", bad_cites + weak)
-    if ledger is None or obligations is None:
-        r["review_coverage"] = _field(False, "not_reviewed")
-        r["review_findings"] = _field(False, "not_reviewed")
-    elif stale:
+    if stale:
         r["review_coverage"] = _field(False, "stale")
         r["review_findings"] = _field(False, "stale")
+    elif ledger is None or obligations is None:
+        r["review_coverage"] = _field(False, "not_reviewed")
+        r["review_findings"] = _field(False, "not_reviewed")
     else:
         missing = [o for o in obligations if ledger.state(o) != "ok"]
         r["review_coverage"] = _field(not missing, "ok" if not missing else "obligations not discharged", missing)
