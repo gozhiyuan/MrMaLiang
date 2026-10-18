@@ -14,6 +14,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TEXT_EXT = {".md", ".markdown", ".txt"}
+MANIFEST = "manifest.json"
+
+
+def content_manifest(root: Path) -> dict[str, str]:
+    out = {}
+    for p in sorted(Path(root).rglob("*")):
+        if p.is_file() and p.name != MANIFEST:
+            out[p.relative_to(root).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return out
 PDF_EXT = {".pdf"}
 REQUIRED_META = ("dataset", "method", "configuration", "units")
 
@@ -84,7 +93,22 @@ class Bundle:
         return len(p.read_text(errors="replace").splitlines())
 
     def sha(self) -> str:
+        """Identity of the bundle: the hash of its recorded content manifest (every stored file)."""
+        m = self.dir / MANIFEST
+        if m.exists():
+            return hashlib.sha256(m.read_bytes()).hexdigest()
         return hashlib.sha256((self.dir / "inventory.json").read_bytes()).hexdigest()
+
+    def verify(self) -> list[str]:
+        """Problems if stored files (originals, extracted text, repo snapshot) differ from the manifest."""
+        m = self.dir / MANIFEST
+        if not m.exists():
+            return [f"bundle {self.dir.name} has no content manifest; it cannot be verified"]
+        recorded = json.loads(m.read_text())
+        current = content_manifest(self.dir)
+        problems = [f"bundle file changed: {p}" for p in sorted(set(recorded) | set(current))
+                    if recorded.get(p) != current.get(p)]
+        return problems
 
 
 def _sha(path: Path) -> str:
@@ -263,6 +287,7 @@ def prepare_bundle(paths: list[Path], out_dir: Path, repo: RepoSpec | None = Non
         size = f"{e.pages} pages" if e.pages else (f"{e.lines} lines" if e.lines else "-")
         rows.append(f"| {e.key} | {e.kind} | {e.title} | {size} | {e.extraction} |")
     (out_dir / "catalogue.md").write_text("\n".join(rows) + "\n")
+    (out_dir / MANIFEST).write_text(json.dumps(content_manifest(out_dir), indent=1, sort_keys=True))
     return Bundle(out_dir, entries)
 
 

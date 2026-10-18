@@ -75,6 +75,10 @@ def build(s: Settings, run_id: str, version: int | None = None, force: bool = Fa
     v = version_dir(s, run_id, version)
     meta = json.loads((v / "export.json").read_text())
     rd = assess(s, run_id, meta["version"])
+    if rd.get("integrity"):
+        # Never reuse or build a package on top of inputs that fail verification.
+        return {"ok": False, "problems": [f"input integrity: {p}" for p in rd["integrity"]], "formats": {},
+                "readiness": rd, "identity": rd["assessment_id"], "dir": None, "reused": False}
     ident = _identity(meta, rd, s.home)
     final = v / "package"
     if not force:

@@ -160,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         from .package import build
 
         r = build(s, args.run, args.version, force=args.rebuild)
-        print(f"package {r['dir']} ok={r['ok']} submission_ready={r['readiness']['submission_ready']}"
+        print(f"package {r['dir'] or '(not built)'} ok={r['ok']} submission_ready={r['readiness']['submission_ready']}"
               + (" (reused)" if r.get("reused") else ""))
         for fmt, st in r["formats"].items():
             print(f"  {fmt}: {st}")

@@ -38,6 +38,14 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
     meta = json.loads((v / "export.json").read_text())
     b = load_bundle(Path(meta["bundle_dir"]))
     out = artifacts.artifact_path(s.home, meta["artifact_sha"])
+    # Inputs are verified against their content identities before any cached result is trusted.
+    integrity = b.verify()
+    if not artifacts.verify(s.home, meta["artifact_sha"]):
+        integrity.append(f"manuscript artifact {meta['artifact_sha'][:16]} fails its hash check")
+    if b.sha() != meta.get("bundle_sha", b.sha()):
+        integrity.append("bundle identity differs from the one recorded at export")
+    if integrity:
+        return integrity_failure(meta, integrity)
     items = inventory((out / "manuscript.md").read_text(errors="replace"), out)
     base_checks = checks_mod.load_checks(s.home.root / "checks" / meta["artifact_sha"])
     base = review.base_obligations(items, out)
@@ -84,9 +92,24 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
             label = ("fig:" if sub == "figures" else "tbl:") + d.name
             statuses[label] = provenance.data_status(d, b, review_supported=f"asset:{label}" in supported,
                                                      attestations=atts)["status"]
-    rd.update({"assessment_id": ident, "version": meta["version"], "manuscript_sha": meta["manuscript_sha"],
+    rd.update({"integrity": [], "assessment_id": ident, "version": meta["version"], "manuscript_sha": meta["manuscript_sha"],
                "checks_dir": str(cdir), "data_status": statuses, "review_supported": sorted(supported),
                "review_context": ctx_now, "review_stale": stale})
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(rd, indent=1))
     return rd
+
+
+def integrity_failure(meta: dict, problems: list[str]) -> dict:
+    """A non-cached, all-failing assessment for corrupted or unverifiable stored inputs."""
+    field = {"pass": False, "reason": "input_integrity", "items": problems}
+    ident = "integrity-" + hashlib.sha256(json.dumps(problems).encode()).hexdigest()
+    return {**{k: dict(field) for k in ("manuscript_complete", "citation_identity", "review_coverage",
+                                        "review_findings", "asset_checks")},
+            "package_build": {"pass": None, "reason": "not_built", "items": []},
+            "research_ready": False, "submission_ready": False, "scores_advisory": True,
+            "human_review_required": True, "integrity": problems, "assessment_id": ident,
+            "version": meta.get("version"), "manuscript_sha": meta.get("manuscript_sha"), "checks_dir": None,
+            "data_status": {}, "review_supported": [], "review_context": None, "review_stale": False,
+            "next_action": "Stored inputs no longer match their recorded hashes. Restore them from a backup "
+                           "or re-run the draft from the original sources; nothing was re-assessed."}
