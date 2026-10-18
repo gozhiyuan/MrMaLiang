@@ -13,7 +13,7 @@ def test_public_continue_accepts_derived_support(settings, source_file, monkeypa
     first = [r for r in FULL] + []
     first[1] = {"finding_id": "c2", "obligation": "classify:s:2", "classification": "factual_claim"}
     fake_writes(monkeypatch, review_files(first))
-    assert main(["research-review", d["run_id"]]) == 0
+    assert main(["research-review", d["run_id"]]) == 3  # partial coverage is not success
     out = capsys.readouterr().out
     assert "partial" in out and "remaining obligations: 1" in out
     fake_writes(monkeypatch, review_files([{

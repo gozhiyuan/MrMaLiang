@@ -23,6 +23,9 @@ class ReviewStore:
         self.home = home.ensure()
         with self._conn() as c:
             c.executescript(SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(maliang_runs)")}
+            if "intent" not in cols:
+                c.execute("ALTER TABLE maliang_runs ADD COLUMN intent TEXT")
 
     @contextmanager
     def _conn(self):
@@ -34,10 +37,26 @@ class ReviewStore:
         finally:
             c.close()
 
-    def link(self, run_id: str, kind: str, bundle_dir: str, parent: str | None = None, question: str | None = None):
+    def link(self, run_id: str, kind: str, bundle_dir: str, parent: str | None = None, question: str | None = None,
+             intent: dict | None = None):
+        import json
+
         with self._conn() as c:
-            c.execute("INSERT OR IGNORE INTO maliang_runs VALUES(?,?,?,?,?,?)",
-                      (run_id, kind, parent, bundle_dir, question, time.time()))
+            c.execute("INSERT OR IGNORE INTO maliang_runs(run_id, kind, parent_run, bundle_dir, question, created_at,"
+                      " intent) VALUES(?,?,?,?,?,?,?)", (run_id, kind, parent, bundle_dir, question, time.time(),
+                                                         json.dumps(intent) if intent else None))
+
+    def intent(self, run_id: str) -> dict:
+        import json
+
+        info = self.run_info(run_id) or {}
+        return json.loads(info["intent"]) if info.get("intent") else {}
+
+    def set_intent(self, run_id: str, intent: dict) -> None:
+        import json
+
+        with self._conn() as c:
+            c.execute("UPDATE maliang_runs SET intent=? WHERE run_id=?", (json.dumps(intent), run_id))
 
     def run_info(self, run_id: str) -> dict | None:
         with self._conn() as c:

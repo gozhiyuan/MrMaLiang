@@ -44,10 +44,9 @@ def test_cli_refuses_empty_sources(settings, tmp_path, monkeypatch, capsys):
     assert "e.md" in capsys.readouterr().err
 
 
-def test_cli_attest(settings, monkeypatch, capsys):
-    assert main(["attest", "data", "fig:x", "--by", "me", "--sha", "abc"]) == 0
-    from mrmaliang.provenance import attestations
-    assert attestations(settings.home)["data:fig:x"][0]["by"] == "me"
+def test_cli_attest_requires_run(settings, monkeypatch, capsys):
+    assert main(["attest", "data", "fig:x", "--by", "me", "--sha", "abc"]) == 2
+    assert "--run" in capsys.readouterr().err
 
 
 def test_cli_doctor(settings, pandoc, capsys):

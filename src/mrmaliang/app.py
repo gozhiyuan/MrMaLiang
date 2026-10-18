@@ -65,6 +65,45 @@ def _spec(s: Settings, job_type: str, inputs: dict, workspace: WorkspacePlan, ou
                    budget_id=budget_id)
 
 
+STAGES = {"draft": [], "research": ["research-review"], "submission": ["research-review", "package"]}
+
+
+def pending_stages(s: Settings, run_id: str) -> list[str]:
+    intent = ReviewStore(s.home).intent(run_id)
+    return [st for st in STAGES.get(intent.get("mode", "draft"), []) if st not in intent.get("done", [])]
+
+
+def continue_stages(s: Settings, run_id: str) -> dict:
+    """Run the stages selected at creation (research review, package) that have not run yet.
+    Explicit by design: resuming a draft never spends on later stages by itself."""
+    rs = ReviewStore(s.home)
+    intent = rs.intent(run_id)
+    out: dict = {"ran": []}
+    if export.current_version(s.home, run_id) is None:
+        out["error"] = "no exported manuscript yet; resume the draft first"
+        return out
+    run = _store(s).get_run(run_id)
+    if run["exec_status"] != "completed":
+        out["error"] = f"the draft is {run['exec_status']}; resume it before running later stages"
+        return out
+    for stage in pending_stages(s, run_id):
+        if stage == "research-review":
+            from .research import research_review
+
+            r = research_review(s, run_id, budget=intent.get("review_budget"))
+            out["research"] = r
+            if r["status"] == "failed":
+                break
+        elif stage == "package":
+            from .package import build
+
+            out["package"] = build(s, run_id)
+        intent.setdefault("done", []).append(stage)
+        rs.set_intent(run_id, intent)
+        out["ran"].append(stage)
+    return out
+
+
 def _result(s: Settings, run_id: str, v: Path | None) -> dict:
     run = _store(s).get_run(run_id)
     st = jobs.status(_store(s), s.home, run_id)
@@ -72,9 +111,15 @@ def _result(s: Settings, run_id: str, v: Path | None) -> dict:
     if v is not None:
         manuscript = json.loads((v / "export.json").read_text())["status"]
     probs = (st["diagnostics"] or {}).get("problems", [])
+    nxt = (run["next_action"] or "").replace("malaclaw resume", "maliang resume")
+    if run["exec_status"] in ("queued", "blocked", "interrupted") and "maliang resume" not in nxt:
+        nxt = (nxt + " " if nxt else "") + f"Then run `maliang resume {run_id}`."
+    pending = pending_stages(s, run_id)
+    if v is not None and run["exec_status"] == "completed" and pending:
+        nxt = (nxt + " " if nxt else "") + f"Selected stages pending: run `maliang continue {run_id}`."
     return {"run_id": run_id, "status": run["exec_status"], "reason": run["reason"],
-            "next_action": run["next_action"], "export": v, "manuscript": manuscript, "problems": probs,
-            "usage": st["usage"]}
+            "next_action": nxt or None, "export": v, "manuscript": manuscript, "problems": probs,
+            "usage": st["usage"], "pending_stages": pending}
 
 
 def draft(s: Settings, question: str, sources: list[Path], repo: RepoSpec | None = None,
@@ -88,19 +133,17 @@ def draft(s: Settings, question: str, sources: list[Path], repo: RepoSpec | None
     spec = _spec(s, "draft", {"bundle": b.sha(), "brief": _sha_text(text)}, ws,
                  ["manuscript.md", "completion.json"], "mrmaliang.validate:draft_validator", budget_id)
     adm = jobs.submit(spec, home=s.home, wait=wait)
-    ReviewStore(s.home).link(adm.run_id, "draft", str(b.dir), question=question)
+    ReviewStore(s.home).link(adm.run_id, "draft", str(b.dir), question=question,
+                             intent={"mode": mode, "review_budget": review_budget, "done": []})
     if not wait:
         return _result(s, adm.run_id, None)
-    res = _result(s, adm.run_id, finalize(s, adm.run_id))
-    if mode in ("research", "submission") and res["export"] is not None:
-        from .research import research_review
-
-        res["research"] = research_review(s, adm.run_id, budget=review_budget)
-        if mode == "submission":
-            from .package import build
-
-            res["package"] = build(s, adm.run_id)
-    return res
+    v = finalize(s, adm.run_id)
+    if v is not None and _store(s).get_run(adm.run_id)["exec_status"] == "completed" and mode != "draft":
+        stages = continue_stages(s, adm.run_id)
+        res = _result(s, adm.run_id, export.current_version(s.home, adm.run_id))
+        res.update({k: stages[k] for k in ("research", "package") if k in stages})
+        return res
+    return _result(s, adm.run_id, v)
 
 
 def finalize(s: Settings, run_id: str, export_run: str | None = None, label: str | None = None) -> Path | None:
@@ -134,7 +177,8 @@ def finalize(s: Settings, run_id: str, export_run: str | None = None, label: str
         return None
     if sha is None or not artifacts.verify(s.home, sha):
         return None
-    existing = export.find_export(s.home, export_run, artifact_sha=sha)
+    # Same bytes can be first saved as partial work and later accepted as complete: match the label too.
+    existing = export.find_export(s.home, export_run, artifact_sha=sha, label=label)
     if existing:
         return existing
     out = artifacts.artifact_path(s.home, sha)
@@ -234,6 +278,10 @@ def revise(s: Settings, run_id: str, request: str, use_review: bool = False, wai
         return _result(s, adm.run_id, None)
     out = _result(s, adm.run_id, finalize(s, adm.run_id) if _store(s).get_run(adm.run_id)["exec_status"]
                   == "completed" else None)
+    rejected = artifacts.latest(_store(s), adm.run_id, ("rejected",))
+    out["rejected_candidate"] = artifacts.artifact_path(s.home, rejected) if rejected and out["export"] is None else None
+    cur = export.current_version(s.home, run_id)
+    out["current_version"] = cur.name if cur else None
     return out
 
 

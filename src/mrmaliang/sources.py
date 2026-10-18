@@ -131,6 +131,10 @@ def _title(text: str, fallback: str) -> str:
 
 
 def _document(path: Path, key: str, bdir: Path) -> SourceEntry:
+    if not path.is_file():
+        (bdir / "text" / f"{key}.txt").write_text("")
+        return SourceEntry(key=key, kind="document", title=path.name, original_path=str(path), sha256="",
+                           extraction="failed", problems=[f"{path}: not found"])
     ext = path.suffix.lower()
     dest = bdir / "files" / f"{key}{ext}"
     shutil.copy2(path, dest)
@@ -166,8 +170,12 @@ def _document(path: Path, key: str, bdir: Path) -> SourceEntry:
 def _repo(spec: RepoSpec, bdir: Path) -> SourceEntry:
     root = Path(spec.path)
     git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, check=True)
-    commit = git("rev-parse", f"{spec.commit}^{{commit}}").stdout.decode().strip()
-    data = git("archive", "--format=tar", commit, "--", *spec.paths).stdout
+    try:
+        commit = git("rev-parse", f"{spec.commit}^{{commit}}").stdout.decode().strip()
+        data = git("archive", "--format=tar", commit, "--", *spec.paths).stdout
+    except (subprocess.CalledProcessError, OSError) as e:
+        detail = e.stderr.decode(errors="replace").strip() if isinstance(e, subprocess.CalledProcessError) else str(e)
+        raise PreparationError([f"repository {root}@{spec.commit} paths {spec.paths}: {detail}"]) from None
     with tarfile.open(fileobj=io.BytesIO(data)) as tf:
         tf.extractall(bdir / "repo", filter="data")
     try:
