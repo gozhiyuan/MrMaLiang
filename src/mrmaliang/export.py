@@ -57,7 +57,8 @@ def _suffix(status: str) -> str:
         status, "" if provenance.is_audited(status) else " [unaudited data]")
 
 
-def _copy_assets(out_dir: Path, checks_dir: Path, dest: Path, bundle: Bundle, home: Home) -> AssetIndex:
+def _copy_assets(out_dir: Path, checks_dir: Path, dest: Path, bundle: Bundle, home: Home,
+                 review_supported: frozenset = frozenset()) -> AssetIndex:
     """Author files go to assets-source/ as inactive evidence; only host-rendered outputs go to assets/."""
     from .assets import load_figure, load_table
     from .checks import asset_index
@@ -71,7 +72,8 @@ def _copy_assets(out_dir: Path, checks_dir: Path, dest: Path, bundle: Bundle, ho
         root = src_assets / sub
         for d in sorted(p for p in root.glob("*") if p.is_dir()) if root.exists() else []:
             a = loader(d)
-            statuses[a.label] = provenance.data_status(d, bundle, attestations=atts)["status"]
+            statuses[a.label] = provenance.data_status(d, bundle, attestations=atts,
+                                                       review_supported=f"asset:{a.label}" in review_supported)["status"]
             rendered = Path(checks_dir) / "render" / f"fig-{d.name}"
             if sub == "figures" and a.ok:
                 for f in ("figure.png", "figure.svg"):
@@ -124,26 +126,9 @@ def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage
     for extra in ("completion.json", "changes.md"):
         if (out_dir / extra).exists():
             shutil.copy2(out_dir / extra, tmp / extra)
-    idx = _copy_assets(out_dir, Path(checks_dir), tmp, bundle, home)
     pandoc = tools.pandoc(home)
-    problems = list(problems)
-    # Expand labels, captions and table cells first, then apply the content policy to the document the
-    # renderer actually consumes.
-    body, xprobs = rewrite(src_md, idx)
-    if pandoc:
-        found = markdown_problems(body, pandoc, root=tmp)
-        if found:
-            problems += [f"content removed from rendering: {p}" for p in found]
-            body = strip_raw(body, pandoc, root=tmp)
-    neutral = neutralize_math(body)
-    if neutral != body:
-        problems.append("math with denied TeX commands rendered as verbatim code")
-        body = neutral
-    for label, entry in [(f"fig:{k}", v) for k, v in idx.figures.items()] + \
-            [(f"tbl:{k}", v) for k, v in idx.tables.items()]:
-        if "unavailable" in entry and (("{{figure:" if label.startswith("fig") else "{{table:")
-                                       + label.split(":", 1)[1] + "}}") in src_md:
-            problems.append(f"asset {label} unavailable: {entry['unavailable']}")
+    body, doc_problems, xprobs = render_document(home, out_dir, bundle, Path(checks_dir), tmp)
+    problems = list(problems) + doc_problems
     status = "partial" if problems else "complete"
     header = UNQUALIFIED + ("\n" + PARTIAL if status == "partial" else "")
     (tmp / "manuscript.md").write_text(header + "\n\n" + body)
@@ -170,6 +155,35 @@ def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage
     final = root / f"v{n}"
     os.rename(tmp, final)
     return final
+
+
+def render_document(home: Home, out_dir: Path, bundle: Bundle, checks_dir: Path, dest: Path,
+                    review_supported: frozenset = frozenset()) -> tuple[str, list[str], list[str]]:
+    """Copy assets into `dest` and return the fully expanded, policy-checked Markdown body.
+
+    Labels, captions and table cells are expanded first; the content policy then applies to the
+    document the renderer actually consumes.
+    """
+    src_md = (out_dir / "manuscript.md").read_text(errors="replace")
+    idx = _copy_assets(out_dir, checks_dir, dest, bundle, home, review_supported)
+    pandoc = tools.pandoc(home)
+    problems: list[str] = []
+    body, xprobs = rewrite(src_md, idx)
+    if pandoc:
+        found = markdown_problems(body, pandoc, root=dest)
+        if found:
+            problems += [f"content removed from rendering: {p}" for p in found]
+            body = strip_raw(body, pandoc, root=dest)
+    neutral = neutralize_math(body)
+    if neutral != body:
+        problems.append("math with denied TeX commands rendered as verbatim code")
+        body = neutral
+    for label, entry in [(f"fig:{k}", v) for k, v in idx.figures.items()] + \
+            [(f"tbl:{k}", v) for k, v in idx.tables.items()]:
+        if "unavailable" in entry and (("{{figure:" if label.startswith("fig") else "{{table:")
+                                       + label.split(":", 1)[1] + "}}") in src_md:
+            problems.append(f"asset {label} unavailable: {entry['unavailable']}")
+    return body, problems, xprobs
 
 
 def _title(vdir: Path) -> str:

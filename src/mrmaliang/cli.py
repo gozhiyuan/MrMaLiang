@@ -79,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     q = sub.add_parser("revise")
     q.add_argument("run"); q.add_argument("--request", required=True); q.add_argument("--use-review", action="store_true")
     q = sub.add_parser("package"); q.add_argument("run"); q.add_argument("--version", type=int)
+    q.add_argument("--rebuild", action="store_true", help="rebuild even if a valid package exists")
     q = sub.add_parser("attest")
     q.add_argument("kind", choices=["source", "data"]); q.add_argument("target"); q.add_argument("--by", required=True)
     q.add_argument("--sha", help="sha being attested (default: the source sha for sources)")
@@ -133,8 +134,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "package":
         from .package import build
 
-        r = build(s, args.run, args.version)
-        print(f"package {r['dir']} ok={r['ok']} submission_ready={r['readiness']['submission_ready']}")
+        r = build(s, args.run, args.version, force=args.rebuild)
+        print(f"package {r['dir']} ok={r['ok']} submission_ready={r['readiness']['submission_ready']}"
+              + (" (reused)" if r.get("reused") else ""))
+        for fmt, st in r["formats"].items():
+            print(f"  {fmt}: {st}")
         for p in r["problems"]:
             print(f"  problem: {p}")
         return 0 if r["ok"] else 4

@@ -1,4 +1,9 @@
-"""Paper package: every file bound to one manuscript snapshot; a PDF failure never removes the rest."""
+"""Paper package bound to one manuscript version and its current assessment.
+
+A package is reused only when its files verify and its identity (manuscript, assessment, tools,
+policy) is unchanged. Rebuilds happen in a temporary directory; a previous package is kept as
+package-prev-<n>. Formatting repairs never require a writing-model invocation.
+"""
 
 from __future__ import annotations
 
@@ -10,9 +15,15 @@ import shutil
 import uuid
 from pathlib import Path
 
-from . import export, readiness, research
-from .app import Settings, _current
-from .export import _render_format
+from malaclaw import artifacts
+
+from . import checks as checks_mod, provenance, tools
+from .app import Settings
+from .assessment import assess, version_dir
+from .export import UNQUALIFIED, _render_format, render_document
+from .sources import load_bundle
+
+PACKAGE_POLICY = "2"
 
 
 def to_bibtex(refs: list[dict]) -> str:
@@ -38,60 +49,94 @@ def _sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def build(s: Settings, run_id: str, version: int | None = None) -> dict:
-    v = (s.home.exports / run_id / f"v{version}") if version else _current(s, run_id)[0]
-    final = v / "package"
-    if (final / "package.json").exists():
-        return json.loads((final / "result.json").read_text()) | {"dir": final}
+def _identity(meta: dict, rd: dict, home) -> str:
+    tools_sha = _sha(home.tools_path) if home.tools_path.exists() else "-"
+    return hashlib.sha256(json.dumps({"manuscript": meta["manuscript_sha"], "assessment": rd["assessment_id"],
+                                      "tools": tools_sha, "policy": PACKAGE_POLICY}, sort_keys=True).encode()
+                          ).hexdigest()
+
+
+def _reusable(pkg: Path, ident: str) -> dict | None:
+    try:
+        result = json.loads((pkg / "result.json").read_text())
+        manifest = json.loads((pkg / "package.json").read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
+    if not result.get("ok") or result.get("identity") != ident:
+        return None
+    for rel, sha in manifest["files"].items():
+        p = pkg / rel
+        if not p.is_file() or _sha(p) != sha:
+            return None
+    return result
+
+
+def build(s: Settings, run_id: str, version: int | None = None, force: bool = False) -> dict:
+    v = version_dir(s, run_id, version)
     meta = json.loads((v / "export.json").read_text())
+    rd = assess(s, run_id, meta["version"])
+    ident = _identity(meta, rd, s.home)
+    final = v / "package"
+    if not force:
+        reused = _reusable(final, ident)
+        if reused is not None:
+            return reused | {"dir": final, "reused": True}
+    b = load_bundle(Path(meta["bundle_dir"]))
+    out = artifacts.artifact_path(s.home, meta["artifact_sha"])
+    cdir = Path(rd["checks_dir"])
+    if not cdir.exists():
+        checks_mod.run_checks(out, b, tools.pandoc(s.home), dest=cdir, attestations=provenance.attestations(s.home),
+                              review_supported=set(rd.get("review_supported", [])))
     tmp = v / f".pkg-{uuid.uuid4().hex}"
     tmp.mkdir()
-    for f in ("manuscript.md", "references.json", "manuscript.source.md", "sources.md", "completion.json"):
-        if not (v / f).exists():
-            continue
-        shutil.copyfile(v / f, tmp / f)
-    if (v / "assets").exists():
-        shutil.copytree(v / "assets", tmp / "assets")
-        for dp, _ds, fs in os.walk(tmp / "assets"):
-            for f in fs:
-                os.chmod(Path(dp) / f, 0o644)
+    try:
+        result = _build_into(s, tmp, v, meta, rd, b, out, cdir, ident)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)  # an interrupted rebuild leaves the prior package untouched
+        raise
+    if final.exists():
+        n = 1 + max([int(p.name.rsplit("-", 1)[1]) for p in v.glob("package-prev-*")] or [0])
+        os.rename(final, v / f"package-prev-{n}")
+    os.rename(tmp, final)
+    return result | {"dir": final, "reused": False}
+
+
+def _build_into(s, tmp: Path, v: Path, meta: dict, rd: dict, b, out: Path, cdir: Path, ident: str) -> dict:
+    body, problems, xprobs = render_document(s.home, out, b, cdir, tmp, frozenset(rd.get("review_supported", [])))
+    (tmp / "manuscript.md").write_text(UNQUALIFIED + "\n\n" + body)
+    for f in ("references.json", "manuscript.source.md", "sources.md", "completion.json"):
+        if (v / f).exists():
+            shutil.copyfile(v / f, tmp / f)
     if (v / "review").exists():
         shutil.copytree(v / "review", tmp / "review")
     (tmp / "refs.bib").write_text(to_bibtex(json.loads((tmp / "references.json").read_text())))
-    problems: list[str] = []
-    problems += [p for p in meta.get("xref_problems", []) if not p.startswith("unreferenced")]
-    md = (tmp / "manuscript.md").read_text()
-    for img in re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", md):
+    problems = [p for p in problems] + [p for p in xprobs if not p.startswith("unreferenced")]
+    for img in re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", body):
         if not (tmp / img).exists():
             problems.append(f"missing asset file {img}")
-    formats = {fmt: _render_format(s.home, tmp, fmt, __import__("mrmaliang.tools", fromlist=["pandoc"]).pandoc(s.home))
-               for fmt in ("html", "pdf")}
+    pandoc = tools.pandoc(s.home)
+    formats = {fmt: _render_format(s.home, tmp, fmt, pandoc) for fmt in ("html", "pdf")}
     for fmt, st in formats.items():
         if not st.startswith("ok"):
             problems.append(f"{fmt} build failed: {st}")
         elif "citation" in st.lower() and "warnings" in st.lower():
             problems.append(f"{fmt}: citeproc warnings: {st}")
-    pkg = {"ok": not problems, "problems": problems}
-    base = None
-    if (v / "review" / "readiness.json").exists():
-        base = json.loads((v / "review" / "readiness.json").read_text())
-    else:
-        base = research.current_readiness(s, run_id)
-    rd = dict(base)
-    rd["package_build"] = {"pass": pkg["ok"], "reason": "ok" if pkg["ok"] else "build problems", "items": problems}
-    rd["submission_ready"] = bool(rd.get("research_ready")) and pkg["ok"]
-    (tmp / "readiness.json").write_text(json.dumps(rd, indent=1))
-    lines = ["# Build report", "", f"- manuscript sha: `{meta['manuscript_sha']}`", ""]
+    ok = not problems
+    readiness = dict(rd)
+    readiness["package_build"] = {"pass": ok, "reason": "ok" if ok else "build problems", "items": problems}
+    readiness["submission_ready"] = bool(rd.get("research_ready")) and ok
+    (tmp / "readiness.json").write_text(json.dumps(readiness, indent=1))
+    lines = ["# Build report", "", f"- manuscript sha: `{meta['manuscript_sha']}`",
+             f"- assessment: `{rd['assessment_id'][:16]}`", ""]
     lines += [f"- {k}: {st}" for k, st in formats.items()]
     lines += ["", "## Problems", ""] + ([f"- {p}" for p in problems] or ["- none"])
-    lines += ["", "## Readiness", "", f"- research_ready: {rd.get('research_ready')}",
-              f"- submission_ready: {rd['submission_ready']}",
+    lines += ["", "## Readiness", "", f"- research_ready: {readiness.get('research_ready')}",
+              f"- submission_ready: {readiness['submission_ready']}",
               "- A successful build is not scientific approval. Human review of central claims remains required."]
     (tmp / "build-report.md").write_text("\n".join(lines) + "\n")
     files = {str(p.relative_to(tmp)): _sha(p) for p in sorted(tmp.rglob("*")) if p.is_file()}
     (tmp / "package.json").write_text(json.dumps({"manuscript_sha": meta["manuscript_sha"], "version": meta["version"],
-                                                  "files": files}, indent=1))
-    result = {"ok": pkg["ok"], "problems": problems, "formats": formats, "readiness": rd}
+                                                  "identity": ident, "files": files}, indent=1))
+    result = {"ok": ok, "problems": problems, "formats": formats, "readiness": readiness, "identity": ident}
     (tmp / "result.json").write_text(json.dumps(result, indent=1))
-    os.rename(tmp, final)
-    return result | {"dir": final}
+    return result
