@@ -593,3 +593,16 @@ Every item below is implemented and tested offline. The verification record is `
 **What `research_ready` means:** the manuscript passes the implemented review policy above under the recorded assessment. It is not publication certification. Model judgments are review evidence, not truth, and human review of central claims remains required.
 
 **Supported operating envelope:** not yet measured. Live evaluation (T15–T19) is pending authorisation. The default target of 4,000 words is a setting, not a demonstrated capacity, and nothing here supports claims at the historical long-survey scale.
+
+
+## Appendix C. Follow-up review dispositions (review-2026-10-18)
+
+| ID | Contract now in force |
+|---|---|
+| F01 | Asset text is escaped to the supported subset. On the final AST, all attribute key-values are removed, ids and classes must be plain identifiers, links are limited to http(s)/mailto/#, and images are confined to assets/. The same policy applies to export and package. |
+| F02 | The guardian stops its entire process group (members signalled individually, SIGKILL after grace) on supervisor loss, hard deadline, SIGTERM and normal worker exit. Detached processes are out of scope. |
+| F03 | Recorded leader start time matches (alive or zombie) → clean the group. Different start time → PID reused, nothing signalled. Unreadable process table → uncertain. |
+| F04 | Units are checked on each row's own source line. A different known unit adjacent to a value → `mismatch`. A missing unit → `values_present`. |
+| F05 | `wall_seconds_limit` is cumulative active time. Attempts sharing a wall-limited budget are serialised, and lost/settled attempts are charged elapsed time as unknown. |
+| F06 | A bundle's identity is the hash of its content manifest. Assessment verifies the bundle and manuscript artifact before any cache lookup. Corruption gives an all-failing, non-cached result, and packaging refuses. |
+| F07 | Obligations come from the validated asset reader. An unreadable or missing asset keeps a conservative `asset:` obligation. |

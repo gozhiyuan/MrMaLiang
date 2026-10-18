@@ -11,7 +11,9 @@ milestones; the scientific layer (spec §10–11) is part of overall success but
 | Corrected offline candidate | 2026-10-18 (MalaClaw `4ce1491`, MrMaLiang see `docs/verification/2026-10-18-offline-candidate.md`) |
 | Live authorisation granted | _pending_ |
 | Live evaluation window | _not started; requires a separate prospective decision_ |
-| Decision | _pending (current disposition: corrected offline candidate)_ |
+| Follow-up review | 2026-10-18: sign-off withheld; F01–F07 + incomplete T14 |
+| Follow-up fixes | 2026-10-18: F01–F07 fixed, E01 evaluation preparation (see `docs/verification/2026-10-18-followup.md`) |
+| Decision | _pending (current status: offline candidate under re-review; literature inputs, model, allowances pending)_ |
 
 **Window note.** The source design starts its five-working-day window at implementation, which was 2026-10-17. This
 record previously said the window starts at live authorisation. Both are recorded here. Implementation and the
@@ -22,8 +24,9 @@ If a new window is needed, it is a separate prospective decision with its own da
 
 - MalaClaw v2 and MrMaLiang v2 are implemented. All nine reviewed defects are fixed with owning tests, and the
   installed journeys pass with a fake model. See `docs/verification/2026-10-18-offline-candidate.md`.
-- The evaluation plan is frozen in `evaluation/manifest.json`. The model, the literature inputs and all numeric
-  allowances are **pending**.
+- `evaluation/manifest.json` is a **draft**. The codebase and conflicting cases are frozen and dry-run
+  (`evaluation/dry_run.sh`). The literature inputs, model and all numeric allowances are **pending**, and
+  `evaluation/AUTHORIZATION.json` does not exist, so live runs are refused.
 - **Not yet proven:** real Claude Code qualification, real manuscript usefulness, real interruption and resume,
   and the supported size envelope. Fixtures are not live evidence.
 

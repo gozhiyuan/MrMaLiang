@@ -3,6 +3,8 @@
 Date: 2026-10-18. Work list: `rescope-implementation/greenfield-v2-remaining-work.md` (baseline MalaClaw
 `2511296`, MrMaLiang `4c86231`).
 
+**Historical record.** The follow-up review (`review-2026-10-18.md`) withheld sign-off and found F01–F07, which are now fixed — see `2026-10-18-followup.md`. Original disposition at the time:
+
 **Disposition: corrected offline candidate.** T01–T14 are accepted offline. Live evidence (T15–T19) is
 **pending authorisation**. Nothing here establishes native confinement, writing quality, live recovery, cost or
 the old flagship scale.
