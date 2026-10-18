@@ -108,3 +108,9 @@ def source_file(tmp_path):
     p = tmp_path / "results.md"
     p.write_text("# Results\n\nModel A had latency 4 ms.\nModel B had latency 7 ms.\n")
     return p
+
+
+@pytest.fixture(autouse=True)
+def _never_real_claude(monkeypatch):
+    """No offline test may reach the real Claude CLI, even through a default executable name."""
+    monkeypatch.setenv("MALACLAW_FORBID_REAL_CLAUDE", "1")
