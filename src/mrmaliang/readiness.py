@@ -10,7 +10,7 @@ from .provenance import IDENTITY_OK, effective_identity
 from .review import Ledger
 from .sources import Bundle
 
-ASSET_CHECKS = ("content", "figures", "tables", "equations", "codebase")
+ASSET_CHECKS = ("content", "crossrefs", "figures", "tables", "equations", "codebase")
 
 
 def outcome(d: dict | None, central: bool, state: str) -> str:
