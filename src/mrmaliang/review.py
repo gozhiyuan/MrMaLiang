@@ -254,3 +254,15 @@ def scorecard_problems(scorecard: dict, ledger: Ledger, rubric: dict) -> dict:
             unsupported.append(name)
     return {"dangling": dangling, "unsupported_score": unsupported, "unknown_dimensions": unknown_dims,
             "rubric_mismatch": scorecard.get("rubric_sha") not in (None, rubric_sha())}
+
+
+def ledger_to_json(led: Ledger) -> dict:
+    return {"context_sha": led.context_sha, "truncated": led.truncated, "rejected": led.rejected,
+            "conflicts": led.conflicts,
+            "accepted": {ob: [r.__dict__ for r in rows] for ob, rows in led.accepted.items()}}
+
+
+def ledger_from_json(d: dict) -> Ledger:
+    return Ledger(context_sha=d["context_sha"], truncated=d.get("truncated", False),
+                  rejected=d.get("rejected", []), conflicts=d.get("conflicts", {}),
+                  accepted={ob: [Row(**r) for r in rows] for ob, rows in d.get("accepted", {}).items()})
