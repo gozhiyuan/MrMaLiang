@@ -111,8 +111,8 @@ def locator_problem(bundle: Bundle, key: str, loc: str | None) -> str | None:
 
 def manuscript_problems(out_dir: Path, bundle: Bundle) -> list[str]:
     md = (out_dir / "manuscript.md").read_text(errors="replace")
-    it = inventory(md)
-    problems: list[str] = []
+    it = inventory(md, out_dir)
+    problems: list[str] = list(it.diagnostics)
     for c in it.citations:
         msg = locator_problem(bundle, c.key, c.locator)
         if msg:

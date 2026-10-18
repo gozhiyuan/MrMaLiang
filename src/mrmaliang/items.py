@@ -42,6 +42,7 @@ class Sentence:
     text: str
     text_sha: str
     kind: str  # sentence | list_item | table_row | caption
+    location: str = ""  # manuscript.md:<line> or assets/<...>#caption|#row<i>
 
 
 @dataclass
@@ -54,6 +55,7 @@ class Items:
     equations: list[str] = field(default_factory=list)
     label_refs: list[tuple[str, str]] = field(default_factory=list)
     defined_labels: list[str] = field(default_factory=list)
+    diagnostics: list[str] = field(default_factory=list)
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -126,7 +128,13 @@ def _split_sentences(text: str) -> list[str]:
     return [restore(p) for p in parts]
 
 
-def inventory(md: str) -> Items:
+def _fmt(v) -> str:
+    return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+
+
+def inventory(md: str, out_dir=None) -> Items:
+    """Inventory the manuscript and, when `out_dir` is given, the captions and table rows of the assets
+    its placeholders insert, so every delivered statement and citation has an item."""
     it = Items()
     section = "sec:_front"
     used_slugs: dict[str, int] = {}
@@ -134,13 +142,14 @@ def inventory(md: str) -> Items:
     para: list[str] = []
     pending_list: list[str] = []
 
-    def add(text: str, kind: str) -> None:
+    def add(text: str, kind: str, location: str = "") -> None:
         text = " ".join(text.split())
         if not text:
             return
         counter["s"] += 1
         sid = f"s:{counter['s']}"
-        it.sentences.append(Sentence(sid, section, text, hashlib.sha256(text.encode()).hexdigest()[:16], kind))
+        it.sentences.append(Sentence(sid, section, text, hashlib.sha256(text.encode()).hexdigest()[:16], kind,
+                                     location or f"manuscript.md:{pos['line']}"))
         for g in CITE_GROUP_RE.finditer(text):
             for key, loc in _cites_in_group(g.group(1)):
                 counter["cite"] += 1
@@ -152,16 +161,38 @@ def inventory(md: str) -> Items:
         for m in LABEL_REF_RE.finditer(text):
             it.label_refs.append((sid, m.group(1).rstrip(".")))
 
+    pos = {"line": 1, "para": 1, "list": 1}
+
     def flush_para():
         if para:
+            pos["line"] = pos["para"]
             for s in _split_sentences(" ".join(para)):
                 add(s, "sentence")
             para.clear()
 
     def flush_list():
         if pending_list:
+            pos["line"] = pos["list"]
             add(" ".join(pending_list), "list_item")
             pending_list.clear()
+
+    def asset_items(label: str) -> None:
+        if out_dir is None:
+            return
+        from pathlib import Path
+
+        from .assets import load
+
+        a = load(Path(out_dir), label)
+        sub = "figures" if a.kind == "figure" else "tables"
+        if a.problems:
+            it.diagnostics.append(f"{label}: content could not be fully inventoried ({'; '.join(a.problems)})")
+        if a.caption:
+            add(a.caption, "caption", f"assets/{sub}/{a.id}/spec.json#caption")
+        if a.kind == "table":
+            for i, row in enumerate(a.rows):
+                add("; ".join(f"{h}: {_fmt(row[h])}" for h in a.header), "table_row",
+                    f"assets/tables/{a.id}/table.csv#row{i}")
 
     lines = md.splitlines()
     i = 0
@@ -169,6 +200,7 @@ def inventory(md: str) -> Items:
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        pos["line"] = i + 1
         if fence:
             if stripped.startswith(fence):
                 fence = None
@@ -221,8 +253,10 @@ def inventory(md: str) -> Items:
             flush_para(); flush_list()
             if m:
                 it.figures.append(m.group(1)); it.defined_labels.append(f"fig:{m.group(1)}")
+                asset_items(f"fig:{m.group(1)}")
             else:
                 it.tables.append(m2.group(1)); it.defined_labels.append(f"tbl:{m2.group(1)}")
+                asset_items(f"tbl:{m2.group(1)}")
             i += 1
             continue
         if stripped.startswith("|"):
@@ -243,6 +277,7 @@ def inventory(md: str) -> Items:
         lm = LIST_RE.match(line)
         if lm:
             flush_para(); flush_list()
+            pos["list"] = i + 1
             pending_list.append(lm.group(1))
             i += 1
             continue
@@ -251,6 +286,8 @@ def inventory(md: str) -> Items:
             i += 1
             continue
         flush_list()
+        if not para:
+            pos["para"] = i + 1
         para.append(stripped.lstrip("> ").strip())
         i += 1
     flush_para(); flush_list()

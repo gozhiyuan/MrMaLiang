@@ -80,7 +80,7 @@ def research_review(s: Settings, run_id: str, budget: dict | None = None, cont: 
     out = artifacts.artifact_path(s.home, meta["artifact_sha"])
     checks_dir = s.home.root / "checks" / meta["artifact_sha"]
     checks = load_checks(checks_dir)
-    items = inventory((out / "manuscript.md").read_text(errors="replace"))
+    items = inventory((out / "manuscript.md").read_text(errors="replace"), out)
     base = review.base_obligations(items, out)
     ctx = _context(meta, items, b, out, base, checks)
     sdir = _state_dir(s, run_id, v)
@@ -176,7 +176,7 @@ def current_readiness(s: Settings, run_id: str) -> dict:
     if (sdir / "readiness.json").exists():
         return json.loads((sdir / "readiness.json").read_text())
     out = artifacts.artifact_path(s.home, meta["artifact_sha"])
-    items = inventory((out / "manuscript.md").read_text(errors="replace"))
+    items = inventory((out / "manuscript.md").read_text(errors="replace"), out)
     checks = load_checks(s.home.root / "checks" / meta["artifact_sha"])
     earlier = any((p / "review" / "readiness.json").exists() for p in versions(s.home, run_id) if p != v)
     base = review.base_obligations(items, out)

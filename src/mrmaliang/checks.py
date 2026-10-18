@@ -106,7 +106,7 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | N
     render_root.mkdir(parents=True, exist_ok=True)
     md_path = out_dir / "manuscript.md"
     md = md_path.read_text(errors="replace")
-    it = inventory(md)
+    it = inventory(md, out_dir)
     bsha = bundle.sha()
     res = {n: CheckResult(n) for n in NAMES}
 
