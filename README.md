@@ -28,10 +28,13 @@ maliang draft "Describe the training loop" --repo ../proj@<commit>:src --type co
 maliang status [RUN]
 maliang review RUN                         # optional editorial review (advisory)
 maliang revise RUN --request "Shorten section 2" [--use-review]
-maliang resume RUN                         # explicit continuation after quota/interruption
+maliang resume RUN                         # explicit continuation after quota/interruption (draft only)
+maliang continue RUN                       # run remaining stages selected with --mode research|submission
+maliang export RUN                         # deterministic (re-)export of saved work; no model call
 maliang research-review RUN [--continue] [--tokens N --wall S]
-maliang package RUN                        # HTML/PDF + bibliography + readiness
-maliang attest source src03 --run RUN --by NAME
+maliang package RUN [--version N] [--rebuild]   # HTML/PDF + bibliography + readiness; failed builds retry
+maliang attest source src03 --run RUN --by NAME  # explicit human attestation of a source identity
+maliang attest data tbl:results --run RUN --by NAME
 maliang draft ... --mode research|submission
 ```
 
@@ -39,13 +42,33 @@ Citations use pandoc syntax with real locators: `[@src03, p. 12]`, `[@src03, ll.
 `[@repo, src/x.py:10-30]`. Labels `{#sec:x}`, `$$..$$ {#eq:x}`, `{{figure:x}}`, `{{table:x}}` are
 rewritten by the host before pandoc.
 
+## Delivery and recovery
+
+- A manuscript that exists is always exported. Malformed figures or tables become named placeholders. A draft whose
+  output contract failed (e.g. a bad `completion.json`) is exported as an explicit `partial-draft` while the job
+  stays failed.
+- Interrupted drafts export their newest saved snapshot. `resume` continues from that snapshot, never from the
+  original seed. Partial or rejected revisions never replace the current version.
+- Captions and table cells are escaped as plain text (citations, `@label` references and inline math still work).
+  The content policy is applied to the fully expanded document. Author asset files are kept in `assets-source/`
+  as evidence only.
+
+## Data statuses
+
+`evidence_checked` means each row's labels and values sit on one line at the cited locator and the declared units
+appear there. That is co-location, not proof of experimental correctness. `values_present` (values found,
+association not established) and `declared` (locator not checkable) need a current review that supports the
+asset, or an explicit attestation. A host-detected `mismatch` cannot be overridden.
+
 ## What readiness means
 
 `research_ready` requires: no manuscript validation problems; every citation resolves and every cited
 source identity is resolved, attested or pinned; every review obligation (every sentence classified,
 every citation and asset judged) has a valid disposition; no blocking finding in the truth table; all
 asset checks pass with audited data. `submission_ready` additionally requires a clean package build.
-Scores are advisory. Human review of central claims is always required.
+Scores are advisory. Human review of central claims is always required. Readiness is recomputed from current
+dependencies (attestations, resolutions, review context, rubric, tools), so `status` and `package` always agree.
+`research_ready` means "passes the implemented review policy", not publication certification.
 
 ## What is not claimed
 

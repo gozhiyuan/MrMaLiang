@@ -5,17 +5,27 @@ milestones; the scientific layer (spec §10–11) is part of overall success but
 
 | Field | Value |
 |---|---|
-| Implementation (offline candidate) completed | 2026-10-17 |
+| Implementation started (design's window start) | 2026-10-17 |
+| First offline candidate | 2026-10-17 (MalaClaw `2511296`, MrMaLiang `4c86231`) |
+| Implementation review received | 2026-10-17 (nine confirmed defects R1–R9) |
+| Corrected offline candidate | 2026-10-18 (MalaClaw `4ce1491`, MrMaLiang see `docs/verification/2026-10-18-offline-candidate.md`) |
 | Live authorisation granted | _pending_ |
-| Window start | _set when live evaluation is authorised_ |
-| Window end | _start + 5 working days; not rolled forward automatically_ |
-| Decision | _pending_ |
+| Live evaluation window | _not started; requires a separate prospective decision_ |
+| Decision | _pending (current disposition: corrected offline candidate)_ |
+
+**Window note.** The source design starts its five-working-day window at implementation, which was 2026-10-17. This
+record previously said the window starts at live authorisation. Both are recorded here. Implementation and the
+review repair took two calendar days. The live evaluation window has **not** been started or silently restarted.
+If a new window is needed, it is a separate prospective decision with its own dates and allowance.
 
 ## Status of the offline candidate
 
-- MalaClaw v2 and MrMaLiang v2 implemented with fake-CLI tests and an installed-package test.
-- **Not yet proven:** real Claude Code qualification, real manuscript quality, real interruption/resume.
-  Fixtures are not live evidence.
+- MalaClaw v2 and MrMaLiang v2 are implemented. All nine reviewed defects are fixed with owning tests, and the
+  installed journeys pass with a fake model. See `docs/verification/2026-10-18-offline-candidate.md`.
+- The evaluation plan is frozen in `evaluation/manifest.json`. The model, the literature inputs and all numeric
+  allowances are **pending**.
+- **Not yet proven:** real Claude Code qualification, real manuscript usefulness, real interruption and resume,
+  and the supported size envelope. Fixtures are not live evidence.
 
 ## Live evaluation checklist (each step needs its own explicit authorisation and limits)
 

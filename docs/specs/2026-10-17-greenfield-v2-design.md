@@ -128,12 +128,14 @@ JobSpec(app, job_type, version, inputs: dict[name, sha256], adapter: str,
 2. **Run eligibility:** a new run, or a resume of a run in an eligible state (see Resume). If a live attempt exists, the unique index rejects the insert and the command reports `already_active` with the attempt id.
 3. **Capacity:** live attempts (`phase != 'ended'`) ≥ `max_workers` means `queued`/`capacity`.
 4. **Budget** (if `budget_id`):
+   - Ownership is per attempt: `attempts.budget_id` records the budget that admitted the attempt and never changes. Aggregation uses it, so moving a run to a new budget never moves history. Pre-migration attempts (NULL) count conservatively against their run's current budget and are reported as `unattributed`.
    - Invocation charge = count of the budget's attempts with `dispatch != 'known_not_dispatched'`. Reserved and in-flight attempts count. If charge ≥ `invocation_limit`, the run becomes `blocked`/`budget_exhausted`.
    - Tokens: a budget with `token_limit` **serialises model execution**. If any live attempt exists in the budget, the run becomes `queued`/`budget_serialised`. Otherwise known tokens ≥ limit means `blocked`/`budget_exhausted`. In-flight overshoot of one invocation is possible and documented. It is a soft limit.
    - Any attempt in the budget with `usage.known = 0` and `usage_disposition IS NULL` means `blocked`/`unknown_usage`, naming those attempt ids. `malaclaw accept-usage <attempt>` sets the disposition for that attempt only.
-   - Budgets are never refilled automatically.
+   - Wall time: if `wall_seconds_limit` is set, recorded `active_seconds` ≥ limit means `blocked`/`budget_exhausted`, and each attempt's deadline is capped by the remaining wall time.
+   - Exhaustion messages name the limit (invocation, token, wall-time). Budgets are never refilled automatically.
 5. **Qualification** of the adapter **configuration** (§5). Failure means `blocked`/`adapter_unqualified`.
-6. Insert the attempt with `phase='reserved'`, `dispatch='none'`, `fence = runs.current_fence + 1`, and `deadline_at = now + wall_seconds`. Update `current_fence` and set the run to `running`.
+6. Insert the attempt with `phase='reserved'`, `dispatch='none'`, `budget_id`, `fence = runs.current_fence + 1`, and `deadline_at = now + min(wall_seconds, remaining budget wall time)`. Update `current_fence` and set the run to `running`. A budget change requested by resume is applied inside this transaction, only after eligibility checks pass.
 
 ### Startup handshake and supervision
 
@@ -141,8 +143,10 @@ Every attempt is owned by a detached **supervisor** process, `python -m malaclaw
 
 1. The CLI spawns the supervisor. If that `Popen` raises, the CLI sets `phase='ended'`, `dispatch='known_not_dispatched'`, outcome `spawn_refused`, run `failed`. The reservation is released.
 2. The supervisor's first act, in one transaction: if `phase='reserved'` and the fence matches, record `sup_pid`, `sup_start` (process start time), `phase='starting'`. Otherwise it exits without doing anything.
-3. The supervisor re-checks adapter qualification, then spawns the worker as a child in **its own** process group (the supervisor's session). On exec failure: `dispatch='known_not_dispatched'`, outcome `spawn_refused`. On success it records `worker_pid`, `worker_pgid`, `worker_start`, `dispatch='dispatched'`, `phase='running'` in one transaction.
-4. The CLI waits up to 15 s for `phase ∈ {starting, running, ended}` and reports the result. A timeout is reported as "starting", not as failure.
+3. The supervisor re-checks adapter qualification, then starts a **guardian** (`python -m malaclaw.guardian`) in its own process group. The guardian is passed a pipe, the hard deadline, a launch-marker path and the supervisor's PID. It blocks until it receives "go".
+4. In one transaction, if the attempt is still `starting`, its fence is current and no cancel was requested, the supervisor records the guardian as the worker (`worker_pid/pgid/start`) with `dispatch='launching'` and `phase='running'`. Only then does it write "go" and set `dispatch='dispatched'`. If the conditions fail, it closes the pipe and the guardian exits without running anything.
+5. On "go", the guardian refuses to start if its parent is no longer the named supervisor. Otherwise it writes `launch.json` `{status: launching}` **before** starting the model command, then `started` or `exec_failed`. A missing marker therefore proves nothing was dispatched. The guardian stops the worker if the supervisor disappears, or at the hard backstop deadline (`deadline_at` + 60 s).
+6. The CLI waits up to 15 s for `phase ∈ {starting, running, ended}` and reports the result. A timeout is reported as "starting", not as failure. A workspace preparation error ends the attempt as `preparation_failed` with `dispatch='known_not_dispatched'`.
 
 The supervisor enforces `deadline_at`, takes partial snapshots, parses events, records usage, runs the validator, publishes, and finally sets `phase='ended'`. Because it lives in its own session, the death of the CLI does not affect supervision.
 
@@ -151,7 +155,8 @@ The supervisor enforces `deadline_at`, takes partial snapshots, parses events, r
 - Workdir `attempts/<id>/` contains `sources/` (read-only, chmod a-w), `out/` (writable), `brief.md`, `skill.md`.
 - The supervisor polls `out/` every 30 s (configurable). When files changed and were stable for 5 s, it publishes a `partial` artifact. Each publish is fenced.
 - Deadline: SIGTERM to `worker_pgid`, then SIGKILL after 10 s. Outcome `timeout`, run `interrupted`.
-- `cancel` (from any process): set `cancel_requested`. The supervisor observes it within 2 s and terminates as above, with outcome `cancelled`. If the supervisor is dead, cancel signals `worker_pgid` directly, **only after** re-verifying that `worker_pid`'s start time equals `worker_start`. A mismatch means PID reuse, so nothing is signalled and the attempt is marked `uncertain`.
+- `cancel` (from any process): set `cancel_requested`. The supervisor observes it within 2 s and terminates as above, with outcome `cancelled`. If the supervisor is dead, cancel stops the worker with the same rule as reconcile, described below.
+- Late transitions are fenced. A supervisor ending an attempt that is already `ended` or `uncertain` changes nothing. A run's status is only updated by its current-fence attempt.
 - On worker exit: parse usage, run the validator on `out/`. Valid output becomes a `complete` artifact and the run `completed`. Invalid output becomes a `rejected` artifact (the candidate is preserved), the run `failed`, reason `invalid_output`, with diagnostics.
 
 ### Publication (`artifacts.publish`)
@@ -165,23 +170,27 @@ The supervisor enforces `deadline_at`, takes partial snapshots, parses events, r
 
 ### Reconcile
 
-This runs at the start of every CLI command. Process identity always means **pid + start time**. A pid alone is never trusted. For each attempt with `phase != 'ended'`:
+This runs at the start of every CLI command. Process identity always means **pid + start time**. A pid alone is never trusted.
+
+The rule for stopping a worker: the guardian group leader is signalled only if its identity is verified. If the leader's PID now belongs to another process, nothing is signalled. If the PID is free, orphaned members of the group are ours and are killed. If anything of ours cannot be stopped, the attempt moves to phase **`uncertain`**.
 
 | Phase | Observation | Action |
 |---|---|---|
 | `reserved` | age < 60 s | leave (a CLI is spawning the supervisor) |
-| `reserved` | age ≥ 60 s | `ended`, `dispatch='known_not_dispatched'`, outcome `spawn_lost`. Safe because a supervisor never dispatches without first moving to `starting`. |
+| `reserved` | age ≥ 60 s | `ended`, `known_not_dispatched`, outcome `spawn_lost` |
 | `starting` | supervisor alive | leave |
-| `starting` | supervisor dead | `ended`, `dispatch='uncertain'`, outcome `lost`, run `interrupted`/`worker_uncertain`. The supervisor may have exec'd the worker just before dying. Usage `known=0`. |
+| `starting` | supervisor dead | `ended`, `known_not_dispatched`, outcome `spawn_lost`. "Go" is never sent before registration, so nothing ran. |
 | `running` | supervisor alive | leave |
-| `running` | supervisor dead, worker alive (identity verified) | terminate the worker's group, then as below |
-| `running` | supervisor dead, worker dead | `ended`, outcome `lost`, run `interrupted`/`worker_lost`. Usage parsed from `events.jsonl` so far, `known=0` unless a `result` event is present. |
+| `running` | supervisor dead | stop the worker. If it stopped: `ended`, outcome `lost`; dispatch comes from `launch.json` (absent or `exec_failed` → `known_not_dispatched`, otherwise `dispatched` with usage from `events.jsonl`, unknown unless a complete result event exists). If it could not be stopped: `uncertain`. |
+| `uncertain` | any | leave. The run reports `worker_uncertain`, and `malaclaw settle <attempt> --by NAME` ends it only after the worker is confirmed stopped. |
 
-An attempt whose `dispatch='uncertain'` blocks its budget (unknown usage) until `accept-usage`. A completed run whose artifact fails `verify` becomes `blocked`/`artifact_corrupt`.
+`uncertain` attempts keep the run's single live-attempt slot and count toward capacity. **Accepting unknown usage does not settle a worker.** A completed run whose artifact fails `verify` becomes `blocked`/`artifact_corrupt`. This is checked by `status(run)` and on reuse, not on every command.
 
 ### Resume
 
-`resume(run_id)` is allowed only when the run's `exec_status ∈ {interrupted, failed}`, or `blocked` with reason ∈ {`provider_quota`, `provider_auth`, `unknown_usage` (after accept-usage), `adapter_unqualified` (after re-qualify)}. Two concurrent resumes: the unique index admits exactly one, and the other gets `already_active`. Each resume goes through admission (new attempt, new fence). `out/` is seeded from the latest `partial` or `rejected` artifact plus an app-supplied continuation note. Native session resume is not used in v2. Resume is never automatic.
+`resume(run_id[, budget_id])` is allowed when the run's `exec_status ∈ {interrupted, failed, queued}`, or `blocked` with reason ∈ {`provider_quota`, `provider_auth`, `unknown_usage` (after accept-usage), `adapter_unqualified` (after re-qualify), `budget_exhausted` (with a new budget)}. It is refused while any attempt of the run is live or `uncertain`. The unique index admits exactly one of two concurrent resumes. Each resume goes through admission (new attempt, new fence).
+
+The latest `partial`, `rejected` or `complete` snapshot must pass `verify`, or resume is refused. That snapshot is **authoritative**: it seeds `out/` (made writable), including the files it intentionally deleted. The original `seed_out` applies only to a first attempt. A continuation note is added. Native session resume is not used in v2. Resume is never automatic.
 
 ### Retries
 
@@ -361,7 +370,10 @@ Citations `[@src03, p. 12]` then pass untouched to `--citeproc`. Verified 2026-1
 
 ### Accepted content and renderer limits
 
-- **Markdown:** `export` parses with `pandoc -t json` and rejects `RawBlock`/`RawInline` of any format, HTML/LaTeX includes, and images whose path is not under `assets/`. Rejection produces a diagnostic. The Markdown source is preserved, and rendering proceeds without the offending node, replaced by `[removed: raw content]`.
+- **Order:** the policy applies to the **fully expanded** document the renderer consumes, after labels, captions and table cells have been inserted, not to the author's Markdown alone.
+- **Captions and cells:** escaped as plain text. The supported rich subset there is pandoc citations, `@label` references and inline `$math$` without denied primitives. HTML, raw TeX and table syntax render literally.
+- **Markdown:** `export` parses the expanded document with `pandoc -t json` and removes `RawBlock`/`RawInline` of any format, plus images whose target does not resolve inside the version's `assets/` (relative path only, no `..`, no symlink in the path, no scheme). Rejection produces a diagnostic. The Markdown source is preserved as `manuscript.source.md`, and the offending node is replaced by `(removed: raw content)`.
+- **Assets:** author files are kept only as inactive evidence in `assets-source/`. `assets/` contains host-rendered outputs only. A rejected or unrenderable asset becomes an explicit `[asset unavailable: …]` placeholder, never the original file.
 - **Math:** the TeX in `$...$`/`$$...$$` is checked against a denylist of primitives: `\input \include \openin \openout \read \write \immediate \catcode \def \edef \gdef \let \csname \newcommand \renewcommand \usepackage \special \directlua \href \url`. A hit means the equation check fails and the equation renders as verbatim code.
 - **SVG (conceptual figures):** parsed with `xml.etree` after rejecting any `<!DOCTYPE`/`<!ENTITY`. The element allowlist is `svg g path rect circle ellipse line polyline polygon text tspan title desc defs marker linearGradient radialGradient stop`, with presentational attributes only. Rejected: `script`, `foreignObject`, `image`, `use`, any `on*` attribute, any `href`/`xlink:href`, and `url(` other than `url(#id)`. The SVG is re-serialised from the parsed tree. A failure leaves the figure as a diagnostic placeholder.
 - **Renderers** (matplotlib, pandoc, TeX engine) run as subprocesses with cwd = package dir, timeout 120 s, `RLIMIT_AS` 2 GB (where the OS supports it) and `RLIMIT_FSIZE` 200 MB. TeX runs with `-no-shell-escape`, `-halt-on-error`, env `openin_any=p openout_any=p shell_escape=f`. Tectonic is run with `--untrusted`.
@@ -399,19 +411,21 @@ Declaring, attesting and checking are **different statuses**. Metadata presence 
 |---|---|
 | `undeclared` | no or incomplete provenance |
 | `declared` | every row/cell range names `source_key + locator`, units present, transformations typed |
-| `evidence_checked` | host verified every declared raw value appears at its locator: numeric token match in the locator's extracted text, after the declared transformation is inverted where invertible. Non-invertible transforms (`mean_by`) are checked by recomputation from declared raw rows. Any mismatch → `mismatch` |
+| `evidence_checked` | the host found, for every row, all of its raw numeric values **and** its text labels on one line of the locator's extracted text, and every declared unit at the locator. This shows co-location only, never experimental correctness. `data.csv` holds raw source values; transformations are applied at render time. |
+| `values_present` | every value appears at its locator, but row association or units could not be established (e.g. swapped labels, broad locator, changed units). Not audited until a current review supports it or a person attests it. |
+| `invalid` | the asset could not be read (bad JSON, wrong types, ragged CSV …) |
 | `review_checked` | the research-review ledger has a `supported` verdict for the asset item, with evidence locators |
 | `attested` | `maliang attest data <asset> --by <name>` |
 | `mismatch` | the host check found a value not at its locator, or a recomputation differs |
 
-**Audited** = `evidence_checked | review_checked | attested`, and never `mismatch`. Empirical `--results` metadata (dataset, method, configuration, units) yields `declared` (complete) or `undeclared`. That is completeness, not an audit. Captions of non-audited quantitative assets carry `[unaudited data]`.
+**Audited** = `evidence_checked | review_checked | attested`, and never `mismatch`. `review_checked` and `attested` can promote only `declared` or `values_present`. Empirical `--results` metadata (dataset, method, configuration, units) yields `declared` (complete) or `undeclared`. That is completeness, not an audit. Captions of non-audited quantitative assets carry `[unaudited data]`.
 
 ### Manuscript inventory (`items.py`, pure, per snapshot)
 
 IDs are stable **within one manuscript snapshot**. Across snapshots, nothing semantic is carried over (§11), so cross-version ID stability is not required.
 
 - `sec:<label|slug>`
-- `s:<n>` for every sentence or list item or table caption or figure caption in document order (`n` = ordinal), with `text_sha`
+- `s:<n>` for every sentence, list item, inline table row or caption, and, when the export's `out_dir` is supplied, for **every inserted asset caption** (figures including conceptual, tables including qualitative) and **every data row of an inserted table** (`col: value; …`). Items are in document order (`n` = ordinal) with `text_sha` and a `location` (`manuscript.md:<line>`, `assets/tables/<id>/table.csv#row<i>`, `assets/<kind>/<id>/spec.json#caption`). CSV header rows and generated "Table n:" prefixes are not items. A malformed asset is an explicit diagnostic that makes the manuscript partial.
 - `cite:<n>` for every citation occurrence (including captions and table cells), with `sentence_id, key, locator`
 - `fig:<id>`, `tbl:<id>`, `eq:<id>`
 
@@ -438,6 +452,8 @@ Each check result records `inputs_sha`. A check is reused across snapshots only 
 - `draft`: prepare → draft → checks → export.
 - `research`: draft + one research-review job under its own declared `--review-budget` (tokens + wall time). It yields `research_ready`.
 - `submission`: research + package. It yields `submission_ready`.
+
+The selected mode and review allowance are persisted with the run. If the draft is interrupted, `maliang resume` completes **the draft only**. `maliang continue RUN` then runs the remaining selected stages within the stored allowance, so nothing spends silently. `status` shows the pending stages.
 
 The draft is exported before the review starts. Review failure never revokes it.
 
@@ -482,7 +498,17 @@ Outputs:
 
 **Semantic judgments are not reused across snapshots.** Any change to the manuscript, bundle, assets, rubric or skill changes `review_context_sha`, and every prior ledger becomes `stale` for the new snapshot. Plain-code check results are reused per-check when their `inputs_sha` is unchanged. Narrower semantic reuse is out of scope until a dependency contract for definitions/assumptions/context is specified and tested.
 
-### Readiness (`readiness.json`, pure code)
+### Assessment (current readiness)
+
+Readiness is computed by `assessment.assess(run, version)`, not read from a stored file. The assessment identity covers:
+- manuscript, artifact and bundle hashes
+- attestation and identifier-resolution files
+- the merged ledger and the current review context
+- check-policy version, `tools.json` and the rubric
+
+Results are cached under that identity, so stale JSON never wins. Supported asset judgments from a current, non-stale review feed `review_supported` into the plain-code checks and data statuses before readiness is computed. Attestations and resolutions refresh readiness with no model call. `status`, research review and packaging all use the same assessment. A review of an earlier version only makes the current version `stale`.
+
+### Readiness (pure code)
 
 Per-obligation outcome (`P` = pass, `B` = blocks; "unresolved" counts as B):
 
@@ -520,7 +546,9 @@ Scores are always advisory. **No score threshold participates in readiness** unt
 
 ### Paper package
 
-`maliang package <run> [--version N]` → `exports/<run>/v<N>/package/`: `manuscript.md` (xref-rewritten, assets inserted), `references.json`, `refs.bib`, `assets/` (svg, png, data, provenance, render.json), `manuscript.pdf` (frozen pandoc `--citeproc`, engine from `tools.json`: xelatex → tectonic, limits as in §10), `manuscript.html`, `review/`, `readiness.json`, `build-report.md` (missing refs/labels/assets, pandoc warnings, engine, rejected content). Every file is bound to one manuscript sha recorded in `package.json`. A PDF failure still delivers everything else and is recorded.
+`maliang package <run> [--version N] [--rebuild]` → a package is **reused** only if it succeeded, its files verify against `package.json`, and its identity matches. The identity covers the manuscript hash, the version's assessment, `tools.json` and the package policy. Otherwise the package is rebuilt in a temp directory, and the previous one is kept as `package-prev-<n>`. The package regenerates captions from current data statuses. Older versions use their own assessment. PDF builds suppress LaTeX's own caption label, because the host numbering is already in the caption.
+
+Layout: `exports/<run>/v<N>/package/`: `manuscript.md` (xref-rewritten, assets inserted), `references.json`, `refs.bib`, `assets/` (svg, png, data, provenance, render.json), `manuscript.pdf` (frozen pandoc `--citeproc`, engine from `tools.json`: xelatex → tectonic, limits as in §10), `manuscript.html`, `review/`, `readiness.json`, `build-report.md` (missing refs/labels/assets, pandoc warnings, engine, rejected content). Every file is bound to one manuscript sha recorded in `package.json`. A PDF failure still delivers everything else and is recorded.
 
 ### Dependencies
 
@@ -541,3 +569,27 @@ Scores are always advisory. **No score threshold participates in readiness** unt
 | F9 | research readiness needs a package | Accepted. `research_ready` vs `submission_ready` (§11). |
 | F10 | ledger ids/merge undefined | Accepted. Host row ids, context binding, duplicate/conflict/continuation/truncation rules (§11). |
 | F11 | rendering boundary | Accepted. Content policy, SVG allowlist, TeX denylist + no shell escape, renderer resource limits, bounded evaluator, typed transformations (§10). |
+
+
+## Appendix B. Implementation review dispositions (remaining-work review, 2026-10-17)
+
+Every item below is implemented and tested offline. The verification record is `docs/verification/2026-10-18-offline-candidate.md`.
+
+| Task | Contract now in force | Spec section |
+|---|---|---|
+| T01 | Guardian launch after durable registration; launch marker proves non-dispatch; `uncertain` phase plus `malaclaw settle`; fenced late transitions | §4 Startup, Reconcile |
+| T02 | Per-attempt budget ownership; atomic budget switch on resume; v2.0 database migration with backup | §4 Admission |
+| T03 | The saved snapshot is authoritative on resume (including deletions); corrupt snapshots refused; preparation failure is non-dispatch | §4 Resume |
+| T04 | Validated asset readers; malformed assets become per-asset diagnostics and placeholders; a draft whose output contract failed is exported as an explicit `partial-draft` (job stays `failed`); partial or rejected revisions never become the current version | §6, §10 |
+| T05 | Content policy on the expanded document; escaped captions and cells; canonical asset paths; `assets-source/` evidence | §10 |
+| T06 | Inventory includes asset captions and table rows with locations | §10 |
+| T07 | Continuations accept obligations derived earlier | §11 |
+| T08 | Readiness is a current assessment; review promotion of uncheckable data | §11 Assessment |
+| T09 | Identity-bound package reuse and safe rebuild | §11 Paper package |
+| T10 | Row association + units for `evidence_checked`; `values_present`; supported verdicts need evidence and an explanation; citation judgments must cite the judged source | §10, §11 |
+| T11 | Qualification policy version in the config identity; only permission-style errors count as refusals; incomplete usage stays unknown; budget wall limit enforced; real `claude` refused under test | §4, §5 |
+| T12 | Persisted mode intent and `maliang continue`; missing inputs fail before dispatch; truthful exit codes; validated `attest` | §11 Modes |
+
+**What `research_ready` means:** the manuscript passes the implemented review policy above under the recorded assessment. It is not publication certification. Model judgments are review evidence, not truth, and human review of central claims remains required.
+
+**Supported operating envelope:** not yet measured. Live evaluation (T15–T19) is pending authorisation. The default target of 4,000 words is a setting, not a demonstrated capacity, and nothing here supports claims at the historical long-survey scale.
