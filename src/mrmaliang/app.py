@@ -104,16 +104,32 @@ def draft(s: Settings, question: str, sources: list[Path], repo: RepoSpec | None
 
 
 def finalize(s: Settings, run_id: str, export_run: str | None = None, label: str | None = None) -> Path | None:
-    """Export the run's accepted (or, if interrupted, partial) output. Idempotent per artifact."""
+    """Export the run's saved manuscript. Deterministic and idempotent per artifact; never calls a model.
+
+    A completed run exports its accepted output. A draft that was interrupted, blocked, cancelled, or whose
+    output contract failed exports its newest saved manuscript as an explicit partial draft; the job status
+    is unchanged. A revision updates the parent's versions only when it completed.
+    """
     store = _store(s)
     run = store.get_run(run_id)
     info = ReviewStore(s.home).run_info(run_id)
-    export_run = export_run or (info["parent_run"] if info and info["parent_run"] else run_id)
+    if info is None:
+        return None
+    kind = info["kind"]
+    export_run = export_run or (info["parent_run"] if info["parent_run"] else run_id)
+    prefix: list[str] = []
     if run["exec_status"] == "completed":
         sha, label = artifacts.latest(store, run_id, ("complete",)), label or (
-            "revision" if info and info["kind"] == "revise" else "draft")
+            "revision" if kind == "revise" else "draft")
+    elif kind == "revise":
+        return None
     elif run["exec_status"] in ("interrupted", "blocked", "cancelled"):
         sha, label = artifacts.latest(store, run_id, ("partial",)), "partial-draft"
+        prefix = [f"run {run['exec_status']} ({run['reason']}): this is saved partial work"]
+    elif run["exec_status"] == "failed" and run["reason"] == "invalid_output":
+        sha, label = artifacts.latest(store, run_id, ("rejected",)), "partial-draft"
+        diag = (jobs.status(store, s.home, run_id)["diagnostics"] or {}).get("problems", [])
+        prefix = ["output contract not met (job failed): " + "; ".join(diag)]
     else:
         return None
     if sha is None or not artifacts.verify(s.home, sha):
@@ -125,14 +141,17 @@ def finalize(s: Settings, run_id: str, export_run: str | None = None, label: str
     if not (out / "manuscript.md").exists():
         return None
     b = load_bundle(Path(info["bundle_dir"]))
-    problems = manuscript_problems(out, b)
-    if run["exec_status"] != "completed":
-        problems.insert(0, f"run {run['exec_status']} ({run['reason']}): this is saved partial work")
-    cdir = s.home.root / "checks" / sha
-    res = checks.run_checks(out, b, tools.pandoc(s.home), dest=cdir, attestations=provenance.attestations(s.home))
+    meta = {"artifact_sha": sha, "job_run": run_id}
     usage = jobs.status(store, s.home, run_id)["usage"]
-    v = export.export_version(s.home, export_run, out, b, usage, res, cdir, problems, label=label,
-                              meta={"artifact_sha": sha, "job_run": run_id})
+    try:
+        problems = prefix + manuscript_problems(out, b)
+        cdir = s.home.root / "checks" / sha
+        res = checks.run_checks(out, b, tools.pandoc(s.home), dest=cdir,
+                                attestations=provenance.attestations(s.home))
+        v = export.export_version(s.home, export_run, out, b, usage, res, cdir, problems, label=label, meta=meta)
+    except Exception as e:  # deliver the saved manuscript anyway, with the error visible
+        v = export.export_minimal(s.home, export_run, out, b, usage, prefix + [f"internal error during checks/export: "
+                                                                             f"{e!r}"], label=label, meta=meta)
     ReviewStore(s.home).mark_stale(export_run, json.loads((v / "export.json").read_text())["manuscript_sha"])
     return v
 
@@ -153,8 +172,9 @@ def _stage_manuscript(s: Settings, v: Path) -> Path:
     for extra in ("completion.json",):
         if (v / extra).exists():
             shutil.copy2(v / extra, d / extra)
-    if (v / "assets").exists():
-        shutil.copytree(v / "assets", d / "assets")
+    src_assets = v / "assets-source" if (v / "assets-source").exists() else v / "assets"
+    if src_assets.exists():
+        shutil.copytree(src_assets, d / "assets")
     return d
 
 

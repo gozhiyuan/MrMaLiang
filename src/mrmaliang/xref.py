@@ -170,6 +170,8 @@ def rewrite(md: str, assets: AssetIndex) -> tuple[str, list[str]]:
             if a is None:
                 problems.append(f"missing figure asset {fid}")
                 out.append(f"**[missing figure: {fid}]**")
+            elif "unavailable" in a:
+                out.append(f"[]{{#fig-{fid}}}**[asset unavailable: fig:{fid} — see delivery-report.md]**")
             else:
                 cap = _rewrite_text(a.get("caption", ""), nums, problems, used)
                 out.append(f"![Figure {nums[f'fig:{fid}']}: {cap}]({a['image']}){{#fig-{fid}}}")
@@ -182,6 +184,8 @@ def rewrite(md: str, assets: AssetIndex) -> tuple[str, list[str]]:
             if a is None:
                 problems.append(f"missing table asset {tid}")
                 out.append(f"**[missing table: {tid}]**")
+            elif "unavailable" in a:
+                out.append(f"[]{{#tbl-{tid}}}**[asset unavailable: tbl:{tid} — see delivery-report.md]**")
             else:
                 cap = _rewrite_text(a.get("caption", ""), nums, problems, used)
                 md_table = _rewrite_text(a["markdown"], nums, problems, used)

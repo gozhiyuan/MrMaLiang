@@ -58,30 +58,28 @@ def _suffix(status: str) -> str:
 
 
 def _copy_assets(out_dir: Path, checks_dir: Path, dest: Path, bundle: Bundle, home: Home) -> AssetIndex:
-    idx = AssetIndex()
+    """Author files go to assets-source/ as inactive evidence; only host-rendered outputs go to assets/."""
+    from .assets import load_figure, load_table
+    from .checks import asset_index
+
     atts = provenance.attestations(home)
     src_assets = out_dir / "assets"
     if src_assets.exists():
-        shutil.copytree(src_assets, dest / "assets", dirs_exist_ok=True)
-    for d in sorted((src_assets / "figures").glob("*")) if (src_assets / "figures").exists() else []:
-        spec = json.loads((d / "spec.json").read_text()) if (d / "spec.json").exists() else {}
-        target = dest / "assets" / "figures" / d.name
-        rendered = checks_dir / "render" / f"fig-{d.name}"
-        for f in ("figure.png", "figure.svg"):
-            if (rendered / f).exists():
-                shutil.copy2(rendered / f, target / f)
-        img = "figure.png" if (target / "figure.png").exists() else "figure.svg"
-        st = provenance.data_status(d, bundle, attestations=atts)["status"]
-        idx.figures[d.name] = {"caption": spec.get("caption", "") + _suffix(st),
-                               "image": f"assets/figures/{d.name}/{img}"}
-    from .render import render_table
-
-    for d in sorted((src_assets / "tables").glob("*")) if (src_assets / "tables").exists() else []:
-        spec = json.loads((d / "spec.json").read_text()) if (d / "spec.json").exists() else {}
-        st = provenance.data_status(d, bundle, attestations=atts)["status"]
-        idx.tables[d.name] = {"caption": spec.get("caption", "") + _suffix(st),
-                              "markdown": render_table(d)["markdown"]}
-    return idx
+        shutil.copytree(src_assets, dest / "assets-source", dirs_exist_ok=True)
+    statuses: dict[str, str] = {}
+    for sub, loader in (("figures", load_figure), ("tables", load_table)):
+        root = src_assets / sub
+        for d in sorted(p for p in root.glob("*") if p.is_dir()) if root.exists() else []:
+            a = loader(d)
+            statuses[a.label] = provenance.data_status(d, bundle, attestations=atts)["status"]
+            rendered = Path(checks_dir) / "render" / f"fig-{d.name}"
+            if sub == "figures" and a.ok:
+                for f in ("figure.png", "figure.svg"):
+                    if (rendered / f).exists():
+                        (dest / "assets" / "figures" / d.name).mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(rendered / f, dest / "assets" / "figures" / d.name / f)
+    return asset_index(out_dir, Path(checks_dir) / "render",
+                       suffix=lambda label: _suffix(statuses.get(label, "invalid")))
 
 
 def _fmt_usage(usage: dict) -> list[str]:
@@ -128,16 +126,24 @@ def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage
             shutil.copy2(out_dir / extra, tmp / extra)
     idx = _copy_assets(out_dir, Path(checks_dir), tmp, bundle, home)
     pandoc = tools.pandoc(home)
-    body = src_md
     problems = list(problems)
-    if pandoc and markdown_problems(body, pandoc):
-        problems += [f"content removed from rendering: {p}" for p in markdown_problems(body, pandoc)]
-        body = strip_raw(body, pandoc)
+    # Expand labels, captions and table cells first, then apply the content policy to the document the
+    # renderer actually consumes.
+    body, xprobs = rewrite(src_md, idx)
+    if pandoc:
+        found = markdown_problems(body, pandoc, root=tmp)
+        if found:
+            problems += [f"content removed from rendering: {p}" for p in found]
+            body = strip_raw(body, pandoc, root=tmp)
     neutral = neutralize_math(body)
     if neutral != body:
         problems.append("math with denied TeX commands rendered as verbatim code")
         body = neutral
-    body, xprobs = rewrite(body, idx)
+    for label, entry in [(f"fig:{k}", v) for k, v in idx.figures.items()] + \
+            [(f"tbl:{k}", v) for k, v in idx.tables.items()]:
+        if "unavailable" in entry and (("{{figure:" if label.startswith("fig") else "{{table:")
+                                       + label.split(":", 1)[1] + "}}") in src_md:
+            problems.append(f"asset {label} unavailable: {entry['unavailable']}")
     status = "partial" if problems else "complete"
     header = UNQUALIFIED + ("\n" + PARTIAL if status == "partial" else "")
     (tmp / "manuscript.md").write_text(header + "\n\n" + body)
@@ -204,3 +210,30 @@ def find_export(home: Home, run_id: str, **match) -> Path | None:
         if all(meta.get(k) == val for k, val in match.items()):
             return v
     return None
+
+
+def export_minimal(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage: dict, problems: list[str],
+                   label: str = "partial-draft", meta: dict | None = None) -> Path:
+    """Last-resort delivery: the saved manuscript bytes, sources and a report, with no rendering."""
+    root = home.exports / run_id
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = root / f".tmp-{uuid.uuid4().hex}"
+    tmp.mkdir()
+    src_md = (out_dir / "manuscript.md").read_text(errors="replace")
+    (tmp / "manuscript.source.md").write_text(src_md)
+    (tmp / "manuscript.md").write_text(UNQUALIFIED + "\n" + PARTIAL + "\n\n" + src_md)
+    rows = [f"- {e.key}: {Path(e.original_path).name} ({e.extraction})" for e in bundle.entries]
+    (tmp / "sources.md").write_text("# Sources\n\n" + "\n".join(rows) + "\n")
+    (tmp / "references.json").write_text(json.dumps(csl_references(bundle), indent=1))
+    (tmp / "delivery-report.md").write_text("# Delivery report\n\n- manuscript **partial** (minimal export)\n\n"
+                                            + "\n".join(f"- {p}" for p in problems) + "\n\n## Usage\n\n"
+                                            + "\n".join(_fmt_usage(usage)) + "\n")
+    n = max([int(p.name[1:]) for p in root.iterdir() if re.fullmatch(r"v\d+", p.name)] or [0]) + 1
+    (tmp / "export.json").write_text(json.dumps({
+        "run_id": run_id, "version": n, "label": label, "status": "partial",
+        "manuscript_sha": hashlib.sha256(src_md.encode()).hexdigest(), "bundle_sha": bundle.sha(),
+        "bundle_dir": str(bundle.dir), "formats": {"md": "ok"}, "problems": problems, "xref_problems": [],
+        "minimal": True, **(meta or {})}, indent=1))
+    final = root / f"v{n}"
+    os.rename(tmp, final)
+    return final

@@ -13,7 +13,6 @@ from pathlib import Path
 from malaclaw.home import Home
 
 from .items import parse_locator
-from .render import load_table_csv
 from .sources import Bundle, SourceEntry
 from .validate import locator_problem
 
@@ -96,26 +95,30 @@ def _attested(atts: dict | None, kind: str, target: str, sha: str) -> bool:
 
 def data_status(asset_dir: Path, bundle: Bundle, review_supported: bool = False,
                 attestations: dict | None = None) -> dict:
+    from .assets import load_figure, load_table
+
     asset_dir = Path(asset_dir)
-    spec = json.loads((asset_dir / "spec.json").read_text()) if (asset_dir / "spec.json").exists() else {}
+    asset = (load_figure if asset_dir.parent.name == "figures" else load_table)(asset_dir)
+    spec = asset.spec
     data = asset_dir / ("data.csv" if asset_dir.parent.name == "figures" else "table.csv")
     prov_path = asset_dir / "provenance.json"
     inputs_sha = _sha_files(data, prov_path, asset_dir / "spec.json")
     result = lambda status, problems: {"status": status, "problems": problems, "inputs_sha": inputs_sha}
+    if not asset.ok:
+        return result("invalid", asset.problems)
     if spec.get("kind") == "conceptual":
         return result("conceptual", [])
     if spec.get("qualitative"):
         return result("qualitative", [])
     if not prov_path.exists():
         return result("undeclared", ["no provenance.json"])
-    try:
-        prov = json.loads(prov_path.read_text())
-        rows = load_table_csv(data)
-    except (json.JSONDecodeError, FileNotFoundError) as e:
-        return result("undeclared", [f"provenance or data unreadable: {e}"])
+    prov, rows = asset.provenance or {}, asset.rows
     problems: list[str] = []
     covered: dict[int, dict] = {}
     for entry in prov.get("rows", []):
+        if not isinstance(entry, dict):
+            problems.append("provenance rows must be objects")
+            continue
         key = entry.get("source_key")
         if key not in bundle.keys():
             problems.append(f"provenance cites unknown source {key!r}")
@@ -126,8 +129,14 @@ def data_status(asset_dir: Path, bundle: Bundle, review_supported: bool = False,
             if msg:
                 problems.append(f"provenance locator: {msg}")
                 continue
-        rng = range(len(rows)) if entry.get("rows", "all") == "all" else \
-            range(entry["rows"][0], entry["rows"][1] + 1)
+        sel = entry.get("rows", "all")
+        if sel == "all":
+            rng = range(len(rows))
+        elif isinstance(sel, list) and len(sel) == 2 and all(isinstance(x, int) for x in sel):
+            rng = range(sel[0], sel[1] + 1)
+        else:
+            problems.append(f"provenance rows selector {sel!r} must be 'all' or [first, last]")
+            continue
         for i in rng:
             covered[i] = entry
     for i in range(len(rows)):

@@ -46,11 +46,12 @@ def test_draft_empty_sources_refused_before_model(settings, tmp_path):
     assert Store(settings.home).list_runs() == []
 
 
-def test_invalid_output_preserved_not_exported(settings, source_file, monkeypatch):
+def test_invalid_output_exported_as_explicit_partial(settings, source_file, monkeypatch):
     fake_writes(monkeypatch, {"out/manuscript.md": "# A\n\nText [@src01].\n"})  # no completion.json
     r = app.draft(settings, "Q3?", [source_file])
-    assert r["status"] == "failed" and r["export"] is None
+    assert (r["status"], r["reason"]) == ("failed", "invalid_output")
     assert "completion.json" in " ".join(r["problems"])
+    assert r["export"] is not None and r["manuscript"] == "partial"
 
 
 def test_review_available_and_failure_keeps_draft(settings, source_file, monkeypatch):

@@ -79,14 +79,37 @@ def _image_target(node) -> str:
     return node["c"][2][0]
 
 
-def markdown_problems(md: str, pandoc: str) -> list[str]:
+def safe_asset_path(target: str, root: Path | None) -> bool:
+    """True only for a relative path that resolves inside <root>/assets without symlinks."""
+    if not target or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) or target.startswith(("/", "\\")):
+        return False
+    parts = Path(target).parts
+    if ".." in parts or not parts or parts[0] != "assets":
+        return False
+    if root is None:
+        return True
+    assets_root = (Path(root) / "assets").resolve()
+    p = Path(root) / target
+    cur = Path(root)
+    for part in parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return False
+    try:
+        p.resolve().relative_to(assets_root)
+    except ValueError:
+        return False
+    return True
+
+
+def markdown_problems(md: str, pandoc: str, root: Path | None = None) -> list[str]:
     problems: list[str] = []
 
     def look(n):
         t = n.get("t")
         if t in ("RawBlock", "RawInline"):
             problems.append(f"raw {n['c'][0]} content is not allowed: {n['c'][1][:60]!r}")
-        elif t == "Image" and not _image_target(n).startswith("assets/"):
+        elif t == "Image" and not safe_asset_path(_image_target(n), root):
             problems.append(f"image outside assets/: {_image_target(n)}")
         elif t == "Link" and n["c"][2][0].lower().startswith("file:"):
             problems.append(f"file: link not allowed: {n['c'][2][0]}")
@@ -96,7 +119,7 @@ def markdown_problems(md: str, pandoc: str) -> list[str]:
     return problems
 
 
-def strip_raw(md: str, pandoc: str) -> str:
+def strip_raw(md: str, pandoc: str, root: Path | None = None) -> str:
     removed = {"t": "Str", "c": "(removed: raw content)"}
 
     def fix(n):
@@ -105,7 +128,7 @@ def strip_raw(md: str, pandoc: str) -> str:
             return {"t": "Para", "c": [removed]}
         if t == "RawInline":
             return removed
-        if t == "Image" and not _image_target(n).startswith("assets/"):
+        if t == "Image" and not safe_asset_path(_image_target(n), root):
             return {"t": "Str", "c": "(removed: image outside assets)"}
         return None
 
@@ -131,3 +154,23 @@ def neutralize_math(md: str) -> str:
 
     md = DISPLAY_MATH_RE.sub(display, md)
     return INLINE_MATH_RE.sub(inline, md)
+
+
+_MATH_SPAN = re.compile(r"(\$[^$\n]+\$)")
+
+
+def escape_text(text: str) -> str:
+    """Escape asset-derived text (captions, cells) for pandoc Markdown.
+
+    The supported rich subset is plain text plus pandoc citations (`[@key, loc]`), label references
+    (`@fig:x`) and inline math (`$...$`). HTML, raw TeX and table syntax are rendered literally.
+    Inline math with denied TeX primitives becomes code.
+    """
+    out = []
+    for i, part in enumerate(_MATH_SPAN.split(str(text))):
+        if i % 2 == 1:
+            out.append(part if not math_problems(part) else "`" + part.replace("`", "") + "`")
+        else:
+            out.append(part.replace("\\", "\\\\").replace("<", "&lt;").replace(">", "&gt;")
+                       .replace("|", "\\|").replace("`", "\\`"))
+    return "".join(out)

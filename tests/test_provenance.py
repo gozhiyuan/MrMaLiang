@@ -85,6 +85,7 @@ def test_qualitative_and_conceptual(tmp_path, bundle):
     c = tmp_path / "out" / "assets" / "figures" / "c"
     c.mkdir(parents=True)
     (c / "spec.json").write_text('{"kind": "conceptual", "caption": "x"}')
+    (c / "figure.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
     assert provenance.data_status(c, bundle)["status"] == "conceptual"
 
 

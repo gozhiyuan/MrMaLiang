@@ -12,8 +12,9 @@ from pathlib import Path
 from . import bounded
 from .sanitize import SvgRejected, clean_svg
 
-KINDS = {"bar", "line", "scatter", "histogram", "errorbar", "conceptual"}
-TRANSFORMS = {"scale", "log10", "percent", "filter_eq", "mean_by", "rename"}
+from .assets import FIGURE_KINDS as KINDS, TRANSFORMS, load_figure, load_table
+
+RENDER_TIMEOUT = 120.0
 
 
 class SpecError(Exception):
@@ -150,10 +151,10 @@ def render_figure(fig_dir: Path, out_dir: Path | None = None) -> dict:
     out_dir = Path(out_dir or fig_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     problems: list[str] = []
-    try:
-        spec = json.loads((fig_dir / "spec.json").read_text())
-    except (FileNotFoundError, json.JSONDecodeError) as e:
-        return {"ok": False, "problems": [f"spec.json unreadable: {e}"], "png": None, "svg": None, "render": {}}
+    asset = load_figure(fig_dir)
+    if not asset.ok:
+        return {"ok": False, "problems": asset.problems, "png": None, "svg": None, "render": {}}
+    spec = asset.spec
     if spec.get("kind") == "conceptual":
         try:
             svg = clean_svg((fig_dir / "figure.svg").read_text())
@@ -172,10 +173,8 @@ def render_figure(fig_dir: Path, out_dir: Path | None = None) -> dict:
                 "render": {"data_sha": "", "spec_sha": _sha(fig_dir / "spec.json"),
                            "renderer_version": "svg-sanitiser", "output_sha": _sha(out_dir / "figure.svg")}}
     try:
-        rows = apply_transforms(load_table_csv(fig_dir / "data.csv"), spec.get("transformations", []))
-    except FileNotFoundError:
-        return {"ok": False, "problems": ["data.csv missing"], "png": None, "svg": None, "render": {}}
-    except (SpecError, KeyError, ValueError) as e:
+        rows = apply_transforms(asset.rows, spec.get("transformations", []))
+    except (SpecError, KeyError, ValueError, TypeError, ZeroDivisionError) as e:
         return {"ok": False, "problems": [f"transformation failed: {e}"], "png": None, "svg": None, "render": {}}
     problems += _spec_problems(spec, rows)
     fatal = [p for p in problems if "not in data" in p or "unknown figure kind" in p or "errorbar needs" in p]
@@ -184,7 +183,7 @@ def render_figure(fig_dir: Path, out_dir: Path | None = None) -> dict:
     try:
         r = bounded.run([sys.executable, "-c", "import sys; from mrmaliang.render import _figure_main; "
                          "_figure_main(sys.argv[1], sys.argv[2])", str(fig_dir), str(out_dir)],
-                        cwd=out_dir, timeout=120)
+                        cwd=out_dir, timeout=RENDER_TIMEOUT)
     except bounded.BoundedTimeout as e:
         return {"ok": False, "problems": problems + [str(e)], "png": None, "svg": None, "render": {}}
     png = out_dir / "figure.png"
@@ -206,29 +205,29 @@ def _fmt(v) -> str:
 
 
 def render_table(tbl_dir: Path) -> dict:
-    tbl_dir = Path(tbl_dir)
+    from .sanitize import escape_text
+
+    asset = load_table(Path(tbl_dir))
+    if not asset.ok:
+        return {"ok": False, "problems": asset.problems, "markdown": ""}
+    spec, rows, headers = asset.spec, asset.rows, asset.header
     problems: list[str] = []
-    try:
-        spec = json.loads((tbl_dir / "spec.json").read_text())
-        rows = load_table_csv(tbl_dir / "table.csv")
-    except (FileNotFoundError, json.JSONDecodeError) as e:
-        return {"ok": False, "problems": [f"table unreadable: {e}"], "markdown": ""}
-    if not rows:
-        return {"ok": False, "problems": ["table.csv has no rows"], "markdown": ""}
-    headers = list(rows[0])
     units = {c["name"]: c.get("units") for c in spec.get("columns", [])}
     for c in spec.get("columns", []):
         if c.get("kind") == "number" and not c.get("units"):
             problems.append(f"numeric column {c['name']} has no units")
         if c["name"] not in headers:
             problems.append(f"declared column {c['name']} not in table.csv")
-    head = [h + (f" ({units[h]})" if units.get(h) and units[h] != "-" else "") for h in headers]
+    head = [escape_text(h + (f" ({units[h]})" if units.get(h) and units[h] != "-" else "")) for h in headers]
     md = ["| " + " | ".join(head) + " |", "|" + "|".join("---" for _ in head) + "|"]
-    md += ["| " + " | ".join(_fmt(r[h]) for h in headers) + " |" for r in rows]
+    md += ["| " + " | ".join(escape_text(_fmt(r[h])) for h in headers) + " |" for r in rows]
     for agg in spec.get("aggregation", []) or []:
+        if not isinstance(agg, dict):
+            problems.append("aggregation entries must be objects")
+            continue
         fn = (lambda v: sum(v)) if agg.get("type") == "sum" else (lambda v: sum(v) / len(v))
-        tol = float(agg.get("tolerance", 0))
         try:
+            tol = float(agg.get("tolerance", 0))
             if "of_rows" in agg:
                 for col in agg.get("columns", []):
                     vals = [float(rows[i][col]) for i in agg["of_rows"]]

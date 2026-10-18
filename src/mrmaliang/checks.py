@@ -66,15 +66,35 @@ def equation_symbols(tex: str) -> set[str]:
     return syms
 
 
-def asset_index(out_dir: Path, render_root: Path) -> AssetIndex:
+def asset_index(out_dir: Path, render_root: Path, suffix=lambda label: "") -> AssetIndex:
+    """Index of renderable assets. Only host-rendered outputs are referenced; anything that failed to
+    load or render becomes an explicit unavailable placeholder (the original stays as evidence)."""
+    from .assets import load_figure, load_table
+    from .sanitize import escape_text
+
     idx = AssetIndex()
-    for d in sorted((out_dir / "assets" / "figures").glob("*")) if (out_dir / "assets" / "figures").exists() else []:
-        spec = json.loads((d / "spec.json").read_text()) if (d / "spec.json").exists() else {}
-        img = "figure.png" if (render_root / f"fig-{d.name}" / "figure.png").exists() else "figure.svg"
-        idx.figures[d.name] = {"caption": spec.get("caption", ""), "image": f"assets/figures/{d.name}/{img}"}
-    for d in sorted((out_dir / "assets" / "tables").glob("*")) if (out_dir / "assets" / "tables").exists() else []:
-        spec = json.loads((d / "spec.json").read_text()) if (d / "spec.json").exists() else {}
-        idx.tables[d.name] = {"caption": spec.get("caption", ""), "markdown": render.render_table(d)["markdown"]}
+    froot = out_dir / "assets" / "figures"
+    for d in sorted(p for p in froot.glob("*") if p.is_dir()) if froot.exists() else []:
+        a = load_figure(d)
+        rendered = render_root / f"fig-{d.name}"
+        img = "figure.png" if (rendered / "figure.png").exists() else (
+            "figure.svg" if (rendered / "figure.svg").exists() else None)
+        entry = {"caption": escape_text(a.caption) + suffix(a.label)}
+        if a.ok and img:
+            entry["image"] = f"assets/figures/{d.name}/{img}"
+        else:
+            entry["unavailable"] = "; ".join(a.problems) or "figure could not be rendered"
+        idx.figures[d.name] = entry
+    troot = out_dir / "assets" / "tables"
+    for d in sorted(p for p in troot.glob("*") if p.is_dir()) if troot.exists() else []:
+        a = load_table(d)
+        r = render.render_table(d)
+        entry = {"caption": escape_text(a.caption) + suffix(a.label)}
+        if r["markdown"]:
+            entry["markdown"] = r["markdown"]
+        else:
+            entry["unavailable"] = "; ".join(r["problems"])
+        idx.tables[d.name] = entry
     return idx
 
 
@@ -120,15 +140,20 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | N
     fig_root = out_dir / "assets" / "figures"
     for fid in it.figures:
         d = fig_root / fid
-        if not d.exists():
+        if not d.is_dir():
             f.add(f"fig:{fid}", False, "figure placeholder without assets/figures/" + fid)
             continue
-        r = render.render_figure(d, render_root / f"fig-{fid}")
-        st = provenance.data_status(d, bundle, review_supported=f"asset:fig:{fid}" in review_supported,
-                                    attestations=attestations)
-        audited = provenance.is_audited(st["status"]) or st["status"] == "conceptual"
-        ok = r["ok"] and not r["problems"] and audited if st["status"] != "conceptual" else r["ok"]
-        f.add(f"fig:{fid}", ok, f"data_status={st['status']}; " + "; ".join(r["problems"] + st["problems"]))
+        try:
+            r = render.render_figure(d, render_root / f"fig-{fid}")
+            st = provenance.data_status(d, bundle, review_supported=f"asset:fig:{fid}" in review_supported,
+                                        attestations=attestations)
+            if st["status"] == "conceptual":
+                ok = r["ok"]
+            else:
+                ok = r["ok"] and not r["problems"] and provenance.is_audited(st["status"])
+            f.add(f"fig:{fid}", ok, f"data_status={st['status']}; " + "; ".join(r["problems"] + st["problems"]))
+        except Exception as e:  # an internal error is a failed check, never a pass
+            f.add(f"fig:{fid}", False, f"internal error while checking: {e!r}")
     f.inputs_sha = _sha(md_path, fig_root, bsha)
 
     # tables
@@ -136,13 +161,19 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | N
     tbl_root = out_dir / "assets" / "tables"
     for tid in it.tables:
         d = tbl_root / tid
-        if not d.exists():
+        if not d.is_dir():
+            if "{{table:" + tid + "}}" in md:
+                t.add(f"tbl:{tid}", False, "table placeholder without assets/tables/" + tid)
             continue  # inline pipe table with a caption label: nothing to audit as an asset
-        r = render.render_table(d)
-        st = provenance.data_status(d, bundle, review_supported=f"asset:tbl:{tid}" in review_supported,
-                                    attestations=attestations)
-        audited = provenance.is_audited(st["status"]) or st["status"] == "qualitative"
-        t.add(f"tbl:{tid}", r["ok"] and audited, f"data_status={st['status']}; " + "; ".join(r["problems"] + st["problems"]))
+        try:
+            r = render.render_table(d)
+            st = provenance.data_status(d, bundle, review_supported=f"asset:tbl:{tid}" in review_supported,
+                                        attestations=attestations)
+            audited = provenance.is_audited(st["status"]) or st["status"] == "qualitative"
+            t.add(f"tbl:{tid}", r["ok"] and audited,
+                  f"data_status={st['status']}; " + "; ".join(r["problems"] + st["problems"]))
+        except Exception as e:
+            t.add(f"tbl:{tid}", False, f"internal error while checking: {e!r}")
     t.inputs_sha = _sha(md_path, tbl_root, bsha)
 
     # crossrefs
