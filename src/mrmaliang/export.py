@@ -14,7 +14,7 @@ from malaclaw.home import Home
 
 from . import bounded, provenance, tools
 from .checks import CheckResult
-from .sanitize import markdown_problems, strip_raw
+from .sanitize import markdown_problems, neutralize_math, strip_raw
 from .sources import Bundle
 from .xref import AssetIndex, rewrite
 
@@ -133,6 +133,10 @@ def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage
     if pandoc and markdown_problems(body, pandoc):
         problems += [f"content removed from rendering: {p}" for p in markdown_problems(body, pandoc)]
         body = strip_raw(body, pandoc)
+    neutral = neutralize_math(body)
+    if neutral != body:
+        problems.append("math with denied TeX commands rendered as verbatim code")
+        body = neutral
     body, xprobs = rewrite(body, idx)
     status = "partial" if problems else "complete"
     header = UNQUALIFIED + ("\n" + PARTIAL if status == "partial" else "")
@@ -162,10 +166,18 @@ def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage
     return final
 
 
+def _title(vdir: Path) -> str:
+    try:
+        return json.loads((vdir / "completion.json").read_text()).get("title") or "Manuscript"
+    except (FileNotFoundError, json.JSONDecodeError):
+        return "Manuscript"
+
+
 def _render_format(home: Home, vdir: Path, fmt: str, pandoc: str | None) -> str:
     if not pandoc:
         return "error: pandoc not frozen (run `maliang doctor`)"
-    base = [pandoc, "manuscript.md", "--citeproc", "--bibliography", "references.json", "-s"]
+    base = [pandoc, "manuscript.md", "--citeproc", "--bibliography", "references.json", "-s",
+            "--metadata", f"pagetitle={_title(vdir)}"]
     try:
         if fmt == "html":
             r = bounded.run(base + ["--mathml", "-o", "manuscript.html"], cwd=vdir, timeout=120)

@@ -39,8 +39,9 @@ def _version(path: str) -> str:
 def _record(path: str | None) -> dict | None:
     if not path:
         return None
-    real = os.path.realpath(path)
-    return {"path": real, "sha256": sha_file(real), "version": _version(real)}
+    # Keep the invoked name: e.g. xelatex is a symlink to xetex and pandoc validates the engine name.
+    path = os.path.abspath(path)
+    return {"path": path, "sha256": sha_file(os.path.realpath(path)), "version": _version(path)}
 
 
 def doctor(home: Home, pandoc_path: str | None = None) -> dict:

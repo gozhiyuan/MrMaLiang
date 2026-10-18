@@ -113,3 +113,21 @@ def strip_raw(md: str, pandoc: str) -> str:
     r = bounded.run([pandoc, "-f", "json", "-t", "markdown"], cwd=Path("."), timeout=60,
                     input=json.dumps(doc).encode())
     return r.stdout.decode()
+
+
+DISPLAY_MATH_RE = re.compile(r"\$\$(.+?)\$\$(\s*\{#eq:[^}\s]+\})?", re.S)
+INLINE_MATH_RE = re.compile(r"(?<!\$)\$([^$\n]+)\$(?!\$)")
+
+
+def neutralize_math(md: str) -> str:
+    """Render math containing denied TeX primitives as verbatim code so it never reaches TeX."""
+    def display(m):
+        if not math_problems(m.group(1)):
+            return m.group(0)
+        return "\n```\n" + m.group(1).strip() + "\n```\n"
+
+    def inline(m):
+        return m.group(0) if not math_problems(m.group(1)) else "`" + m.group(1) + "`"
+
+    md = DISPLAY_MATH_RE.sub(display, md)
+    return INLINE_MATH_RE.sub(inline, md)
