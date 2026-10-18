@@ -89,5 +89,5 @@ class ReviewStore:
     def mark_stale(self, run_id: str, current_sha: str) -> None:
         with self._conn() as c:
             c.execute("UPDATE maliang_reviews SET status='stale', updated_at=? WHERE run_id=? AND "
-                      "manuscript_sha!=? AND status IN ('available','pending','failed')",
+                      "manuscript_sha!=? AND status IN ('available','partial','pending','failed')",
                       (time.time(), run_id, current_sha))

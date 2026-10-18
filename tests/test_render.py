@@ -84,3 +84,15 @@ def test_table_column_sum_check(tmp_path):
     d = make_table(tmp_path / "out", rows="part,a,b,t\nx,1,2,3\ny,1,1,3\n", aggregation=agg)
     r = render.render_table(d)
     assert any("row 1" in p for p in r["problems"])
+
+
+def test_unit_not_repeated_when_column_is_the_unit(tmp_path):
+    import json
+    d = tmp_path / "out" / "assets" / "tables" / "u"
+    d.mkdir(parents=True)
+    (d / "table.csv").write_text("model,ms,latency\nA,4,4\n")
+    (d / "spec.json").write_text(json.dumps({"caption": "c", "columns": [
+        {"name": "model", "kind": "text"}, {"name": "ms", "kind": "number", "units": "ms"},
+        {"name": "latency", "kind": "number", "units": "ms"}]}))
+    md = render.render_table(d)["markdown"]
+    assert "| model | ms | latency (ms) |" in md

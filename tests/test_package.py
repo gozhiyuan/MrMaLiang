@@ -74,3 +74,19 @@ def test_tex_input_refused(settings, source_file, monkeypatch, pandoc, tmp_path)
         if (p["dir"] / f).exists():
             assert b"CANARY-SECRET-TEXT" not in (p["dir"] / f).read_bytes()
     assert p["readiness"]["asset_checks"]["pass"] is False
+
+
+def test_pdf_build_suppresses_latex_caption_label(settings, built, monkeypatch):
+    from mrmaliang import bounded
+    seen = {}
+    real = bounded.run
+
+    def spy(argv, **kw):
+        if any(a.endswith(".pdf") for a in argv):
+            seen["argv"] = argv
+            hdr = [a.split("=", 1)[1] for a in argv if a.startswith("--include-in-header=")]
+            seen["header"] = (kw["cwd"] / hdr[0]).read_text() if hdr else ""
+        return real(argv, **kw)
+    monkeypatch.setattr(bounded, "run", spy)
+    package.build(settings, built["run_id"], force=True)
+    assert "labelformat=empty" in seen.get("header", "")

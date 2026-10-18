@@ -121,3 +121,15 @@ def test_attest_validates_targets(settings, source_file, monkeypatch, capsys):
     assert main(["attest", "data", "tbl:none", "--run", rid, "--by", "me"]) == 2
     assert main(["attest", "source", "src01", "--by", "me"]) == 2  # needs --run
     assert main(["attest", "source", "src01", "--run", rid, "--by", "me"]) == 0
+
+
+def test_partial_review_becomes_stale_after_revision(settings, source_file, monkeypatch):
+    from mrmaliang import app, research
+    from test_app_research import drafted
+    d = drafted(settings, source_file, monkeypatch, "Q stale partial?")
+    fake_writes(monkeypatch, review_files(FULL[:2]))
+    assert research.research_review(settings, d["run_id"])["status"] == "partial"
+    fake_writes(monkeypatch, {**GOOD_DRAFT, "out/manuscript.md": GOOD_DRAFT["out/manuscript.md"].replace("fast", "quick"),
+                              "out/changes.md": "-"})
+    assert app.revise(settings, d["run_id"], "x")["status"] == "completed"
+    assert {r["status"] for r in app.reviews_for(settings, d["run_id"], "research")} == {"stale"}

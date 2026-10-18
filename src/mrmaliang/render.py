@@ -218,7 +218,7 @@ def render_table(tbl_dir: Path) -> dict:
             problems.append(f"numeric column {c['name']} has no units")
         if c["name"] not in headers:
             problems.append(f"declared column {c['name']} not in table.csv")
-    head = [escape_text(h + (f" ({units[h]})" if units.get(h) and units[h] != "-" else "")) for h in headers]
+    head = [escape_text(h + (f" ({units[h]})" if units.get(h) and units[h] not in ("-", h) else "")) for h in headers]
     md = ["| " + " | ".join(head) + " |", "|" + "|".join("---" for _ in head) + "|"]
     md += ["| " + " | ".join(escape_text(_fmt(r[h])) for h in headers) + " |" for r in rows]
     for agg in spec.get("aggregation", []) or []:

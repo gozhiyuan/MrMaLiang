@@ -205,7 +205,11 @@ def _render_format(home: Home, vdir: Path, fmt: str, pandoc: str | None) -> str:
             engine = tools.pdf_engine(home)
             if not engine:
                 return "error: no frozen PDF engine (install xelatex or tectonic, run `maliang doctor`)"
-            r = bounded.run(base + tools.pdf_args(engine) + ["-o", "manuscript.pdf"], cwd=vdir, timeout=300,
+            # Captions already carry the host's "Table n:"/"Figure n:" numbering (needed for HTML);
+            # stop LaTeX from adding its own label a second time.
+            (vdir / ".pdf-header.tex").write_text("\\usepackage{caption}\n\\captionsetup{labelformat=empty}\n")
+            r = bounded.run(base + tools.pdf_args(engine) + ["--include-in-header=.pdf-header.tex",
+                                                              "-o", "manuscript.pdf"], cwd=vdir, timeout=300,
                             env=tools.TEX_ENV)
         else:
             return f"error: unknown format {fmt}"
