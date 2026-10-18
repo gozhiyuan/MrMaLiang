@@ -49,7 +49,7 @@ def test_changed_units_are_not_verified(tmp_path, bundle):
     spec["y"]["units"] = "s"
     (d / "spec.json").write_text(json.dumps(spec))
     st = provenance.data_status(d, bundle)
-    assert st["status"] == "values_present" and any("units" in p for p in st["problems"])
+    assert st["status"] == "mismatch" and any("unit" in p for p in st["problems"])  # source says ms, spec says s
 
 
 def test_values_present_can_be_review_checked_but_mismatch_cannot(tmp_path, bundle):
@@ -95,3 +95,51 @@ def test_non_empirical_classifications_and_negative_verdicts_stay_expressible(tm
         {"finding_id": "2", "obligation": "support:s:1", "verdict": "insufficient_evidence",
          "explanation": "source only reports model B"}])
     assert led.state("classify:s:2") == "ok" and led.state("support:s:1") == "ok"
+
+
+# --- F04: units are associated per row --------------------------------------------------------
+
+def unit_case(tmp_path, lines, rows, columns, provenance_rows):
+    from mrmaliang.sources import prepare_bundle as pb
+    src = tmp_path / "u.md"
+    src.write_text("\n".join(lines) + "\n")
+    b = pb([src], tmp_path / "ub")
+    d = tmp_path / "assets" / "tables" / "t"
+    d.mkdir(parents=True)
+    (d / "table.csv").write_text(rows)
+    (d / "spec.json").write_text(json.dumps({"caption": "c", "columns": columns}))
+    (d / "provenance.json").write_text(json.dumps({"rows": provenance_rows}))
+    return d, b
+
+
+COLS = [{"name": "model", "kind": "text"}, {"name": "latency", "kind": "number", "units": "ms"}]
+PER_ROW = [{"rows": [0, 0], "source_key": "src01", "locator": "ll. 1"},
+           {"rows": [1, 1], "source_key": "src01", "locator": "ll. 2"}]
+
+
+def test_other_rows_unit_cannot_validate_a_row(tmp_path):
+    d, b = unit_case(tmp_path, ["A had latency 4 s.", "B had latency 7 ms."], "model,latency\nA,4\nB,7\n",
+                     COLS, PER_ROW)
+    st = provenance.data_status(d, b)
+    assert st["status"] == "mismatch" and any("unit" in p for p in st["problems"])
+    assert provenance.data_status(d, b, review_supported=True)["status"] == "mismatch"
+
+
+def test_same_unit_rows_still_pass(tmp_path):
+    d, b = unit_case(tmp_path, ["A had latency 4 ms.", "B had latency 7 ms."], "model,latency\nA,4\nB,7\n",
+                     COLS, PER_ROW)
+    assert provenance.data_status(d, b)["status"] == "evidence_checked"
+
+
+def test_unit_absent_from_rows_line_is_not_verified(tmp_path):
+    d, b = unit_case(tmp_path, ["A had latency 4.", "B had latency 7 ms."], "model,latency\nA,4\nB,7\n",
+                     COLS, PER_ROW)
+    st = provenance.data_status(d, b)
+    assert st["status"] == "values_present"
+
+
+def test_multi_column_units_need_both(tmp_path):
+    cols = COLS + [{"name": "memory", "kind": "number", "units": "GB"}]
+    d, b = unit_case(tmp_path, ["A: 4 ms and 12 memory.", "B: 7 ms and 9 GB."], "model,latency,memory\nA,4,12\nB,7,9\n",
+                     cols, PER_ROW)
+    assert provenance.data_status(d, b)["status"] == "values_present"

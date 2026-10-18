@@ -159,34 +159,39 @@ def data_status(asset_dir: Path, bundle: Bundle, review_supported: bool = False,
     # the row's text labels, and that declared units appear there. This establishes co-location only,
     # never experimental correctness; anything weaker needs a context-bound review or an attestation.
     mismatches, unassociated, uncheckable = [], [], False
-    unit_texts: list[str] = []
     for i, row in enumerate(rows):
         entry = covered[i]
         text = _locator_text(bundle, entry["source_key"], entry.get("locator"))
         if text is None:
             uncheckable = True
             continue
-        unit_texts.append(text)
         nums = _numbers(text)
         numeric = {c: v for c, v in row.items() if isinstance(v, float)}
+        col_units = _column_units(asset)
         missing = [c for c, v in numeric.items() if not _found(v, nums)]
         for c in missing:
             mismatches.append(f"row {i} {c}={numeric[c]:g} not found at {entry['source_key']} {entry.get('locator')}")
         if missing:
             continue
         labels = [str(v).strip() for v in row.values() if not isinstance(v, float) and str(v).strip()]
-        if not any(all(_found(v, _numbers(line)) for v in numeric.values())
-                   and all(re.search(r"(?<!\w)" + re.escape(lab) + r"(?!\w)", line, re.I) for lab in labels)
-                   for line in text.splitlines()):
-            unassociated.append(f"row {i}: values and labels are not on the same line at "
-                                f"{entry['source_key']} {entry.get('locator')}")
+        candidates = [line for line in text.splitlines()
+                      if all(_found(v, _numbers(line)) for v in numeric.values())
+                      and all(re.search(r"(?<!\w)" + re.escape(lab) + r"(?!\w)", line, re.I) for lab in labels)]
+        where = f"{entry['source_key']} {entry.get('locator')}"
+        if not candidates:
+            unassociated.append(f"row {i}: values and labels are not on the same line at {where}")
+            continue
+        # Units are checked on the row's own line, never against text cited for other rows.
+        verdicts = [_line_units(line, numeric, col_units) for line in candidates]
+        if "ok" in verdicts:
+            continue
+        conflict = next((v for v in verdicts if v.startswith("conflict:")), None)
+        if conflict:
+            mismatches.append(f"row {i}: unit mismatch at {where} ({conflict[9:]})")
+        else:
+            unassociated.append(f"row {i}: declared units not found on the row's line at {where}")
     if mismatches:
         return result("mismatch", mismatches)
-    if unit_texts:
-        joined = "\n".join(unit_texts)
-        for u in _declared_units(asset):
-            if not re.search(r"(?<![A-Za-z])" + re.escape(u) + r"(?![A-Za-z])", joined):
-                unassociated.append(f"declared units {u!r} not found at the cited locators")
     if not uncheckable and not unassociated:
         return result("evidence_checked", [])
     if _attested(attestations, "data", _asset_id(asset_dir), inputs_sha):
@@ -198,17 +203,43 @@ def data_status(asset_dir: Path, bundle: Bundle, review_supported: bool = False,
     return result("declared", ["locator cannot be checked by the host"])
 
 
-def _declared_units(asset) -> list[str]:
-    units = []
+KNOWN_UNITS = {"ns", "us", "µs", "ms", "s", "sec", "min", "h", "hr", "b", "kb", "mb", "gb", "tb", "kib", "mib",
+               "gib", "%", "hz", "khz", "mhz", "ghz", "w", "kw"}
+
+
+def _column_units(asset) -> dict[str, str]:
+    units = {}
     if asset.kind == "figure":
-        cols = set(asset.header)
         for ax in ("x", "y"):
             a = asset.spec.get(ax) or {}
-            if a.get("column") in cols and any(isinstance(r.get(a["column"]), float) for r in asset.rows):
-                units.append(a.get("units"))
+            if isinstance(a, dict) and a.get("column") and isinstance(a.get("units"), str):
+                units[a["column"]] = a["units"].strip()
     else:
-        units = [c.get("units") for c in asset.spec.get("columns", []) if c.get("kind") == "number"]
-    return sorted({u for u in units if isinstance(u, str) and u.strip() and u.strip() != "-"})
+        for c in asset.spec.get("columns", []):
+            if c.get("kind") == "number" and isinstance(c.get("units"), str):
+                units[c["name"]] = c["units"].strip()
+    return {k: v for k, v in units.items() if v and v != "-"}
+
+
+def _line_units(line: str, numeric: dict, col_units: dict) -> str:
+    """'ok' if every numeric value's declared unit is on this line; 'conflict:<detail>' if a value is
+    immediately followed by a different known unit; otherwise 'absent'."""
+    status = "ok"
+    for col, v in numeric.items():
+        unit = col_units.get(col)
+        if not unit:
+            continue
+        for m in re.finditer(r"(?<![\w.])(-?\d[\d,]*(?:\.\d+)?)\s*(%|[A-Za-zµ]+)?", line):
+            try:
+                n = float(m.group(1).replace(",", ""))
+            except ValueError:
+                continue
+            tok = (m.group(2) or "")
+            if _found(v, [n]) and tok.lower() in KNOWN_UNITS and tok.lower() != unit.lower():
+                return f"conflict:{col}={v:g} declared {unit!r}, source says {tok!r}"
+        if not re.search(r"(?<![A-Za-z])" + re.escape(unit) + r"(?![A-Za-z])", line):
+            status = "absent"
+    return status
 
 
 def _resolutions(home: Home) -> dict:
