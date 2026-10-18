@@ -51,7 +51,8 @@ def test_no_wait_then_export(settings, source_file, monkeypatch, capsys):
     rid = run_id_of(capsys.readouterr().out)
     jobs.wait_run(Store(settings.home), rid, timeout=60)
     assert main(["export", rid]) == 0
-    assert "manuscript.md" in capsys.readouterr().out or True
+    exported = capsys.readouterr().out.strip()
+    assert exported.endswith("/v1") and (__import__("pathlib").Path(exported) / "manuscript.md").exists()
     assert main(["status", rid]) == 0
     assert "v1" in capsys.readouterr().out
 

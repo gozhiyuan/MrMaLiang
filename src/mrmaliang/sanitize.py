@@ -102,17 +102,49 @@ def safe_asset_path(target: str, root: Path | None) -> bool:
     return True
 
 
+ATTR_NODES = {"Link": 0, "Image": 0, "Span": 0, "Div": 0, "Code": 0, "CodeBlock": 0, "Header": 1, "Table": 0,
+              "Figure": 0}
+SAFE_ID = re.compile(r"^[A-Za-z0-9_:.-]*$")
+SAFE_CLASS = re.compile(r"^[A-Za-z0-9_-]+$")
+SAFE_LINK = re.compile(r"^(https?://|mailto:|#)", re.I)
+
+
+def _attr_problems(attr) -> list[str]:
+    ident, classes, keyvals = attr
+    out = []
+    if keyvals:
+        out.append("attributes " + ", ".join(k for k, _ in keyvals))
+    if not SAFE_ID.match(ident or ""):
+        out.append(f"identifier {ident!r}")
+    out += [f"class {c!r}" for c in classes if not SAFE_CLASS.match(c)]
+    return out
+
+
+def _clean_attr(attr):
+    ident, classes, _ = attr
+    return [ident if SAFE_ID.match(ident or "") else "", [c for c in classes if SAFE_CLASS.match(c)], []]
+
+
+def _node_problems(n: dict, root) -> list[str]:
+    t, c, out = n.get("t"), n.get("c"), []
+    if t in ("RawBlock", "RawInline"):
+        out.append(f"raw {c[0]} content is not allowed: {c[1][:60]!r}")
+    if t in ATTR_NODES:
+        out += [f"{t}: {p}" for p in _attr_problems(c[ATTR_NODES[t]])]
+    if t == "Image" and not safe_asset_path(_image_target(n), root):
+        out.append(f"image outside assets/: {_image_target(n)}")
+    if t == "Link" and not SAFE_LINK.match(c[2][0] or ""):
+        out.append(f"link target not allowed: {c[2][0][:60]}")
+    return out
+
+
 def markdown_problems(md: str, pandoc: str, root: Path | None = None) -> list[str]:
+    """Content-policy violations in the pandoc AST: raw content, executable/unknown attributes,
+    unsafe link targets and images outside the version's assets/."""
     problems: list[str] = []
 
     def look(n):
-        t = n.get("t")
-        if t in ("RawBlock", "RawInline"):
-            problems.append(f"raw {n['c'][0]} content is not allowed: {n['c'][1][:60]!r}")
-        elif t == "Image" and not safe_asset_path(_image_target(n), root):
-            problems.append(f"image outside assets/: {_image_target(n)}")
-        elif t == "Link" and n["c"][2][0].lower().startswith("file:"):
-            problems.append(f"file: link not allowed: {n['c'][2][0]}")
+        problems.extend(_node_problems(n, root))
         return None
 
     _walk(_ast(md, pandoc), look)
@@ -120,16 +152,24 @@ def markdown_problems(md: str, pandoc: str, root: Path | None = None) -> list[st
 
 
 def strip_raw(md: str, pandoc: str, root: Path | None = None) -> str:
+    """Rewrite the document so it satisfies the policy: raw nodes removed, attribute key-values dropped,
+    unsafe ids/classes removed, unsafe links reduced to their text, unsafe images replaced by a note."""
     removed = {"t": "Str", "c": "(removed: raw content)"}
 
     def fix(n):
-        t = n.get("t")
+        t, c = n.get("t"), n.get("c")
         if t == "RawBlock":
             return {"t": "Para", "c": [removed]}
         if t == "RawInline":
             return removed
         if t == "Image" and not safe_asset_path(_image_target(n), root):
             return {"t": "Str", "c": "(removed: image outside assets)"}
+        if t == "Link" and not SAFE_LINK.match(c[2][0] or ""):
+            return {"t": "Span", "c": [["", [], []], _walk(c[1], fix)]}
+        if t in ATTR_NODES:
+            c = list(c)
+            c[ATTR_NODES[t]] = _clean_attr(c[ATTR_NODES[t]])
+            return {"t": t, "c": [_walk(x, fix) for x in c]}
         return None
 
     doc = _walk(_ast(md, pandoc), fix)
@@ -157,20 +197,36 @@ def neutralize_math(md: str) -> str:
 
 
 _MATH_SPAN = re.compile(r"(\$[^$\n]+\$)")
+_CITE_GROUP = re.compile(r"(\[[^\[\]{}<>|`]*@[^\[\]{}<>|`]*\])(?!\s*[\[({])")
+_ACTIVE = set("\\`*_{}[]<>#!|~^&")  # escaping [ ] already defuses link syntax; ( ) stay readable
+
+
+def _escape_plain(text: str) -> str:
+    out = []
+    for ch in text:
+        if ch == "<":
+            out.append("&lt;")
+        elif ch == ">":
+            out.append("&gt;")
+        elif ch in _ACTIVE:
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def escape_text(text: str) -> str:
     """Escape asset-derived text (captions, cells) for pandoc Markdown.
 
-    The supported rich subset is plain text plus pandoc citations (`[@key, loc]`), label references
-    (`@fig:x`) and inline math (`$...$`). HTML, raw TeX and table syntax are rendered literally.
-    Inline math with denied TeX primitives becomes code.
+    The supported subset is plain text plus pandoc citation groups (`[@key, loc]`), label references
+    (`@fig:x`) and inline math (`$...$`). Every other Markdown construct — links, attributes, HTML,
+    raw TeX, emphasis, table syntax — renders literally. Inline math with denied TeX becomes code.
     """
     out = []
     for i, part in enumerate(_MATH_SPAN.split(str(text))):
         if i % 2 == 1:
             out.append(part if not math_problems(part) else "`" + part.replace("`", "") + "`")
-        else:
-            out.append(part.replace("\\", "\\\\").replace("<", "&lt;").replace(">", "&gt;")
-                       .replace("|", "\\|").replace("`", "\\`"))
+            continue
+        for j, piece in enumerate(_CITE_GROUP.split(part)):
+            out.append(piece if j % 2 == 1 else _escape_plain(piece))
     return "".join(out)

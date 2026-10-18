@@ -1,5 +1,6 @@
 """T05: the content policy applies to the fully expanded document the renderer consumes."""
 import json
+import re
 import os
 import subprocess
 
@@ -118,5 +119,5 @@ def test_valid_refs_and_citations_survive_sanitization(settings, source_file, mo
     assert _render_format(settings.home, v, "html", pandoc).startswith("ok")
     out = (v / "manuscript.html").read_text()
     assert 'href="#tbl-t"' in out and 'href="#eq-e"' in out and 'href="#sec-intro"' in out
-    assert "onclick" not in out and "Doe" not in out or True
+    assert not re.search(r"<b[^>]*onclick", out) and "onclick=" not in out.split("<body")[1].replace("&lt;", "")
     assert 'data-cites="src01"' in out
