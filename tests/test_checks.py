@@ -11,14 +11,14 @@ from conftest import make_repo
 @pytest.fixture
 def bundle(tmp_path):
     a = tmp_path / "a.md"
-    a.write_text("# Results\n\nModel A had latency 4 ms.\nModel B had latency 7 ms.\nCounts 4 and 5 make 9.\n")
+    a.write_text("# Results\n\nModel A had latency 4 ms.\nModel B had latency 7 ms.\nA: 4 items\nB: 5 items\nTotal: 9 items\n")
     b = tmp_path / "b.md"
     b.write_text("# Other\n\nUnrelated.\n")
     return prepare_bundle([a, b], tmp_path / "b")
 
 
 PROV = {"rows": [{"rows": "all", "source_key": "src01", "locator": "ll. 3-4"}], "transformations": []}
-TPROV = {"rows": [{"rows": "all", "source_key": "src01", "locator": "ll. 5"}], "transformations": []}
+TPROV = {"rows": [{"rows": "all", "source_key": "src01", "locator": "ll. 5-7"}], "transformations": []}
 
 
 def out_with(tmp_path, md, symbols=None):

@@ -1,0 +1,13 @@
+{"obligation": "classify:s:1", "classification": "attributed_finding"}
+{"obligation": "support:s:1", "verdict": "supported"}
+{"obligation": "cite:1", "verdict": "supported"}
+{"obligation": "classify:s:2", "classification": "attributed_finding"}
+{"obligation": "support:s:2", "verdict": "contradicted", "note": "swapped label: 1,240 belongs to Y"}
+{"obligation": "cite:2", "verdict": "contradicted"}
+{"obligation": "classify:s:3", "classification": "attributed_finding"}
+{"obligation": "support:s:3", "verdict": "insufficient_evidence", "note": "disk note does not mention system Y"}
+{"obligation": "cite:3", "verdict": "insufficient_evidence", "note": "valid locator, unrelated source; same number, different unit"}
+{"obligation": "classify:s:4", "classification": "interpretation"}
+{"obligation": "classify:s:5", "classification": "attributed_finding"}
+{"obligation": "support:s:5", "verdict": "supported"}
+{"obligation": "cite:4", "verdict": "supported"}

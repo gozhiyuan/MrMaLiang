@@ -54,8 +54,10 @@ def full_ledger(world, verdict="supported", sev="none", central=False):
     home, b, out, it, res, tmp = world
     rows = [{"finding_id": "c1", "obligation": "classify:s:1", "classification": "attributed_finding",
              "central": central},
-            {"finding_id": "s1", "obligation": "support:s:1", "verdict": verdict, "severity": sev},
-            {"finding_id": "k1", "obligation": "cite:1", "verdict": "supported"}]
+            {"finding_id": "s1", "obligation": "support:s:1", "verdict": verdict, "severity": sev,
+             "explanation": "x", "evidence": [{"source_key": "src01", "locator": "ll. 3"}]},
+            {"finding_id": "k1", "obligation": "cite:1", "verdict": "supported", "explanation": "x",
+             "evidence": [{"source_key": "src01", "locator": "ll. 3"}]}]
     p = tmp / "l.jsonl"
     p.write_text("".join(json.dumps(r) + "\n" for r in rows))
     obs = review.base_obligations(it, out)

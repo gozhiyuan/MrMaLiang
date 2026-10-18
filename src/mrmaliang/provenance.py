@@ -18,6 +18,8 @@ from .validate import locator_problem
 
 IDENTITY_OK = {"resolved", "attested", "pinned"}
 AUDITED = {"evidence_checked", "review_checked", "attested"}
+# evidence_checked: every row's values and labels co-located at its locator with declared units present.
+# values_present: values found but association/units not established by the host (needs review/attestation).
 NUM_RE = re.compile(r"(?<![\w.])-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
 
@@ -153,27 +155,60 @@ def data_status(asset_dir: Path, bundle: Bundle, review_supported: bool = False,
                 problems.append(f"column {c['name']} has no units")
     if problems:
         return result("undeclared", problems)
-    # Declared. Check every numeric raw value appears at its locator.
-    mismatches, uncheckable = [], False
+    # Declared. The host checks that each row's values appear at its locator, on one line together with
+    # the row's text labels, and that declared units appear there. This establishes co-location only,
+    # never experimental correctness; anything weaker needs a context-bound review or an attestation.
+    mismatches, unassociated, uncheckable = [], [], False
+    unit_texts: list[str] = []
     for i, row in enumerate(rows):
         entry = covered[i]
         text = _locator_text(bundle, entry["source_key"], entry.get("locator"))
         if text is None:
             uncheckable = True
             continue
+        unit_texts.append(text)
         nums = _numbers(text)
-        for col, v in row.items():
-            if isinstance(v, float) and not _found(v, nums):
-                mismatches.append(f"row {i} {col}={v:g} not found at {entry['source_key']} {entry.get('locator')}")
+        numeric = {c: v for c, v in row.items() if isinstance(v, float)}
+        missing = [c for c, v in numeric.items() if not _found(v, nums)]
+        for c in missing:
+            mismatches.append(f"row {i} {c}={numeric[c]:g} not found at {entry['source_key']} {entry.get('locator')}")
+        if missing:
+            continue
+        labels = [str(v).strip() for v in row.values() if not isinstance(v, float) and str(v).strip()]
+        if not any(all(_found(v, _numbers(line)) for v in numeric.values())
+                   and all(re.search(r"(?<!\w)" + re.escape(lab) + r"(?!\w)", line, re.I) for lab in labels)
+                   for line in text.splitlines()):
+            unassociated.append(f"row {i}: values and labels are not on the same line at "
+                                f"{entry['source_key']} {entry.get('locator')}")
     if mismatches:
         return result("mismatch", mismatches)
-    if not uncheckable:
+    if unit_texts:
+        joined = "\n".join(unit_texts)
+        for u in _declared_units(asset):
+            if not re.search(r"(?<![A-Za-z])" + re.escape(u) + r"(?![A-Za-z])", joined):
+                unassociated.append(f"declared units {u!r} not found at the cited locators")
+    if not uncheckable and not unassociated:
         return result("evidence_checked", [])
     if _attested(attestations, "data", _asset_id(asset_dir), inputs_sha):
         return result("attested", [])
     if review_supported:
         return result("review_checked", [])
+    if unassociated:
+        return result("values_present", unassociated)
     return result("declared", ["locator cannot be checked by the host"])
+
+
+def _declared_units(asset) -> list[str]:
+    units = []
+    if asset.kind == "figure":
+        cols = set(asset.header)
+        for ax in ("x", "y"):
+            a = asset.spec.get(ax) or {}
+            if a.get("column") in cols and any(isinstance(r.get(a["column"]), float) for r in asset.rows):
+                units.append(a.get("units"))
+    else:
+        units = [c.get("units") for c in asset.spec.get("columns", []) if c.get("kind") == "number"]
+    return sorted({u for u in units if isinstance(u, str) and u.strip() and u.strip() != "-"})
 
 
 def _resolutions(home: Home) -> dict:

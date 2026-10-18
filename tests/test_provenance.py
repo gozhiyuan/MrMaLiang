@@ -10,7 +10,7 @@ from assets_helpers import make_figure, make_table
 @pytest.fixture
 def bundle(tmp_path):
     src = tmp_path / "results.md"
-    src.write_text("# Results\n\nModel A had latency 4 ms.\nModel B had latency 7 ms.\nTotal 1,250 queries.\n")
+    src.write_text("# Results\n\nModel A had latency 4 ms.\nModel B had latency 7 ms.\nTotal 1,250 items processed.\n")
     return prepare_bundle([src], tmp_path / "b")
 
 
@@ -46,7 +46,7 @@ def test_fabricated_values_with_plausible_locator_mismatch(tmp_path, bundle):
 
 def test_thousands_separator_matches(tmp_path, bundle):
     prov = {"rows": [{"rows": "all", "source_key": "src01", "locator": "ll. 5"}], "transformations": []}
-    d = make_table(tmp_path / "out", rows="part,n\nq,1250\n", aggregation=[], provenance=prov)
+    d = make_table(tmp_path / "out", rows="part,n\nTotal,1250\n", aggregation=[], provenance=prov)
     assert provenance.data_status(d, bundle)["status"] == "evidence_checked"
 
 

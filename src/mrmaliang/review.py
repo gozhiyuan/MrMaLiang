@@ -117,11 +117,12 @@ def parse_ledger(path: Path, attempt_id: str, context: str, obligations: set[str
         ob = str(obj.get("obligation", ""))
         if ob.startswith("classify:") and ob in obligations and obj.get("classification") in NEEDS_SUPPORT:
             allowed.add("support:" + ob[len("classify:"):])
+    cite_keys = {c.id: c.key for c in items.citations}
     seen_findings: set[str] = set()
     for n, obj in parsed:
         rid = f"{attempt_id}:{n}"
         ob = str(obj.get("obligation", ""))
-        reason = _row_problem(obj, ob, allowed, bundle)
+        reason = _row_problem(obj, ob, allowed, bundle, cite_keys)
         fid = obj.get("finding_id")
         if reason is None and (not isinstance(fid, str) or not fid):
             reason = "missing finding_id"
@@ -142,7 +143,7 @@ def parse_ledger(path: Path, attempt_id: str, context: str, obligations: set[str
     return led
 
 
-def _row_problem(obj: dict, ob: str, allowed: set[str], bundle: Bundle) -> str | None:
+def _row_problem(obj: dict, ob: str, allowed: set[str], bundle: Bundle, cite_keys: dict | None = None) -> str | None:
     if ob not in allowed:
         return f"unknown obligation {ob!r}"
     kind = ob.split(":", 1)[0]
@@ -158,6 +159,18 @@ def _row_problem(obj: dict, ob: str, allowed: set[str], bundle: Bundle) -> str |
             return f"invalid verdict {obj.get('verdict')!r}"
     if obj.get("severity", "none") not in SEVERITIES:
         return f"invalid severity {obj.get('severity')!r}"
+    evidence = obj.get("evidence") or []
+    if not isinstance(evidence, list):
+        return "evidence must be a list"
+    if kind != "classify":
+        if not str(obj.get("explanation") or "").strip():
+            return "a verdict needs an explanation"
+        if obj.get("verdict") in ("supported", "partly_supported") and not evidence:
+            return "a supported/partly supported verdict needs evidence (source_key + locator)"
+        if kind == "cite" and obj.get("verdict") in ("supported", "partly_supported") and cite_keys is not None:
+            want = cite_keys.get(ob)
+            if want and not any(isinstance(e, dict) and e.get("source_key") == want for e in evidence):
+                return f"evidence does not address the cited source @{want}"
     for ev in obj.get("evidence") or []:
         if not isinstance(ev, dict):
             return "evidence entries must be objects"

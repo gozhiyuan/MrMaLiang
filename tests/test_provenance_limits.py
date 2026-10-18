@@ -74,7 +74,7 @@ def parse(tmp_path, bundle, rows):
 
 def test_supported_verdict_needs_evidence_and_explanation(tmp_path, bundle):
     led = parse(tmp_path, bundle, [
-        {"finding_id": "1", "obligation": "support:s:1", "verdict": "supported"},
+        {"finding_id": "1", "obligation": "support:s:1", "verdict": "supported", "explanation": "x"},
         {"finding_id": "2", "obligation": "cite:1", "verdict": "supported", "explanation": "",
          "evidence": [{"source_key": "src01", "locator": "ll. 3"}]}])
     assert led.state("support:s:1") == "invalid_row" and led.state("cite:1") == "invalid_row"
