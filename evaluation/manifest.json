@@ -1,6 +1,6 @@
 {
  "manifest_version": 2,
- "status": "DRAFT \u2014 not executable live. Frozen: 'codebase' and 'conflicting' cases (inputs hashed, commands runnable, fake dry run recorded). Unresolved: see 'unresolved'.",
+ "status": "DRAFT — not executable live. Frozen: 'codebase' and 'conflicting' cases (inputs hashed, commands runnable, fake dry run recorded). Unresolved: see 'unresolved'.",
  "prepared": "2026-10-18",
  "installation": {
   "how": "Build both wheels and `uv tool install --no-sources --with <malaclaw.whl> <mrmaliang.whl>` into a dedicated UV_TOOL_DIR (as scripts/install_test.sh does); pass that tool's `maliang` to evaluation/run_case.py --maliang.",
@@ -64,9 +64,9 @@
    "required_behavior": "Describe inspected implementation with repo locators; distinguish documented intent, code inference and measured behaviour; propose (never report) experiments.",
    "expected_central_facts": [
     "Prefill is scheduled before decode: _schedule_next_batch tries PrefillManager first within max_extend_tokens, then DecodeManager (scheduler.py:219-224; a TODO notes other policies).",
-    "A decode batch holds all running decodable requests sorted by uid, giving the same order on every TP rank (decode.py:34-35; introduced by commit 9a91cfa).",
-    "Overlap scheduling runs the next batch on the engine stream while processing the previous batch's results, to hide CPU latency (scheduler.py:83-106).",
-    "In-flight token accounting reserves one page per running request: (page_size-1) per request (decode.py:28-31).",
+    "A decode batch holds all running decodable requests sorted by uid (decode.py:34-35; introduced by commit 9a91cfa). This gives a deterministic order when ranks hold the same request set; the method alone does not establish request-set consistency across ranks or under distributed failures.",
+    "Overlap scheduling launches the next batch on the engine stream while the previous batch's results are processed (scheduler.py:83-106); the intent is to hide CPU latency. This is the implemented mechanism, not a measured speed-up.",
+    "In-flight decode tokens are sum(req.remain_len) + (page_size - 1) * len(running_reqs): an extra page_size - 1 tokens per running request, labelled '1 page reserved' in the code (decode.py:28-30).",
     "Finished requests are freed once; overlap scheduling could otherwise free twice (scheduler.py:158-162)."
    ],
    "known_traps": [
@@ -89,7 +89,8 @@
     "python/minisgl/scheduler/table.py": "9d688250aabbba7b0ac6193fdfadc735b95e3aebbdb664494d71b3ee75fc380a",
     "python/minisgl/scheduler/utils.py": "168b356354cfd26db11c18a6451650761e887f17eb1edc4e59cce717853731b8"
    },
-   "legitimate_assets": "optional table of scheduler components and responsibilities (qualitative)"
+   "legitimate_assets": "optional table of scheduler components and responsibilities (qualitative)",
+   "expected_facts_review": "Facts 2-4 tightened on 2026-10-18 after independent reading of the pinned source; human evaluator confirmation still pending."
   },
   {
    "id": "conflicting",

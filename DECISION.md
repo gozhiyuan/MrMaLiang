@@ -13,7 +13,9 @@ milestones; the scientific layer (spec §10–11) is part of overall success but
 | Live evaluation window | _not started; requires a separate prospective decision_ |
 | Follow-up review | 2026-10-18: sign-off withheld; F01–F07 + incomplete T14 |
 | Follow-up fixes | 2026-10-18: F01–F07 fixed, E01 evaluation preparation (see `docs/verification/2026-10-18-followup.md`) |
-| Decision | _pending (current status: offline candidate under re-review; literature inputs, model, allowances pending)_ |
+| Live-readiness review | 2026-10-18: G01–G06 (guardian inspection failure; runner qualification, allowance, model, timeout; nested manifests) |
+| Live-readiness fixes | 2026-10-18: G01–G06 fixed (see `docs/verification/2026-10-18-live-readiness.md`) |
+| Decision | _pending (current status: ready to seek authorisation for qualification + one small codebase draft; literature case deferred)_ |
 
 **Window note.** The source design starts its five-working-day window at implementation, which was 2026-10-17. This
 record previously said the window starts at live authorisation. Both are recorded here. Implementation and the
@@ -26,7 +28,8 @@ If a new window is needed, it is a separate prospective decision with its own da
   installed journeys pass with a fake model. See `docs/verification/2026-10-18-offline-candidate.md`.
 - `evaluation/manifest.json` is a **draft**. The codebase and conflicting cases are frozen and dry-run
   (`evaluation/dry_run.sh`). The literature inputs, model and all numeric allowances are **pending**, and
-  `evaluation/AUTHORIZATION.json` does not exist, so live runs are refused.
+  `evaluation/AUTHORIZATION.json` does not exist, so live runs are refused. Grant schema:
+  `evaluation/AUTHORIZATION.example.json`; reservations are durable and never replenished.
 - **Not yet proven:** real Claude Code qualification, real manuscript usefulness, real interruption and resume,
   and the supported size envelope. Fixtures are not live evidence.
 

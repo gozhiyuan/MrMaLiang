@@ -1,0 +1,50 @@
+# Verification record — live-readiness fixes (G01–G06)
+
+Date: 2026-10-18. Review: `rescope-implementation/greenfield-v2-implementation-review/live-readiness-review-2026-10-18.md`,
+which reviewed MalaClaw `1dfc7cb` and MrMaLiang `7046b74`.
+
+**Status: offline candidate ready to seek live authorisation.** G01–G06 are fixed with owning regressions. No live
+model call, push or real `evaluation/AUTHORIZATION.json` was made. Qualification and the first small codebase draft
+each still need an explicit authorisation that names the model and a qualified home.
+
+## Findings → fixes → owning tests
+
+| ID | Fix | Owning tests |
+|---|---|---|
+| G01 | The guardian no longer turns a failed process-table read into "no descendants". If it cannot confirm that its group is empty, it records the worker's own status in `launch.json` (`cleanup: group_killed`, `worker_rc`) and kills its **whole process group, itself included**, with one SIGKILL. That cleanup never depends on enumeration. The supervisor reads the worker status from the marker (`supervise.worker_returncode`), so a successful worker is still classified correctly. This applies to normal exit, the deadline and cancellation. | `MalaClaw/tests/test_guardian_uncertain.py` (normal exit with plain and SIGTERM-ignoring descendants; deadline; cancellation; supervisor status mapping); existing `test_process_tree.py` still green |
+| G02 | Both live arms preflight the grant's qualified `home` for a `supported`, non-test record of the exact executable and model config (`qualify.check` plus an explicit test-only refusal). This happens before any reservation or dispatch, and makes no model call. `MALACLAW_ALLOW_TEST_QUALIFICATION` is removed from live environments. The wrapper uses that same home rather than a fresh temporary one. The diagnostics name the separate `malaclaw qualify --live` step. The qualification identity is recorded in each result. | `MrMaLiang/tests/test_eval_runner.py` (missing ×2 arms, test-only, unsupported, model-mismatched, matching permitted and recorded) |
+| G03 | Grants are validated strictly. Every field is required, unknown fields are refused, integers must be positive and not bool, and `token_policy` must be `record_only` (tokens recorded, never capped). `max_invocations` is one allowance shared by the arms the grant names. Each dispatch reserves a slot, `evaluation/reservations/<grant>/<n>.json`: it is created with `O_EXCL` under a lock and fsynced before dispatch, and is never deleted. A `reserved` (runner died) or `unresolved` slot blocks all further live dispatch until `run_case.py settle <grant>/<n> --by NAME`. A wrapper run that used more than one invocation is marked unresolved. | same file (reuse, shared across arms, crash not replenished, 11 invalid-grant cases, settle) |
+| G04 | The baseline command is built with `ClaudeCodeAdapter.build_command`, so `--model` is handled exactly as in the wrapper. Live grants must name a model. The results record the model and the prompt, brief, skill and bundle hashes. | same file (`test_baseline_passes_selected_model`, grant without model refused) |
+| G05 | The baseline runs under MalaClaw's guardian. It gets its own process group, a hard deadline, and whole-group cleanup on exit, timeout, SIGINT/SIGTERM and runner loss. Afterwards the runner confirms the group is gone (`killpg(pgid, 0)` → ESRCH). If it can't, the reservation becomes `unresolved` and blocks further dispatch. Partial files are kept and `usage.complete` is false. | same file (timeout with plain and SIGTERM-ignoring child, SIGINT interruption, unconfirmed cleanup blocks) |
+| G06 | `content_manifest` excludes only the bundle's root `manifest.json`. Nested `manifest.json` files are content. Older bundles that did not record them are refused explicitly ("prepare the sources again"). | `MrMaLiang/tests/test_integrity.py` (change; remove and add; root excluded; older bundle) |
+
+Reviewer's `live_readiness_probes.py`: 5 of 6 pass. `test_one_invocation_grant_is_not_reusable` now fails on its
+**first** call, because the probe's grant has no qualified home and no `token_policy`, and G02/G03 refuse that
+before dispatch. Reuse refusal with a qualified home is covered by `test_one_invocation_grant_cannot_be_reused`.
+
+## Expected codebase facts
+
+Facts 2–4 were tightened after the review's reading of the pinned source (`decode.py:28-30, 34-35`;
+`scheduler.py:83-106`):
+- uid ordering is deterministic only for an identical request set across ranks;
+- the in-flight formula is stated exactly: `sum(remain_len) + (page_size-1) * len(running_reqs)`;
+- overlap is described as the implemented mechanism, not a measured speed-up.
+
+Human evaluator confirmation is still pending.
+
+## Commands and results (MalaClaw `30da9ba`, MrMaLiang this commit)
+
+| Command | Result |
+|---|---|
+| MalaClaw `uv run pytest -q` | 141 passed |
+| MrMaLiang `uv run pytest -q` | 299 passed |
+| `bash scripts/install_test.sh` | INSTALL TEST PASSED (real PDF after a broken engine) |
+| `bash evaluation/dry_run.sh` | DRY RUN PASSED, 4/4 case/arm pairs. The baseline runs under the guardian with cleanup `confirmed`; the fake runs preflight their own test-only qualification; the trap `claude` was never invoked. |
+| Reviewer probes (`live_readiness_probes.py` + `recheck_probes_macos_cleanup.py`) | 13 passed, 1 failed by design (above) |
+
+The dry run caught two runner bugs that the unit tests had missed, both now covered by
+`test_fake_run_preflights_its_own_test_qualification`:
+- a model passed as `""` instead of `None`, which changed the config hash;
+- the preflight refusing test-only records in fake mode.
+
+`evaluation/AUTHORIZATION.example.json` shows the grant schema. The runner reads only `AUTHORIZATION.json`.

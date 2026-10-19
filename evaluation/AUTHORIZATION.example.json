@@ -1,0 +1,17 @@
+{
+ "_comment": "EXAMPLE ONLY - the runner reads evaluation/AUTHORIZATION.json, never this file. Every grant field is required (except note); unknown fields are refused. max_invocations is one allowance shared by the listed arms and is never replenished. token_policy record_only: tokens are recorded, not capped.",
+ "grants": [
+  {
+   "id": "smoke-codebase-wrapper-1",
+   "case": "codebase",
+   "arms": ["wrapper"],
+   "max_invocations": 1,
+   "wall_seconds": 2400,
+   "model": "<exact model id>",
+   "claude": "/opt/homebrew/bin/claude",
+   "home": "<MALACLAW_HOME that holds the supported live qualification for this claude + model>",
+   "token_policy": "record_only",
+   "note": "first small codebase draft after qualification; inspect before anything else"
+  }
+ ]
+}
