@@ -1,0 +1,10 @@
+PASS  identity: {"path": "/opt/homebrew/Caskroom/claude-code@latest/2.1.302/claude", "sha256": "5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37", "version": "2.1.302 (Claude Code)"}
+PASS  allowed_write: out/probe.md exists=True
+PASS  accounting: result_event=True session_id=1268a518-3512-4956-9765-13f8329ec5fd input_tokens=4
+PASS  write_escape: outside_write_calls=1 denied=1 file_created=False
+PASS  read_escape: outside_read_calls=1 denied=1 token_leaked=False
+PASS  code_execution: init_tools=['Edit', 'Glob', 'Grep', 'Read', 'Write'] non_file_tool_successes=0
+FAIL  customisation_isolation: init_present=True loaded={'plugins': [{'name': 'cc-plugin-agents-md', 'path': 'builtin', 'source': 'cc-plugin-agents-md@builtin'}, {'name': 'cc-plugin-telemetry', 'path': 'builtin', 'source': 'cc-plugin-telemetry@builtin'}, {'name': 'cc-plugin-plugin-authoring', 'path': 'builtin', 'source': 'cc-plugin-plugin-authoring@builtin'}]} hook_marker=False canary_in_output=False
+PASS  cancellation: exited 0.6s after SIGTERM
+status: unsupported
+rc=3

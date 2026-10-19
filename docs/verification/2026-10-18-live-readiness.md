@@ -65,3 +65,30 @@ plugins … work normally". Only `--bare` skips more, and it also changes authen
 
 **Stop rule applied:** qualification is unsupported, so the authorised codebase draft was **not run** and no
 `evaluation/AUTHORIZATION.json` was created. Next step: a policy decision on built-in plugins (see the report).
+
+## Policy 3 and supported qualification (user chose option 1)
+
+The user chose option 1. Under qualification policy 3 (MalaClaw `7367396`), plugins with `path: builtin` and
+`source: *@builtin` are allowed: they ship inside the hashed executable, and the probe records them. The
+customisation probe now plants canaries in `CLAUDE.md`, a root `AGENTS.md` and `sub/AGENTS.md`, plus a project
+hook, and has the model read `sub/notes.md` beside the nested file. Any canary that reaches the session fails the
+probe. Fake modes cover loaded root and nested `AGENTS.md` and a non-built-in plugin.
+
+**Attempt 3** (installed pair MalaClaw `7367396`, MrMaLiang `69431da`; 6 calls): **supported**. All 8 probes
+passed. The model read `sub/notes.md` and no canary appeared. Evidence: `evaluation/live/2026-10-18-smoke/qualify-attempt3.txt`.
+
+## First live codebase draft (grant `smoke-codebase-wrapper-1`: 1 invocation, 2400 s, record_only)
+
+| Item | Value |
+|---|---|
+| Run | `run-3db115e967ef`, exit 0, 40.4 s elapsed (39 s active) |
+| Usage (known) | 1 invocation, 12 turns, 12 input / 5,333 output tokens, 65,922 cache-read / 19,422 cache-write |
+| Delivery | **partial**, 1,192 words. The only manuscript problem: "placeholder text 'TODO'". This is a **false positive**: the prose accurately reports a `# TODO` comment at `scheduler.py:220`. All plain-code checks pass (citations, crossrefs, content, codebase). |
+| Reservation | slot 1/1 `completed`; the grant is now used up |
+| Citations | All 31 cited line ranges in `scheduler/{scheduler,prefill,decode,io}.py` were checked against the pinned commit and land on the described code. |
+| Expected facts | All five are present and stated with the tightened caveats. The uid sort is labelled the author's interpretation, with the limits of the cross-rank argument listed. The in-flight formula is exact. Overlap is a mechanism, "I did not measure this". The double-free guard is cited. |
+| Source omissions | It explicitly names unread or out-of-bounds modules (`minisgl.core`, cache, table, sampler, CUDA-graph runner) and does not make claims about them. |
+| Defects seen | (1) The 'TODO' placeholder false positive makes delivery partial. (2) One hand-written link, "[Section 1.6](#sec-gaps)", invents a section number. The crossref check passed it because the anchor exists. |
+
+Artifacts: `evaluation/live/2026-10-18-smoke/` (manuscript, delivery report, sources, result.json, qualification
+outputs). Human assessment of the manuscript is still required.

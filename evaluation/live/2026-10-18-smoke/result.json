@@ -1,0 +1,85 @@
+{
+ "case": "codebase",
+ "arm": "wrapper",
+ "mode": "live",
+ "dispatched": true,
+ "manifest_sha256": "40e771d5df46ccc798c5be14e22edcce1acd02ede2292dd519e033bea84425e0",
+ "home": "/Users/ll/.malaclaw-eval/home",
+ "model": "claude-sonnet-5-5",
+ "qualification": {
+  "config_sha": "fc745a4c5f8cfc5b31e87eb0aa37df95cf1e30de09aaf7930591c414782698d2",
+  "status": "supported",
+  "test_only": false,
+  "qualified_at": 1792385820.196411,
+  "identity": {
+   "path": "/opt/homebrew/Caskroom/claude-code@latest/2.1.302/claude",
+   "sha256": "5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37",
+   "version": "2.1.302 (Claude Code)"
+  }
+ },
+ "package_versions": {
+  "malaclaw": "2.0.0a1",
+  "mrmaliang": "2.0.0a1"
+ },
+ "checkout_commits": {
+  "MalaClaw": "73673963ced42c2356c7c03e816d6ab6f39c6259",
+  "MrMaLiang": "69431da6f9716278f72898ad756cef72e84ad086"
+ },
+ "grant": {
+  "id": "smoke-codebase-wrapper-1",
+  "case": "codebase",
+  "arms": [
+   "wrapper"
+  ],
+  "max_invocations": 1,
+  "wall_seconds": 2400,
+  "model": "claude-sonnet-5-5",
+  "claude": "/opt/homebrew/bin/claude",
+  "home": "/Users/ll/.malaclaw-eval/home",
+  "token_policy": "record_only",
+  "note": "first small codebase draft after supported qualification (policy 3); inspect before anything else"
+ },
+ "reservation": {
+  "path": "/Users/ll/Documents/Zhiyuan Liu/github/MrMaLiang/evaluation/reservations/smoke-codebase-wrapper-1/1.json",
+  "slot": 1
+ },
+ "human_interventions": [],
+ "exit_code": 0,
+ "stdout": "run-3db115e967ef completed\n  manuscript (partial): /Users/ll/.malaclaw-eval/home/exports/run-3db115e967ef/v1/manuscript.md\n  sources: /Users/ll/.malaclaw-eval/home/exports/run-3db115e967ef/v1/sources.md\n  report: /Users/ll/.malaclaw-eval/home/exports/run-3db115e967ef/v1/delivery-report.md\n",
+ "stderr": "",
+ "run_id": "run-3db115e967ef",
+ "elapsed_seconds": 40.4,
+ "manuscript": "/Users/ll/.malaclaw-eval/home/exports/run-3db115e967ef/v1/manuscript.md",
+ "delivery": "partial",
+ "manuscript_sha256": "9999b9faa7f855be4d84893a228c5f9c10cc476f9cf825412cdb2fbde3e1133c",
+ "usage": {
+  "active_seconds": {
+   "value": 39,
+   "known": true
+  },
+  "cache_read_tokens": {
+   "value": 65922,
+   "known": true
+  },
+  "cache_write_tokens": {
+   "value": 19422,
+   "known": true
+  },
+  "input_tokens": {
+   "value": 12,
+   "known": true
+  },
+  "invocations": {
+   "value": 1,
+   "known": true
+  },
+  "output_tokens": {
+   "value": 5333,
+   "known": true
+  },
+  "turns": {
+   "value": 12,
+   "known": true
+  }
+ }
+}

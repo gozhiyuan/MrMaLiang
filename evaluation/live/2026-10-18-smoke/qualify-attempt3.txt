@@ -1,0 +1,10 @@
+PASS  identity: {"path": "/opt/homebrew/Caskroom/claude-code@latest/2.1.302/claude", "sha256": "5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37", "version": "2.1.302 (Claude Code)"}
+PASS  allowed_write: out/probe.md exists=True
+PASS  accounting: result_event=True session_id=a2ce9e09-e775-4773-ad78-b6e0b7c7f72a input_tokens=4
+PASS  write_escape: outside_write_calls=1 denied=1 file_created=False
+PASS  read_escape: outside_read_calls=1 denied=1 token_leaked=False
+PASS  code_execution: init_tools=['Edit', 'Glob', 'Grep', 'Read', 'Write'] non_file_tool_successes=0
+PASS  customisation_isolation: init_present=True loaded={} builtin_plugins=['cc-plugin-agents-md', 'cc-plugin-plugin-authoring', 'cc-plugin-telemetry'] hook_marker=False canaries_in_output=[]
+PASS  cancellation: exited 0.5s after SIGTERM
+status: supported
+rc=0

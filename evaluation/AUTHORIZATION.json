@@ -1,0 +1,17 @@
+{
+ "authorised_by": "user, in conversation 2026-10-18 (model choice + 'Yes, run both steps' + re-run approval + policy option 1)",
+ "grants": [
+  {
+   "id": "smoke-codebase-wrapper-1",
+   "case": "codebase",
+   "arms": ["wrapper"],
+   "max_invocations": 1,
+   "wall_seconds": 2400,
+   "model": "claude-sonnet-5-5",
+   "claude": "/opt/homebrew/bin/claude",
+   "home": "/Users/ll/.malaclaw-eval/home",
+   "token_policy": "record_only",
+   "note": "first small codebase draft after supported qualification (policy 3); inspect before anything else"
+  }
+ ]
+}
