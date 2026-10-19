@@ -1,0 +1,19 @@
+{
+  "title": "Prefill/Decode Scheduling and Cross-Rank Consistency in mini-sglang",
+  "sections": ["Introduction", "Scheduler structure", "Choosing between prefill and decode", "Keeping ranks consistent", "Limitations of the evidence", "Proposed evaluation"],
+  "gaps": [
+    "No experiments, traces or tests were run; rank agreement and prefill-first latency effects are untested",
+    "Sampler, Batch.padded_reqs, graph_runner.pad_batch and cache implementations were not read",
+    "Whether KV page counts and sampled tokens are identical across TP ranks was not verified",
+    "No design document states intent for the uid sort or the fixed seed; these are inferences",
+    "Failure modes (rank crash, pub/sub message loss) were not examined",
+    "The target length of about 2500 words was not reached; the draft covers only the scheduler package"
+  ],
+  "central_claims": [
+    "The policy is a fixed priority: a batch from the prefill manager is used if one exists, otherwise a decode batch is built.",
+    "Prefill and decode requests are therefore never mixed in one batch: `Batch` is constructed with `phase=\"prefill\"` or `phase=\"decode\"`.",
+    "In the non-blocking path, rank 0 drains its queue and broadcasts the *count* of raw messages through the TP CPU process group.",
+    "Decode requests are held in a Python `set`, whose iteration order is not guaranteed to match across processes. `schedule_next_batch` sorts them by `uid` before building the batch.",
+    "Each rank schedules independently, so consistency rests on two things: identical input messages, and deterministic scheduling code on those inputs."
+  ]
+}

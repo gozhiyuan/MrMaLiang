@@ -108,3 +108,20 @@ def test_unnumbered_internal_link_is_fine(tmp_path):
     b = prepare_bundle([FIXTURES / "notes.txt"], tmp_path / "b")
     probs = validate.manuscript_problems(_out(tmp_path, "# A\n\nSee [the gaps](#sec-gaps) [@src01, ll. 1].\n"), b)
     assert not any("cross-reference" in p for p in probs), probs
+
+
+# Live baseline 2026-10-19 wrote `[@repo, a.py:1-2; b.py:9]`: the keyless second locator was never checked.
+def test_keyless_continuation_locator_is_checked(tmp_path):
+    root, commit = make_repo(tmp_path / "repo")
+    b = prepare_bundle([], tmp_path / "b", repo=RepoSpec(str(root), commit))
+    ok = _out(tmp_path, "# A\n\nFine [@repo, src/model.py:1-2; src/model.py:5].\n")
+    assert not [p for p in validate.manuscript_problems(ok, b) if "locator" in p or "path" in p]
+    bad = _out(tmp_path, "# A\n\nWrong [@repo, src/model.py:1-2; src/model.py:900; src/missing.py:1].\n")
+    probs = validate.manuscript_problems(bad, b)
+    assert any("src/model.py:900" in p for p in probs) and any("src/missing.py" in p for p in probs), probs
+
+
+def test_keyless_prose_in_group_is_not_a_locator(tmp_path):
+    b = prepare_bundle([FIXTURES / "notes.txt"], tmp_path / "b")
+    out = _out(tmp_path, "# A\n\nText [@src01, ll. 1; see also the appendix].\n")
+    assert not [p for p in validate.manuscript_problems(out, b) if "locator" in p], validate.manuscript_problems(out, b)

@@ -103,3 +103,29 @@ outputs). Human assessment of the manuscript is still required.
   number from 1. A labelled or repeated `#` heading still counts as a section.
 - The checker now finds no problems in the live draft. Regressions: `tests/test_validate.py` (live sentences
   plus markers that must still be flagged), `tests/test_xref.py::test_single_title_is_not_numbered`.
+
+## Paired plain-skill baseline (2026-10-19; grant `smoke-codebase-baseline-1`: 1 invocation, 2400 s, record_only)
+
+The baseline used the same installed pair as the wrapper (MalaClaw `7367396`, MrMaLiang `69431da`). The brief
+sha256 `29cf280e…` and skill sha256 `52162363…` are identical to the wrapper attempt's, and so are the model,
+flags and bundle. The worker ran under the guardian and cleanup was `confirmed`. Reservation slot 1/1 is `completed`.
+
+| | Wrapper (`maliang draft`) | Baseline (`claude -p` + skill) |
+|---|---|---|
+| Elapsed / turns | 40.4 s / 12 | 64.7 s / 16 |
+| Output tokens / cache read | 5,333 / 65,922 | 7,772 / 91,877 |
+| Words / citations | 1,192 / 31 | 1,461 / 44 |
+| Cited ranges correct at pinned commit | 31/31 | 42/42 distinct |
+| Expected facts (5) | all, with the tightened caveats | all, with the tightened caveats |
+| Extra content | — | engine free-memory MIN all-reduce (`engine.py:170-189`) and `torch.manual_seed(42)` as further cross-rank mechanisms, both marked as inference; request lifecycle; max-length clamping |
+| Delivered as | validated export (md), delivery report, provenance, usage accounting; "partial" only because of the TODO false positive (now fixed) | loose files in `out/`; no checks, no export, no report |
+
+**Reading.** On this small case the plain skill produced a manuscript at least as good as the wrapper's, and
+somewhat broader. The wrapper's added value here is checking, packaging, accounting and recovery, not better
+prose. A human assessment of both is still required before any conclusion about usefulness.
+
+**Checker gap found.** The baseline wrote `[@repo, a.py:90-94; b.py:109]`. The keyless second locator was
+silently dropped, so it was never validated. A keyless group part that is clearly a locator now continues the
+previous key and is checked (`tests/test_validate.py::test_keyless_continuation_locator_is_checked`). With this
+fix, all 44 of the baseline's citations are checked, with no problems.
+Artifacts: `evaluation/live/2026-10-19-baseline/`.

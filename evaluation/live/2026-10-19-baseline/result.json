@@ -1,0 +1,91 @@
+{
+ "case": "codebase",
+ "arm": "baseline",
+ "mode": "live",
+ "dispatched": true,
+ "manifest_sha256": "40e771d5df46ccc798c5be14e22edcce1acd02ede2292dd519e033bea84425e0",
+ "home": "/Users/ll/.malaclaw-eval/home",
+ "model": "claude-sonnet-5-5",
+ "qualification": {
+  "config_sha": "fc745a4c5f8cfc5b31e87eb0aa37df95cf1e30de09aaf7930591c414782698d2",
+  "status": "supported",
+  "test_only": false,
+  "qualified_at": 1792385820.196411,
+  "identity": {
+   "path": "/opt/homebrew/Caskroom/claude-code@latest/2.1.302/claude",
+   "sha256": "5262ce9de86243fed0d21edc39b271555d56780d0112e2b194439fe1c6662d37",
+   "version": "2.1.302 (Claude Code)"
+  }
+ },
+ "package_versions": {
+  "malaclaw": "2.0.0a1",
+  "mrmaliang": "2.0.0a1"
+ },
+ "checkout_commits": {
+  "MalaClaw": "73673963ced42c2356c7c03e816d6ab6f39c6259",
+  "MrMaLiang": "b31db75ca9d67b38adfd45f4da5bacf2cf89c5d9"
+ },
+ "grant": {
+  "id": "smoke-codebase-baseline-1",
+  "case": "codebase",
+  "arms": [
+   "baseline"
+  ],
+  "max_invocations": 1,
+  "wall_seconds": 2400,
+  "model": "claude-sonnet-5-5",
+  "claude": "/opt/homebrew/bin/claude",
+  "home": "/Users/ll/.malaclaw-eval/home",
+  "token_policy": "record_only",
+  "note": "matched plain-skill baseline for smoke-codebase-wrapper-1 (same installed pair, brief, skill, model)"
+ },
+ "reservation": {
+  "path": "/Users/ll/Documents/Zhiyuan Liu/github/MrMaLiang/evaluation/reservations/smoke-codebase-baseline-1/1.json",
+  "slot": 1
+ },
+ "human_interventions": [],
+ "exit_code": 0,
+ "cleanup": "confirmed",
+ "elapsed_seconds": 64.7,
+ "manuscript": "/Users/ll/Documents/Zhiyuan Liu/github/MrMaLiang/evaluation/runs/20261019T070715Z-codebase-baseline/workspace/out/manuscript.md",
+ "delivery": "files",
+ "manuscript_sha256": "8c945c312bf550a67ef13dda1562053a87f6034188e46024cc32384faeff7a1a",
+ "usage": {
+  "known": true,
+  "turns": 16,
+  "input_tokens": 14,
+  "output_tokens": 7772,
+  "cache_read_tokens": 91877,
+  "complete": true
+ },
+ "command": [
+  "/opt/homebrew/bin/claude",
+  "-p",
+  "<prompt>",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--safe-mode",
+  "--restricted",
+  "--strict-mcp-config",
+  "--tools",
+  "Read,Glob,Grep,Write,Edit",
+  "--allowedTools",
+  "Read",
+  "Glob",
+  "Grep",
+  "Write(out/**)",
+  "Edit(out/**)",
+  "--permission-mode",
+  "dontAsk",
+  "--model",
+  "claude-sonnet-5-5"
+ ],
+ "identities": {
+  "model": "claude-sonnet-5-5",
+  "prompt_sha256": "3e43c24ae3013d6c71156e3ca44a537e14dc5f86b6b893000ed64d37416c8734",
+  "brief_sha256": "29cf280e92d3f4594ba6a34c5bd78b93a63314cbd3436fb5964e44092f5d92e6",
+  "skill_sha256": "5216236358905fca9ccf103cf4a57c2fea626545fc343dc5c228fc956bff16b7",
+  "bundle_sha256": "f6c67c493d7cd4a9fc7547754b5d7f03db378789d712d40283c82d497454c72d"
+ }
+}
