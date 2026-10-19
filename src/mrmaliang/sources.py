@@ -18,10 +18,12 @@ MANIFEST = "manifest.json"
 
 
 def content_manifest(root: Path) -> dict[str, str]:
+    """Hash of every stored file except the bundle's own root manifest (nested manifest.json files count)."""
     out = {}
     for p in sorted(Path(root).rglob("*")):
-        if p.is_file() and p.name != MANIFEST:
-            out[p.relative_to(root).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+        rel = p.relative_to(root).as_posix()
+        if p.is_file() and rel != MANIFEST:
+            out[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
     return out
 PDF_EXT = {".pdf"}
 REQUIRED_META = ("dataset", "method", "configuration", "units")
@@ -108,6 +110,9 @@ class Bundle:
         current = content_manifest(self.dir)
         problems = [f"bundle file changed: {p}" for p in sorted(set(recorded) | set(current))
                     if recorded.get(p) != current.get(p)]
+        if any(p not in recorded and p.endswith("/" + MANIFEST) for p in current):
+            problems.append("this bundle may predate integrity for nested manifest.json files and cannot be "
+                            "verified; prepare the sources again")
         return problems
 
 

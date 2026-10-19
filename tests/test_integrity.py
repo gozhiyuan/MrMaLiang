@@ -77,3 +77,56 @@ def test_repo_snapshot_corruption_detected(tmp_path):
     (tmp_path / "b" / "repo" / "src" / "model.py").write_text("changed\n")
     assert any("repo/src/model.py" in p for p in b.verify())
     assert load_bundle(tmp_path / "b").sha() == sha  # identity is the recorded manifest, verification is separate
+
+
+# G06: only the bundle's own root manifest is excluded; nested files named manifest.json are content.
+def _repo_with_nested_manifests(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@t"}
+    import subprocess
+    run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, env=env,
+                                    text=True).stdout.strip()
+    run("init", "-q")
+    (root / "manifest.json").write_text('{"revision": "original"}')
+    (root / "pkg").mkdir()
+    (root / "pkg" / "manifest.json").write_text('{"deep": true}')
+    (root / "pkg" / "a.py").write_text("x = 1\n")
+    run("add", "-A")
+    run("commit", "-qm", "one")
+    return prepare_bundle([], tmp_path / "b", repo=RepoSpec(str(root), run("rev-parse", "HEAD")))
+
+
+def test_nested_manifest_change_is_detected(tmp_path):
+    b = _repo_with_nested_manifests(tmp_path)
+    assert b.verify() == []
+    (b.dir / "repo" / "manifest.json").write_text('{"revision": "corrupted"}')
+    assert any("repo/manifest.json" in p for p in b.verify())
+
+
+def test_nested_manifest_removal_and_addition_are_detected(tmp_path):
+    b = _repo_with_nested_manifests(tmp_path)
+    (b.dir / "repo" / "pkg" / "manifest.json").unlink()
+    assert any("repo/pkg/manifest.json" in p for p in b.verify())
+    (b.dir / "repo" / "pkg" / "manifest.json").write_text('{"deep": true}')
+    assert b.verify() == []
+    (b.dir / "repo" / "pkg" / "sub").mkdir()
+    (b.dir / "repo" / "pkg" / "sub" / "manifest.json").write_text("{}")
+    assert any("repo/pkg/sub/manifest.json" in p for p in b.verify())
+
+
+def test_root_manifest_is_excluded_from_its_own_digest(tmp_path):
+    b = _repo_with_nested_manifests(tmp_path)
+    recorded = json.loads((b.dir / "manifest.json").read_text())
+    assert "manifest.json" not in recorded
+    assert "repo/manifest.json" in recorded and "repo/pkg/manifest.json" in recorded
+
+
+def test_older_bundle_without_nested_manifest_entries_is_refused_explicitly(tmp_path):
+    b = _repo_with_nested_manifests(tmp_path)
+    m = b.dir / "manifest.json"
+    old = {k: v for k, v in json.loads(m.read_text()).items() if not k.endswith("/manifest.json")}
+    m.write_text(json.dumps(old))  # what a bundle prepared before G06 recorded
+    problems = b.verify()
+    assert problems and any("prepare the sources again" in p for p in problems)
