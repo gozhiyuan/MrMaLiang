@@ -13,6 +13,11 @@ from .items import inventory, parse_locator
 from .sources import Bundle
 
 PLACEHOLDERS = [r"\bTBD\b", r"\bTODO\b", r"\[citation needed\]", r"\bLorem ipsum\b", r"\bLorem\b"]
+# Reporting a marker is not leaving one: "are a TODO", `# TODO: ...` and "TODO" (quoted) describe source code.
+_REPORTED = re.compile(r"`[^`]*`|\"[^\"]*\"|“[^”]*”|\b(?:a|an|the|this|that|its|one|another)\s+(?:TODO|TBD)\b", re.I)
+# A link to an internal anchor whose text carries its own number: the number is not computed, so it can be wrong.
+HAND_NUMBERED = re.compile(r"\[((?:section|sec\.|§|table|tab\.|figure|fig\.|equation|eq\.|appendix)\s*\(?\d[^\]]*)\]"
+                           r"\(#[^)\s]+\)", re.I)
 
 
 def _read_json(p: Path):
@@ -118,8 +123,9 @@ def manuscript_problems(out_dir: Path, bundle: Bundle) -> list[str]:
         if msg:
             problems.append(f"{msg} ({c.id}, {c.sentence_id})")
     for s in it.sentences:
+        text = _REPORTED.sub(" ", s.text)
         for pat in PLACEHOLDERS:
-            m = re.search(pat, s.text)
+            m = re.search(pat, text)
             if m:
                 problems.append(f"placeholder text '{m.group(0)}' in {s.id}")
                 break
@@ -129,6 +135,10 @@ def manuscript_problems(out_dir: Path, bundle: Bundle) -> list[str]:
         has_child = nxt is not None and nxt["level"] > sec["level"]
         if not has_text and not has_child:
             problems.append(f"empty section {sec['id']}")
+    for m in HAND_NUMBERED.finditer(md):
+        line = md.count("\n", 0, m.start()) + 1
+        problems.append(f"hand-numbered cross-reference '{m.group(0)}' at line {line}: label the target "
+                        "({#sec:x}) and refer with @sec:x so the number is computed")
     if not it.citations:
         problems.append("manuscript has no citations")
     return problems

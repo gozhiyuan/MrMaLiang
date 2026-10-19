@@ -88,7 +88,18 @@ passed. The model read `sub/notes.md` and no canary appeared. Evidence: `evaluat
 | Citations | All 31 cited line ranges in `scheduler/{scheduler,prefill,decode,io}.py` were checked against the pinned commit and land on the described code. |
 | Expected facts | All five are present and stated with the tightened caveats. The uid sort is labelled the author's interpretation, with the limits of the cross-rank argument listed. The in-flight formula is exact. Overlap is a mechanism, "I did not measure this". The double-free guard is cited. |
 | Source omissions | It explicitly names unread or out-of-bounds modules (`minisgl.core`, cache, table, sampler, CUDA-graph runner) and does not make claims about them. |
-| Defects seen | (1) The 'TODO' placeholder false positive makes delivery partial. (2) One hand-written link, "[Section 1.6](#sec-gaps)", invents a section number. The crossref check passed it because the anchor exists. |
+| Defects seen | (1) The 'TODO' placeholder false positive makes delivery partial. (2) "[Section 1.6](#sec-gaps)": first attributed to the model, but the model wrote `@sec:gaps` correctly. **Our** xref numbered the lone `#` title as section 1. Both were fixed on 2026-10-19 (see below). |
 
 Artifacts: `evaluation/live/2026-10-18-smoke/` (manuscript, delivery report, sources, result.json, qualification
 outputs). Human assessment of the manuscript is still required.
+
+## Fixes from the smoke draft (2026-10-19, offline)
+
+- `validate`: a reported marker is not a placeholder. Inline code, quoted text and "a/the/this … TODO|TBD" are
+  ignored, while standalone `TODO:`, `[TODO]` and bare `TBD` are still flagged. Separately, hand-written links to
+  internal anchors whose text carries a number ("[Section 2](#…)", "[Table 3](#…)", "§2") are now a manuscript
+  problem, because such numbers are never computed.
+- `xref`: a lone, unlabelled leading `#` heading above `##` sections is the document title, so `##` sections
+  number from 1. A labelled or repeated `#` heading still counts as a section.
+- The checker now finds no problems in the live draft. Regressions: `tests/test_validate.py` (live sentences
+  plus markers that must still be flagged), `tests/test_xref.py::test_single_title_is_not_numbered`.

@@ -32,7 +32,29 @@ def anchor(label: str) -> str:
     return label.replace(":", "-", 1)
 
 
+def _headings(md: str) -> list[tuple[int, str | None]]:
+    levels, fence = [], None
+    for line in md.splitlines():
+        s = line.strip()
+        if fence:
+            fence = None if s.startswith(fence) else fence
+            continue
+        if s.startswith(("```", "~~~")):
+            fence = s[:3]
+            continue
+        h = HEADING_RE.match(line)
+        if h:
+            levels.append((len(h.group(1)), h.group(3)))
+    return levels
+
+
 def _number(md: str) -> dict[str, str]:
+    """Section/figure/table/equation numbers. A lone, unlabelled leading `#` heading above `##` sections is the
+    document title: it is not numbered, and `##` sections count from 1."""
+    heads = _headings(md)
+    levels = [lvl for lvl, _ in heads]
+    titled = (len(heads) > 1 and levels[0] == 1 and levels.count(1) == 1
+              and not (heads[0][1] or "").startswith("sec:"))
     nums: dict[str, str] = {}
     counters = [0] * 6
     used: dict[str, int] = {}
@@ -49,6 +71,10 @@ def _number(md: str) -> dict[str, str]:
         h = HEADING_RE.match(line)
         if h:
             lvl = len(h.group(1))
+            if titled:
+                if lvl == 1:
+                    continue  # the title
+                lvl -= 1
             counters[lvl - 1] += 1
             for k in range(lvl, 6):
                 counters[k] = 0

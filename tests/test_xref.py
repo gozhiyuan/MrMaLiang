@@ -81,3 +81,37 @@ def test_pandoc_renders_without_citeproc_warnings(pandoc, tmp_path):
         assert r.returncode == 0, r.stderr
         assert "citation" not in r.stderr.lower(), r.stderr
         assert needle in r.stdout
+
+
+# Live draft 2026-10-18: a single `#` title above `##` sections produced "Section 1.6" for the sixth section.
+TITLED = """# A Paper Title
+
+## Abstract {#sec:abstract}
+
+Text.
+
+## Scope {#sec:scope}
+
+See @sec:gaps and @sec:detail.
+
+### Detail {#sec:detail}
+
+```
+# not a heading
+```
+
+## Gaps {#sec:gaps}
+
+Text.
+"""
+
+
+def test_single_title_is_not_numbered():
+    out, problems = rewrite(TITLED, AssetIndex())
+    assert "[Section 3](#sec-gaps)" in out and "[Section 2.1](#sec-detail)" in out, out
+    assert not [p for p in problems if "gaps" in p or "detail" in p or "unknown" in p]
+
+
+def test_several_top_level_headings_are_still_sections():
+    out, _ = rewrite(MD, ASSETS)
+    assert "[Section 2](#sec-methods)" in out

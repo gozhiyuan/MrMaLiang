@@ -1,3 +1,4 @@
+import pytest
 import json
 
 from mrmaliang import validate
@@ -72,3 +73,38 @@ def test_cited_failed_source(tmp_path):
     key = [e.key for e in b.entries if e.extraction == "failed"][0]
     probs = validate.manuscript_problems(_out(tmp_path, f"# A\n\nX [@{key}].\n"), b)
     assert any("has no text" in p for p in probs)
+
+
+# From the first live draft (2026-10-18): reporting a code TODO is not a placeholder; inventing a section
+# number in a hand-written link is a defect.
+@pytest.mark.parametrize("text", [
+    "A code comment records that other policies, such as decode-first, are a TODO [@src01, ll. 1].",
+    "The comment `# TODO: support other policies` marks the gap [@src01, ll. 1].",
+    'The code marks this as "TODO" [@src01, ll. 1].',
+])
+def test_reported_todo_is_not_a_placeholder(tmp_path, text):
+    b = prepare_bundle([FIXTURES / "notes.txt"], tmp_path / "b")
+    probs = validate.manuscript_problems(_out(tmp_path, f"# A\n\n{text}\n"), b)
+    assert not any("placeholder" in p for p in probs), probs
+
+
+@pytest.mark.parametrize("text", ["TODO: write this section [@src01, ll. 1].", "Results are TBD [@src01, ll. 1].",
+                                  "[TODO] add numbers [@src01, ll. 1].", "We TODO fill this in [@src01, ll. 1]."])
+def test_placeholder_markers_still_detected(tmp_path, text):
+    b = prepare_bundle([FIXTURES / "notes.txt"], tmp_path / "b")
+    probs = validate.manuscript_problems(_out(tmp_path, f"# A\n\n{text}\n"), b)
+    assert any("placeholder" in p for p in probs), probs
+
+
+@pytest.mark.parametrize("link", ["[Section 1.6](#sec-gaps)", "[Table 2](#tbl-x)", "[Fig. 3](#fig-y)",
+                                  "[Eq. (4)](#eq-z)", "[§2](#sec-a)"])
+def test_hand_numbered_internal_link_is_a_problem(tmp_path, link):
+    b = prepare_bundle([FIXTURES / "notes.txt"], tmp_path / "b")
+    probs = validate.manuscript_problems(_out(tmp_path, f"# A\n\nSee {link} for details [@src01, ll. 1].\n"), b)
+    assert any("hand-numbered cross-reference" in p for p in probs), probs
+
+
+def test_unnumbered_internal_link_is_fine(tmp_path):
+    b = prepare_bundle([FIXTURES / "notes.txt"], tmp_path / "b")
+    probs = validate.manuscript_problems(_out(tmp_path, "# A\n\nSee [the gaps](#sec-gaps) [@src01, ll. 1].\n"), b)
+    assert not any("cross-reference" in p for p in probs), probs
