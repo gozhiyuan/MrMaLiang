@@ -20,6 +20,8 @@ it.skipIf(process.platform === "win32")("recovers through the public engine afte
   const manifest = parse(await fs.readFile(manifestPath, "utf8"));
   const ids = ["fulltext_selection_plan", "fulltext_sources", "fulltext"];
   manifest.workflow.stages = manifest.workflow.stages.filter((stage: { id: string }) => ids.includes(stage.id));
+  // The selected stages run real scripts and need no model worker.
+  manifest.workflow.runtime_policy.primary = "dry-run";
   expect(manifest.workflow.stages.map((stage: { id: string }) => stage.id)).toEqual(ids);
   for (const stage of manifest.workflow.stages) {
     if (stage.command) stage.command.cmd = process.execPath;

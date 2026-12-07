@@ -47,6 +47,10 @@ jobs:
       - name: Test LongExperiment Python runner protocol
         working-directory: packages/longexperiment/python
         run: python -m unittest discover -s tests -v
+      - name: Install PDF tools for the paper integration tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends latexmk poppler-utils texlive-latex-extra
       - name: Test MrMaLiang with its pinned MalaClaw runtime
         run: npm test
         env:
