@@ -30,7 +30,10 @@ it.skipIf(process.platform === "win32")("recovers through the public engine afte
     venue: "arXiv", url: "https://example.test", abstract: "fixture", source: "arxiv", topics: [],
     quality_score: 0.9, score_rationale: "fixture", citation_depth: "A", identifiers: { arxiv_id: `2601.0000${i + 1}` } }));
   await fs.writeFile(path.join(workspace, "sources/classified_sources.jsonl"), sources.map(source => JSON.stringify(source)).join("\n") + "\n");
-  const cli = path.resolve(fileURLToPath(new URL("../../../../MalaClaw/dist/cli.js", import.meta.url)));
+  const malaclawRoot = process.env.MALACLAW_SOURCE_DIR
+    ? path.resolve(process.env.MALACLAW_SOURCE_DIR)
+    : fileURLToPath(new URL("../../../.dependencies/MalaClaw", import.meta.url));
+  const cli = path.join(malaclawRoot, "dist", "cli.js");
   const preload = fileURLToPath(new URL("./fixtures/fulltext-item-fetch.mjs", import.meta.url));
   const log = path.join(root, "calls.log"), ready = path.join(root, "ready");
   const env = { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
