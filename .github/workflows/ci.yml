@@ -13,19 +13,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gozhiyuan/MalaClaw
-          # Pin the immutable commit behind a MalaClaw *release*, not a branch
-          # and not the tag itself. A tag is mutable — `git tag -f && push -f`
-          # relocates it, and the steps below run `npm ci` + `npm run build`
-          # against whatever it points to, executing lifecycle scripts. A sha
-          # cannot be relocated.
-          #
-          # This still only moves when MalaClaw cuts a release, which is the
-          # point: runtime-compatibility.json declares ">=3.0.0 <4.0.0", and
-          # each bump here is one reviewable line recording which release was
-          # actually tested. Bump with:
-          #   git -C <malaclaw> rev-parse v<next>^{commit}
-          #
-          ref: 5d4d6aa9c58a4f864f611afd184c676c076edff0 # MalaClaw v3.0.0
+          # Pin a commit because CI executes this checkout's lifecycle scripts.
+          # This revision supplies structured SDK outputs and unmetered-attempt
+          # telemetry, which the published v3.0.1 tag does not yet include.
+          ref: 05f62ce995d8a39314991d65167e0aec8092513f
           path: .dependencies/MalaClaw
       - uses: actions/setup-node@v4
         with:
