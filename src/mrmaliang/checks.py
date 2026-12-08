@@ -232,6 +232,9 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: "tools.Pandoc | str | None
             pass
     known = {k.lstrip("\\") for k in symbols} | set(symbols)
     for label, tex in equation_tex(md).items():
+        if not pandoc.ok:
+            eqr.block(f"eq:{label}", pandoc.blocked)
+            continue
         msgs, ok = [], True
         if sanitize.math_problems(tex):
             ok = False
@@ -255,8 +258,9 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: "tools.Pandoc | str | None
                 ok = False
                 msgs.append(f"spot check rejected: {e}")
         if ok:
-            r = pandoc.run(["-f", "markdown", "-t", "html", "--mathml"], cwd=out_dir, input=f"$${tex}$$".encode())
-            if r is None:  # Pandoc is blocked: an unrendered equation is not a pass
+            r = pandoc.run(["-f", "markdown", "-t", "html", pandoc.mathml_arg], cwd=out_dir,
+                           input=f"$${tex}$$".encode())
+            if r is None:
                 eqr.block(f"eq:{label}", pandoc.blocked)
                 continue
             if r.stderr.strip():

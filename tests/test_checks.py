@@ -97,9 +97,9 @@ def test_equations_symbols_and_spot_checks(tmp_path, bundle, pandoc):
 
 
 def test_equations_block_without_pandoc(tmp_path, bundle):
-    md = "# A {#sec:a}\n\n@eq:e [@src01] [@src02].\n\n$$ E = m c^2 $$ {#eq:e}\n"
+    md = "# A {#sec:a}\n\n@eq:e @eq:f [@src01] [@src02].\n\n$$ E = m c^2 $$ {#eq:e}\n\n$$ F = y $$ {#eq:f}\n"
     eqs = run(out_with(tmp_path, md, symbols={"E": {}, "m": {}, "c": {}}), bundle)["equations"]
-    assert eqs.items["eq:e"]["status"] == "blocked" and eqs.exit_code() == 3
+    assert set(eqs.blockers()) == {"eq:e", "eq:f"} and eqs.exit_code() == 3
     assert "Pandoc" in eqs.items["eq:e"]["message"]
 
 
@@ -132,7 +132,7 @@ def test_checks_written_and_inputs_sha_stable(tmp_path, bundle):
     assert json.loads((tmp_path / "checks" / "citations.json").read_text())["name"] == "citations"
 
 
-@pytest.mark.parametrize("failure", ["nonzero", "timeout", "oserror"])
+@pytest.mark.parametrize("failure", ["nonzero", "timeout", "oserror", "valueerror"])
 def test_pandoc_run_failure_after_probe_blocks_content_and_equations(tmp_path, bundle, pandoc, monkeypatch, failure):
     import subprocess
 
@@ -148,6 +148,8 @@ def test_pandoc_run_failure_after_probe_blocks_content_and_equations(tmp_path, b
             return subprocess.CompletedProcess(argv, 2, b"", b"boom")
         if failure == "timeout":
             raise bounded.BoundedTimeout(f"{argv[0]} exceeded 60s")
+        if failure == "valueerror":
+            raise ValueError("invalid invocation")
         raise PermissionError("denied")
 
     monkeypatch.setattr(bounded, "run", flaky)

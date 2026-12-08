@@ -114,7 +114,8 @@ def test_unusable_pandoc_blocks_cached_and_fresh_assessment(settings, source_fil
     target = tmp_path / "pandoc-target"
     target.symlink_to(pandoc)
     wrapper = tmp_path / "frozen-pandoc"
-    _script(wrapper, f'exec {quote(str(target))} "$@"')
+    command = f'exec {quote(str(target))} "$@"'
+    _script(wrapper, command)
     tools.doctor(settings.home, str(wrapper))
     d = drafted(settings, source_file, monkeypatch, f"Pandoc {breaker}?")
     fake_writes(monkeypatch, review_files(FULL))
@@ -122,34 +123,45 @@ def test_unusable_pandoc_blocks_cached_and_fresh_assessment(settings, source_fil
     assert before["research_ready"] is True
     cache = assessment.version_dir(settings, d["run_id"], None) / "assessments" / \
         f"{before['assessment_id'][:24]}.json"
-    assert cache.exists()
-
-    PANDOC_BREAKERS[breaker](wrapper, target, monkeypatch)
-    probe = tools.probe_pandoc(settings.home)
-    assert not probe.ok and str(wrapper) in probe.blocked
+    cache_bytes = cache.read_bytes()
+    ready_report = Path(before["checks_dir"]) / "content.json"
+    report_bytes = ready_report.read_bytes()
 
     def assert_blocked(rd):
         assert rd["asset_checks"]["status"] == "blocked" and not rd["research_ready"]
+        assert rd["checks_dir"] != before["checks_dir"]
         content = checks.load_checks(Path(rd["checks_dir"]))["content"]
         assert content.exit_code() == 3 and content.failures() == {}
         assert str(wrapper) in content.blockers()["markdown"]["message"]
 
-    cached = assessment.assess(settings, d["run_id"])  # the green cache entry exists under the same identity
-    assert cached["assessment_id"] == before["assessment_id"]
-    assert_blocked(cached)
-    assert json.loads(cache.read_text())["research_ready"] is True  # never overwritten by a blocked result
+    with monkeypatch.context() as broken:
+        PANDOC_BREAKERS[breaker](wrapper, target, broken)
+        cached = assessment.assess(settings, d["run_id"])
+        assert cached["assessment_id"] == before["assessment_id"]
+        assert_blocked(cached)
+        assert cache.read_bytes() == cache_bytes
+        assert ready_report.read_bytes() == report_bytes
 
-    cache.unlink()
-    assert_blocked(assessment.assess(settings, d["run_id"]))  # fresh path
-    assert not cache.exists()  # a blocked probe never writes the cache
+        saved = cache.rename(cache.with_suffix(".saved"))
+        assert_blocked(assessment.assess(settings, d["run_id"]))
+        assert not cache.exists()
+        saved.rename(cache)
 
-    out = tmp_path / "eq" / "out"
-    out.mkdir(parents=True)
-    (out / "manuscript.md").write_text("# A\n\n$$ 1 + 1 = 2 $$ {#eq:e}\n")
-    eqs = checks.run_checks(out, load_bundle(Path(json.loads(
-        (assessment.version_dir(settings, d["run_id"], None) / "export.json").read_text())["bundle_dir"])),
-        tools.probe_pandoc(settings.home), dest=tmp_path / "eq" / "checks")["equations"]
-    assert eqs.items["eq:e"]["status"] == "blocked" and eqs.exit_code() == 3
+        out = tmp_path / "eq" / "out"
+        out.mkdir(parents=True)
+        (out / "manuscript.md").write_text("# A\n\n$$ 1 + 1 = 2 $$ {#eq:e}\n")
+        eqs = checks.run_checks(out, load_bundle(Path(json.loads(
+            (assessment.version_dir(settings, d["run_id"], None) / "export.json").read_text())["bundle_dir"])),
+            tools.probe_pandoc(settings.home), dest=tmp_path / "eq" / "checks")["equations"]
+        assert eqs.items["eq:e"]["status"] == "blocked" and eqs.exit_code() == 3
+
+    target.unlink(missing_ok=True)
+    target.symlink_to(pandoc)
+    _script(wrapper, command)
+    restored = assessment.assess(settings, d["run_id"])
+    assert restored == before
+    assert ready_report.read_bytes() == report_bytes
+    assert checks.load_checks(ready_report.parent)["content"].exit_code() == 0
 
 
 @pytest.mark.usefixtures("frozen_pandoc")

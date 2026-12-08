@@ -6,6 +6,8 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from tempfile import mkdtemp
+from uuid import uuid4
 
 from malaclaw import artifacts
 
@@ -16,7 +18,7 @@ from .items import inventory
 from .sources import load_bundle
 from .validate import manuscript_problems
 
-POLICY_VERSION = "4"
+POLICY_VERSION = "5"
 
 
 def _file_sha(p: Path) -> str:
@@ -77,7 +79,10 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
     if pandoc.ok and cache.exists():
         return json.loads(cache.read_text())
     atts = provenance.attestations(s.home)
-    cdir = s.home.root / "checks" / f"{meta['artifact_sha']}-{ident[:16]}"
+    checks_root = s.home.root / "checks"
+    checks_root.mkdir(parents=True, exist_ok=True)
+    # Each run owns its report, even if Pandoc fails after a successful probe.
+    cdir = Path(mkdtemp(prefix=f"{meta['artifact_sha']}-{ident[:16]}-", dir=checks_root))
     res = checks_mod.run_checks(out, b, pandoc, dest=cdir, attestations=atts,
                                 review_supported=supported)
     completion = {}
@@ -103,7 +108,12 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
                "review_context": ctx_now, "review_stale": stale})
     if pandoc.ok and not any(check.blockers() for check in res.values()):
         cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(rd, indent=1))
+        tmp = cache.with_name(f".{cache.stem}-{uuid4().hex}.tmp")
+        try:
+            tmp.write_text(json.dumps(rd, indent=1))
+            tmp.replace(cache)
+        finally:
+            tmp.unlink(missing_ok=True)
     return rd
 
 

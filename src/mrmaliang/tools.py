@@ -93,10 +93,15 @@ class Pandoc:
     `blocked` holds a diagnostic naming the path and every later run returns None."""
     path: str | None = None
     blocked: str | None = NO_PANDOC
+    version: tuple[int, ...] = ()
 
     @property
     def ok(self) -> bool:
         return self.blocked is None and self.path is not None
+
+    @property
+    def mathml_arg(self) -> str:
+        return "--math-method=mathml" if self.version >= (3, 11) else "--mathml"
 
     def run(self, args: list[str], cwd: Path = Path("."), timeout: float = 60, input: bytes | None = None,
             env: dict | None = None) -> subprocess.CompletedProcess | None:
@@ -162,7 +167,7 @@ def probe(path: str | None, sha256: str | None = None, version: str | None = Non
             return blocked("`--version` does not identify Pandoc")
         if version and m.group(1) != version:
             return blocked(f"it reports version {m.group(1)}, not the frozen {version}")
-        return Pandoc(path=path, blocked=None)
+        return Pandoc(path=path, blocked=None, version=tuple(map(int, m.group(1).split("."))))
     except Exception as exc:
         return blocked(repr(exc))
 

@@ -25,7 +25,7 @@ def built(settings, source_file, monkeypatch, pandoc):
     return d
 
 
-def test_package_binds_manuscript_sha(settings, built):
+def test_package_binds_manuscript_sha(settings, built, monkeypatch):
     p = package.build(settings, built["run_id"])
     meta = json.loads((built["export"] / "export.json").read_text())
     pj = json.loads((p["dir"] / "package.json").read_text())
@@ -37,6 +37,13 @@ def test_package_binds_manuscript_sha(settings, built):
     if tools.pdf_engine(settings.home):
         assert p["formats"]["pdf"].startswith("ok"), p["formats"]
         assert p["ok"] and p["readiness"]["submission_ready"] is True, p
+        with monkeypatch.context() as unavailable:
+            unavailable.setattr(tools, "probe", lambda *args: tools.Pandoc(blocked="Pandoc unavailable"))
+            blocked = package.build(settings, built["run_id"])
+            assert not blocked["ok"] and not blocked["reused"]
+            assert blocked["readiness"]["asset_checks"]["status"] == "blocked"
+            assert blocked["problems"] == ["Pandoc unavailable"]
+        assert package.build(settings, built["run_id"])["reused"]
     assert package.build(settings, built["run_id"])["dir"] == p["dir"]  # idempotent
 
 

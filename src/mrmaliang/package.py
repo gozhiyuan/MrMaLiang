@@ -80,6 +80,9 @@ def build(s: Settings, run_id: str, version: int | None = None, force: bool = Fa
         return {"ok": False, "problems": [f"input integrity: {p}" for p in rd["integrity"]], "formats": {},
                 "readiness": rd, "identity": rd["assessment_id"], "dir": None, "reused": False}
     ident = _identity(meta, rd, s.home)
+    if rd["asset_checks"]["status"] == "blocked":
+        return {"ok": False, "problems": [rd["asset_checks"]["reason"]], "formats": {},
+                "readiness": rd, "identity": ident, "dir": None, "reused": False}
     final = v / "package"
     if not force:
         reused = _reusable(final, ident)
@@ -118,8 +121,7 @@ def _build_into(s, tmp: Path, v: Path, meta: dict, rd: dict, b, out: Path, cdir:
     for img in re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", body):
         if not (tmp / img).exists():
             problems.append(f"missing asset file {img}")
-    pandoc = tools.probe_pandoc(s.home)
-    formats = {fmt: _render_format(s.home, tmp, fmt, pandoc) for fmt in ("html", "pdf")}
+    formats = {fmt: _render_format(s.home, tmp, fmt, tools.probe_pandoc(s.home)) for fmt in ("html", "pdf")}
     for fmt, st in formats.items():
         if not st.startswith("ok"):
             problems.append(f"{fmt} build failed: {st}")
