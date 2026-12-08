@@ -49,6 +49,21 @@ def test_raw_content_detected_and_stripped(pandoc):
     assert sanitize.markdown_problems(clean, pandoc) == []
 
 
+@pytest.mark.needs_pandoc
+def test_valid_asset_figure_survives_stripping(pandoc, tmp_path):
+    """Pandoc 3 reads a standalone image as a Figure block. Removing an unsafe one must leave a good one alone."""
+    asset = tmp_path / "assets" / "figures" / "lat.png"
+    asset.parent.mkdir(parents=True)
+    asset.write_bytes(b"png")
+    figure = "![Figure 1: Latency by model.](assets/figures/lat.png){#fig-lat}\n"
+    md = figure + "\n![x](/etc/img.png)\n"
+    clean = sanitize.strip_raw(md, pandoc, root=tmp_path)
+    assert "(removed: image outside assets)" in clean and "/etc/img.png" not in clean
+    # The same block, caption and identifier included, not merely a mention of the file.
+    assert sanitize._ast(clean, pandoc)["blocks"][0] == sanitize._ast(figure, pandoc)["blocks"][0]
+    assert sanitize.markdown_problems(clean, pandoc, root=tmp_path) == []
+
+
 def test_eval_basic():
     assert evaluate("2 * x + sqrt(9)", {"x": 4}) == 11.0
     assert evaluate("-x ** 2", {"x": 3}) == -9.0

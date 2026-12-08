@@ -17,6 +17,10 @@ export UV_TOOL_DIR="$TMP/tools" UV_TOOL_BIN_DIR="$TMP/bin"
 uv tool install -q --no-sources --with "$(ls "$TMP"/dist/malaclaw-*.whl)" "$(ls "$TMP"/dist/mrmaliang-*.whl)"
 M="$TMP/bin/maliang"
 PY="$UV_TOOL_DIR/mrmaliang/bin/python"
+# This install ignores uv.lock, so record what the version ranges resolved to.
+step "installed versions"
+"$PY" --version
+uv pip list --python "$PY"
 
 # A trap `claude` first on PATH: if anything reaches for the real CLI, the marker appears.
 mkdir -p "$TMP/trap"

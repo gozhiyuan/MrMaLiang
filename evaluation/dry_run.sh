@@ -4,23 +4,24 @@
 # PATH proves that no real model can be reached. Writes evaluation/dry-run-record.md.
 set -euo pipefail
 EVAL=$(cd "$(dirname "$0")" && pwd)
-REPO=$(cd "$EVAL/../.." && pwd)
+PROJECT=$(cd "$EVAL/.." && pwd)   # this checkout, whatever its folder is called
+MALACLAW=$(cd "$PROJECT/../MalaClaw" && pwd)
 TMP=$(mktemp -d)
 trap 'chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-uv build -q --wheel --out-dir "$TMP/dist" "$REPO/MalaClaw"
-uv build -q --wheel --out-dir "$TMP/dist" "$REPO/MrMaLiang"
+uv build -q --wheel --out-dir "$TMP/dist" "$MALACLAW"
+uv build -q --wheel --out-dir "$TMP/dist" "$PROJECT"
 export UV_TOOL_DIR="$TMP/tools" UV_TOOL_BIN_DIR="$TMP/bin"
 uv tool install -q --no-sources --with "$(ls "$TMP"/dist/malaclaw-*.whl)" "$(ls "$TMP"/dist/mrmaliang-*.whl)"
 mkdir -p "$TMP/trap"
 printf '#!/bin/sh\ntouch "%s/REAL_CLAUDE_INVOKED"\nexit 1\n' "$TMP" > "$TMP/trap/claude"; chmod +x "$TMP/trap/claude"
 export PATH="$TMP/trap:$PATH"
-FAKE="$REPO/MrMaLiang/tests/fakes/fake_claude.py"
+FAKE="$PROJECT/tests/fakes/fake_claude.py"
 RECORD="$EVAL/dry-run-record.md"
 {
   echo "# Fake dry run of the frozen evaluation"
   echo
   echo "- date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "- candidate: MalaClaw $(git -C "$REPO/MalaClaw" rev-parse --short HEAD), MrMaLiang $(git -C "$REPO/MrMaLiang" rev-parse --short HEAD)"
+  echo "- candidate: MalaClaw $(git -C "$MALACLAW" rev-parse --short HEAD), MrMaLiang $(git -C "$PROJECT" rev-parse --short HEAD)"
   echo "- model: fake ($FAKE); trap claude on PATH"
   echo
   echo "| case | arm | exit | delivery | manuscript sha256 | usage known | result |"

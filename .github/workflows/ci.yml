@@ -1,7 +1,11 @@
 name: ci
 
 # Offline-by-construction checks for main-v2: a fake Claude CLI, no secrets and no provider calls.
-# The only network use is downloading pinned dependencies and the TeX bundle Tectonic needs.
+# The only network use is downloading dependencies and the TeX bundle Tectonic needs.
+# The two checks resolve Python packages differently. The test suite uses uv.lock and the pinned MalaClaw
+# SHA below. scripts/install_test.sh builds wheels from the same two checkouts, then installs them fresh,
+# resolving the version ranges in pyproject.toml, so it can pick up newer packages than the lockfile. It
+# logs the versions it resolved.
 on:
   pull_request:
     branches: [main-v2]
