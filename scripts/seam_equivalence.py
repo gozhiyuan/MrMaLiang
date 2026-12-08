@@ -1,11 +1,16 @@
 """Run the manuscript, claim and readiness validators on fixed fixture cases and print their results as JSON.
 
 Used to show that a refactor changes no validator result: run it once with the old source tree first on
-PYTHONPATH and once with the new one, using the same work directory, then compare the two files.
+PYTHONPATH and once with the new one, then compare the two files.
 
-    PYTHONPATH=<old>/src python scripts/seam_equivalence.py run  WORK base.json
-    PYTHONPATH=<new>/src python scripts/seam_equivalence.py run  WORK head.json
+    PYTHONPATH=<old>/src python scripts/seam_equivalence.py run base.json --work WORK
+    PYTHONPATH=<new>/src python scripts/seam_equivalence.py run head.json --work WORK
     python scripts/seam_equivalence.py compare base.json head.json
+
+Without --work, each run uses a new private temporary directory. Paths are written as <WORK> in the report,
+but check input digests (`inputs_sha`) also hash file paths, so a byte-for-byte comparison needs both runs to
+use the same --work path. WORK must not exist or must be empty: the script never deletes anything it did not
+create, and afterwards it removes only what it created there.
 
 It uses only interfaces present before and after the MalaClaw seam cut, and makes no model or network calls.
 """
@@ -16,6 +21,7 @@ import dataclasses
 import json
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
@@ -86,14 +92,41 @@ def _checks(res: dict) -> dict:
     return {name: {**dataclasses.asdict(r), "status": r.status()} for name, r in sorted(res.items())}
 
 
-def run(work: Path) -> dict:
+class WorkNotEmpty(Exception):
+    pass
+
+
+def run(work: Path | None = None) -> dict:
+    """Run every case in `work` (absent or empty) or in a new private temporary directory. Afterwards remove
+    only what this run created: the directory itself if it made it, otherwise just the entries it added."""
+    if work is None:
+        work, created = Path(tempfile.mkdtemp(prefix="seam-equivalence-")), True
+    elif work.exists():
+        if not work.is_dir() or any(work.iterdir()):
+            raise WorkNotEmpty(f"{work} exists and is not an empty directory; refusing to use it")
+        created = False
+    else:
+        work.mkdir(parents=True)
+        created = True
+    work = work.resolve()
+    try:
+        return _run(work)
+    finally:
+        if created:
+            shutil.rmtree(work, ignore_errors=True)
+        else:
+            for p in work.iterdir():
+                if p.is_dir() and not p.is_symlink():
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    p.unlink()
+
+
+def _run(work: Path) -> dict:
     from mrmaliang import checks, provenance, readiness, review, validate
     from mrmaliang.items import inventory
     from mrmaliang.sources import prepare_bundle
 
-    if work.exists():
-        shutil.rmtree(work)
-    work.mkdir(parents=True)
     state = _State(work / "state")
     state.root.mkdir()
     pandoc = shutil.which("pandoc")
@@ -166,12 +199,20 @@ def run(work: Path) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) == 3 and argv[0] == "run":
+    if argv[:1] == ["run"] and len(argv) in (2, 4) and (len(argv) == 2 or argv[2] == "--work"):
         import mrmaliang
 
-        result = run(Path(argv[1]).resolve())
-        Path(argv[2]).write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
-        print(f"wrote {argv[2]} using mrmaliang from {Path(mrmaliang.__file__).parent}")
+        out = Path(argv[1])
+        if out.is_dir():
+            print(f"{out} is a directory; give the path of the JSON report to write")
+            return 2
+        try:
+            result = run(Path(argv[3]) if len(argv) == 4 else None)
+        except WorkNotEmpty as exc:
+            print(exc)
+            return 2
+        out.write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
+        print(f"wrote {out} using mrmaliang from {Path(mrmaliang.__file__).parent}")
         return 0
     if len(argv) == 3 and argv[0] == "compare":
         a, b = (json.loads(Path(p).read_text()) for p in argv[1:])
