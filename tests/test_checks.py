@@ -40,7 +40,7 @@ def failing(res, name):
 
 
 def test_citations_unknown_key_and_range(tmp_path, bundle):
-    out = out_with(tmp_path, "# A\n\nOk [@src01, ll. 1-2]. Bad [@ghost]. Far [@src01, ll. 1-99]. B [@src02].\n")
+    out = out_with(tmp_path, "# A\n\nOk [@src01, ll. 1-2]. Bad [@ghost]. Far [@src01, ll. 1-99]. B [@src02, ll. 3].\n")
     res = run(out, bundle)
     f = failing(res, "citations")
     assert set(f) == {"cite:2", "cite:3"}
@@ -48,7 +48,7 @@ def test_citations_unknown_key_and_range(tmp_path, bundle):
 
 
 def test_citations_unused_is_warning(tmp_path, bundle):
-    out = out_with(tmp_path, "# A\n\nOk [@src01].\n")
+    out = out_with(tmp_path, "# A\n\nOk [@src01, ll. 3].\n")
     res = run(out, bundle)
     assert res["citations"].passed()
     assert res["citations"].items["source:src02"]["severity"] == "warning"
@@ -80,20 +80,27 @@ def test_tables_bad_total(tmp_path, bundle):
     assert res["tables"].items["tbl:u"]["pass"] is False
 
 
-def test_equations_symbols_and_spot_checks(tmp_path, bundle):
+def test_equations_symbols_and_spot_checks(tmp_path, bundle, pandoc):
     md = "# A {#sec:a}\n\n@eq:e @eq:f [@src01] [@src02].\n\n$$ E = m c^2 $$ {#eq:e}\n\n$$ F = m a_{x} $$ {#eq:f}\n"
     out = out_with(tmp_path, md, symbols={"E": {}, "m": {}, "c": {}, "F": {}})
     (out / "assets" / "checks").mkdir(parents=True)
     (out / "assets" / "checks" / "e.json").write_text(json.dumps(
         {"checks": [{"lhs": "E", "rhs": "m * c**2", "values": {"m": 2, "c": 3, "E": 18}, "tolerance": 1e-9}]}))
-    res = run(out, bundle)
+    res = run(out, bundle, pandoc)
     assert res["equations"].items["eq:e"]["pass"] is True, res["equations"].items["eq:e"]
     f = res["equations"].items["eq:f"]
     assert f["pass"] is False and "a" in f["message"]
     assert "dimensions not_assessed" in res["equations"].items["eq:e"]["message"]
     (out / "assets" / "checks" / "e.json").write_text(json.dumps(
         {"checks": [{"lhs": "E", "rhs": "m * c**2", "values": {"m": 2, "c": 3, "E": 20}, "tolerance": 1e-9}]}))
-    assert run(out, bundle)["equations"].items["eq:e"]["pass"] is False
+    assert run(out, bundle, pandoc)["equations"].items["eq:e"]["pass"] is False
+
+
+def test_equations_block_without_pandoc(tmp_path, bundle):
+    md = "# A {#sec:a}\n\n@eq:e @eq:f [@src01] [@src02].\n\n$$ E = m c^2 $$ {#eq:e}\n\n$$ F = y $$ {#eq:f}\n"
+    eqs = run(out_with(tmp_path, md, symbols={"E": {}, "m": {}, "c": {}}), bundle)["equations"]
+    assert set(eqs.blockers()) == {"eq:e", "eq:f"} and eqs.exit_code() == 3
+    assert "Pandoc" in eqs.items["eq:e"]["message"]
 
 
 def test_content_math_denylist(tmp_path, bundle):
@@ -106,6 +113,7 @@ def test_content_math_denylist(tmp_path, bundle):
 def test_content_raw_html(tmp_path, bundle, pandoc):
     res = run(out_with(tmp_path, "# A\n\nHi <script>x</script> [@src01] [@src02].\n"), bundle, pandoc=pandoc)
     assert not res["content"].passed()
+    assert res["content"].status() == "fail" and res["content"].exit_code() == 1
 
 
 def test_codebase_missing_path(tmp_path):
@@ -122,3 +130,31 @@ def test_checks_written_and_inputs_sha_stable(tmp_path, bundle):
     assert {k: v.inputs_sha for k, v in a.items()} == {k: v.inputs_sha for k, v in b.items()}
     assert set(a) == {"citations", "crossrefs", "content", "figures", "tables", "equations", "codebase"}
     assert json.loads((tmp_path / "checks" / "citations.json").read_text())["name"] == "citations"
+
+
+@pytest.mark.parametrize("failure", ["nonzero", "timeout", "oserror", "valueerror"])
+def test_pandoc_run_failure_after_probe_blocks_content_and_equations(tmp_path, bundle, pandoc, monkeypatch, failure):
+    import subprocess
+
+    from mrmaliang import bounded, tools
+    probed = tools.probe(pandoc)
+    assert probed.ok
+    real = bounded.run
+
+    def flaky(argv, **kw):
+        if "--version" in argv:
+            return real(argv, **kw)
+        if failure == "nonzero":
+            return subprocess.CompletedProcess(argv, 2, b"", b"boom")
+        if failure == "timeout":
+            raise bounded.BoundedTimeout(f"{argv[0]} exceeded 60s")
+        if failure == "valueerror":
+            raise ValueError("invalid invocation")
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(bounded, "run", flaky)
+    md = "# A {#sec:a}\n\n@eq:e [@src01] [@src02].\n\n$$ 1 + 1 = 2 $$ {#eq:e}\n"
+    res = run(out_with(tmp_path, md), bundle, probed)
+    for name, item in (("content", "markdown"), ("equations", "eq:e")):
+        assert res[name].exit_code() == 3 and res[name].failures() == {}
+        assert res[name].items[item]["status"] == "blocked" and pandoc in res[name].items[item]["message"]

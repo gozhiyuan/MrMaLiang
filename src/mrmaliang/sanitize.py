@@ -7,7 +7,7 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import bounded
+from . import tools
 
 MATH_DENY = ["input", "include", "openin", "openout", "read", "write", "immediate", "catcode", "def", "edef",
              "gdef", "let", "csname", "newcommand", "renewcommand", "usepackage", "special", "directlua", "href",
@@ -57,11 +57,8 @@ def clean_svg(text: str) -> str:
     return ET.tostring(root, encoding="unicode")
 
 
-def _ast(md: str, pandoc: str) -> dict:
-    r = bounded.run([pandoc, "-f", "markdown", "-t", "json"], cwd=Path("."), timeout=60, input=md.encode())
-    if r.returncode != 0:
-        raise ValueError(r.stderr.decode(errors="replace"))
-    return json.loads(r.stdout)
+def _ast(md: str, pandoc: "tools.Pandoc | str | None") -> dict | None:
+    return tools.as_pandoc(pandoc).run_json(["-f", "markdown", "-t", "json"], input=md.encode())
 
 
 def _walk(node, fn):
@@ -150,22 +147,29 @@ def _node_problems(n: dict, root) -> list[str]:
     return out
 
 
-def markdown_problems(md: str, pandoc: str, root: Path | None = None) -> list[str]:
+def markdown_problems(md: str, pandoc: "tools.Pandoc | str | None", root: Path | None = None) -> list[str] | None:
     """Content-policy violations in the pandoc AST: raw content, executable/unknown attributes,
-    unsafe link targets and images outside the version's assets/."""
+    unsafe link targets and images outside the version's assets/. None when Pandoc is blocked
+    (`pandoc.blocked` says why)."""
+    pandoc = tools.as_pandoc(pandoc)
+    doc = _ast(md, pandoc)
+    if doc is None:
+        return None
     problems: list[str] = []
 
     def look(n):
         problems.extend(_node_problems(n, root))
         return None
 
-    _walk(_ast(md, pandoc), look)
+    _walk(doc, look)
     return problems
 
 
-def strip_raw(md: str, pandoc: str, root: Path | None = None) -> str:
+def strip_raw(md: str, pandoc: "tools.Pandoc | str | None", root: Path | None = None) -> str | None:
     """Rewrite the document so it satisfies the policy: raw nodes removed, attribute key-values dropped,
-    unsafe ids/classes removed, unsafe links reduced to their text, unsafe images replaced by a note."""
+    unsafe ids/classes removed, unsafe links reduced to their text, unsafe images replaced by a note.
+    None when Pandoc is blocked."""
+    pandoc = tools.as_pandoc(pandoc)
     removed = {"t": "Str", "c": "(removed: raw content)"}
 
     def fix(n):
@@ -188,10 +192,11 @@ def strip_raw(md: str, pandoc: str, root: Path | None = None) -> str:
             return {"t": t, "c": [_walk(x, fix) for x in c]}
         return None
 
-    doc = _walk(_ast(md, pandoc), fix)
-    r = bounded.run([pandoc, "-f", "json", "-t", "markdown"], cwd=Path("."), timeout=60,
-                    input=json.dumps(doc).encode())
-    return r.stdout.decode()
+    doc = _ast(md, pandoc)
+    if doc is None:
+        return None
+    r = pandoc.run(["-f", "json", "-t", "markdown"], input=json.dumps(_walk(doc, fix)).encode())
+    return None if r is None else r.stdout.decode()
 
 
 DISPLAY_MATH_RE = re.compile(r"\$\$(.+?)\$\$(\s*\{#eq:[^}\s]+\})?", re.S)

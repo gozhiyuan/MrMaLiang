@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from malaclaw import artifacts
-from mrmaliang import app, assessment, package, research, tools
+from mrmaliang import app, assessment, package, research
 from mrmaliang.provenance import attest
 from mrmaliang.sources import RepoSpec, load_bundle, prepare_bundle
 from conftest import GOOD_DRAFT, fake_writes, make_repo
@@ -19,7 +19,7 @@ def writable(p: Path):
 
 
 @pytest.fixture
-def ready(settings, source_file, monkeypatch):
+def ready(settings, source_file, monkeypatch, frozen_pandoc):
     fake_writes(monkeypatch, GOOD_DRAFT)
     d = app.draft(settings, "F06?", [source_file])
     meta = json.loads((d["export"] / "export.json").read_text())
@@ -48,9 +48,8 @@ def test_corrupted_manuscript_artifact_invalidates_readiness(settings, ready):
     assert after["research_ready"] is False and after["integrity"]
 
 
-def test_positive_package_not_reused_after_corruption(settings, ready, monkeypatch, pandoc):
+def test_positive_package_not_reused_after_corruption(settings, ready, monkeypatch):
     d, meta, b, before = ready
-    tools.doctor(settings.home, pandoc_path=pandoc)
     calls = []
     monkeypatch.setattr(package, "_render_format", lambda *a: (calls.append(a[2]), "ok")[1])
     first = package.build(settings, d["run_id"])

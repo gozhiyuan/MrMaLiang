@@ -6,6 +6,8 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from tempfile import mkdtemp
+from uuid import uuid4
 
 from malaclaw import artifacts
 
@@ -14,8 +16,9 @@ from .app import Settings, _current
 from .export import versions
 from .items import inventory
 from .sources import load_bundle
+from .validate import manuscript_problems
 
-POLICY_VERSION = "2"
+POLICY_VERSION = "5"
 
 
 def _file_sha(p: Path) -> str:
@@ -61,19 +64,26 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
         for ob, rows in ledger.accepted.items():
             if ob.startswith("asset:") and ledger.state(ob) == "ok" and rows[0].data.get("verdict") == "supported":
                 supported.add(ob)
+    # Tool availability is never part of the cache identity: Pandoc is probed now, and a cached result is
+    # reused (or written) only while the probe and every run in this assessment succeed.
+    pandoc = tools.probe_pandoc(s.home)
     ident = hashlib.sha256(json.dumps({
         "manuscript": meta["manuscript_sha"], "artifact": meta["artifact_sha"], "bundle": b.sha(),
         "attestations": _file_sha(s.home.root / "attestations.jsonl"),
         "resolutions": _file_sha(s.home.root / "resolutions.json"),
         "ledger": _file_sha(led_path), "context": ctx_now, "policy": POLICY_VERSION,
-        "tools": _file_sha(s.home.tools_path), "rubric": brief.rubric_sha(), "supported": sorted(supported),
+        "tools": pandoc.record_sha, "rubric": brief.rubric_sha(),
+        "supported": sorted(supported),
     }, sort_keys=True).encode()).hexdigest()
     cache = v / "assessments" / f"{ident[:24]}.json"
-    if cache.exists():
+    if pandoc.ok and cache.exists():
         return json.loads(cache.read_text())
     atts = provenance.attestations(s.home)
-    cdir = s.home.root / "checks" / f"{meta['artifact_sha']}-{ident[:16]}"
-    res = checks_mod.run_checks(out, b, tools.pandoc(s.home), dest=cdir, attestations=atts,
+    checks_root = s.home.root / "checks"
+    checks_root.mkdir(parents=True, exist_ok=True)
+    # Each run owns its report, even if Pandoc fails after a successful probe.
+    cdir = Path(mkdtemp(prefix=f"{meta['artifact_sha']}-{ident[:16]}-", dir=checks_root))
+    res = checks_mod.run_checks(out, b, pandoc, dest=cdir, attestations=atts,
                                 review_supported=supported)
     completion = {}
     if (out / "completion.json").exists():
@@ -83,7 +93,8 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
             pass
     obligations = review.derived_obligations(base, ledger) if ledger else None
     central = review.centrality(items, completion, ledger)
-    rd = readiness.compute(meta.get("problems", []), b, items, res, obligations, ledger, central, None, s.home,
+    problems = list(dict.fromkeys([*meta.get("problems", []), *manuscript_problems(out, b)]))
+    rd = readiness.compute(problems, b, items, res, obligations, ledger, central, None, s.home,
                            stale=stale)
     statuses = {}
     for sub in ("figures", "tables"):
@@ -95,8 +106,14 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
     rd.update({"integrity": [], "assessment_id": ident, "version": meta["version"], "manuscript_sha": meta["manuscript_sha"],
                "checks_dir": str(cdir), "data_status": statuses, "review_supported": sorted(supported),
                "review_context": ctx_now, "review_stale": stale})
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(rd, indent=1))
+    if pandoc.ok and not any(check.blockers() for check in res.values()):
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache.with_name(f".{cache.stem}-{uuid4().hex}.tmp")
+        try:
+            tmp.write_text(json.dumps(rd, indent=1))
+            tmp.replace(cache)
+        finally:
+            tmp.unlink(missing_ok=True)
     return rd
 
 

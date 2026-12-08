@@ -12,7 +12,7 @@ from pathlib import Path
 
 from malaclaw.home import Home
 
-from . import bounded, provenance, tools
+from . import provenance, tools
 from .checks import CheckResult
 from .sanitize import markdown_problems, neutralize_math, strip_raw
 from .sources import Bundle
@@ -102,8 +102,9 @@ def _report(status: str, problems: list[str], bundle: Bundle, usage: dict, check
     lines += ["", "## Plain-code checks", ""]
     for name, r in checks.items():
         fails = r.failures()
-        lines.append(f"- {name}: {'pass' if not fails else f'{len(fails)} failing'}")
-        for k, v in list(fails.items())[:20]:
+        status = r.status()
+        lines.append(f"- {name}: {f'{len(fails)} failing' if status == 'fail' else status}")
+        for k, v in list((r.blockers() | fails).items())[:20]:
             lines.append(f"  - {k}: {v['message']}")
     lines += ["", "## Formats", ""] + [f"- {k}: {v}" for k, v in formats.items()]
     lines += ["", "## Usage", ""] + _fmt_usage(usage)
@@ -126,7 +127,6 @@ def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage
     for extra in ("completion.json", "changes.md"):
         if (out_dir / extra).exists():
             shutil.copy2(out_dir / extra, tmp / extra)
-    pandoc = tools.pandoc(home)
     body, doc_problems, xprobs = render_document(home, out_dir, bundle, Path(checks_dir), tmp)
     problems = list(problems) + doc_problems
     status = "partial" if problems else "complete"
@@ -144,7 +144,7 @@ def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage
     for fmt in formats:
         if fmt == "md":
             continue
-        fmt_status[fmt] = _render_format(home, tmp, fmt, pandoc)
+        fmt_status[fmt] = _render_format(home, tmp, fmt, tools.probe_pandoc(home))
     manuscript_sha = hashlib.sha256((tmp / "manuscript.source.md").read_bytes()).hexdigest()
     (tmp / "delivery-report.md").write_text(_report(status, problems, bundle, usage, checks, fmt_status, label))
     n = max([int(p.name[1:]) for p in root.iterdir() if re.fullmatch(r"v\d+", p.name)] or [0]) + 1
@@ -166,14 +166,17 @@ def render_document(home: Home, out_dir: Path, bundle: Bundle, checks_dir: Path,
     """
     src_md = (out_dir / "manuscript.md").read_text(errors="replace")
     idx = _copy_assets(out_dir, checks_dir, dest, bundle, home, review_supported)
-    pandoc = tools.pandoc(home)
+    pandoc = tools.probe_pandoc(home)
     problems: list[str] = []
     body, xprobs = rewrite(src_md, idx)
-    if pandoc:
-        found = markdown_problems(body, pandoc, root=dest)
-        if found:
-            problems += [f"content removed from rendering: {p}" for p in found]
-            body = strip_raw(body, pandoc, root=dest)
+    found = markdown_problems(body, pandoc, root=dest)
+    if found:
+        problems += [f"content removed from rendering: {p}" for p in found]
+        stripped = strip_raw(body, pandoc, root=dest)
+        if stripped is None:  # Pandoc failed mid-rewrite: keep the body, say the policy was not applied
+            problems.append(f"content policy not applied: {pandoc.blocked}")
+        else:
+            body = stripped
     neutral = neutralize_math(body)
     if neutral != body:
         problems.append("math with denied TeX commands rendered as verbatim code")
@@ -193,30 +196,29 @@ def _title(vdir: Path) -> str:
         return "Manuscript"
 
 
-def _render_format(home: Home, vdir: Path, fmt: str, pandoc: str | None) -> str:
-    if not pandoc:
-        return "error: pandoc not frozen (run `maliang doctor`)"
-    base = [pandoc, "manuscript.md", "--citeproc", "--bibliography", "references.json", "-s",
+def _render_format(home: Home, vdir: Path, fmt: str, pandoc: "tools.Pandoc | str | None") -> str:
+    pandoc = tools.as_pandoc(pandoc)
+    if not pandoc.ok:
+        return f"error: {pandoc.blocked}"
+    base = ["manuscript.md", "--citeproc", "--bibliography", "references.json", "-s",
             "--metadata", f"pagetitle={_title(vdir)}"]
-    try:
-        if fmt == "html":
-            r = bounded.run(base + ["--mathml", "-o", "manuscript.html"], cwd=vdir, timeout=120)
-        elif fmt == "pdf":
-            engine = tools.pdf_engine(home)
-            if not engine:
-                return "error: no frozen PDF engine (install xelatex or tectonic, run `maliang doctor`)"
-            # Captions already carry the host's "Table n:"/"Figure n:" numbering (needed for HTML);
-            # stop LaTeX from adding its own label a second time.
-            (vdir / ".pdf-header.tex").write_text("\\usepackage{caption}\n\\captionsetup{labelformat=empty}\n")
-            r = bounded.run(base + tools.pdf_args(engine) + ["--include-in-header=.pdf-header.tex",
-                                                              "-o", "manuscript.pdf"], cwd=vdir, timeout=300,
-                            env=tools.TEX_ENV)
-        else:
-            return f"error: unknown format {fmt}"
-    except bounded.BoundedTimeout as e:
-        return f"error: {e}"
+    if fmt == "html":
+        r = pandoc.run(base + [pandoc.mathml_arg, "-o", "manuscript.html"], cwd=vdir, timeout=120)
+    elif fmt == "pdf":
+        engine = tools.pdf_engine(home)
+        if not engine:
+            return "error: no frozen PDF engine (install xelatex or tectonic, run `maliang doctor`)"
+        # Captions already carry the host's "Table n:"/"Figure n:" numbering (needed for HTML);
+        # stop LaTeX from adding its own label a second time.
+        (vdir / ".pdf-header.tex").write_text("\\usepackage{caption}\n\\captionsetup{labelformat=empty}\n")
+        r = pandoc.run(base + tools.pdf_args(engine) + ["--include-in-header=.pdf-header.tex", "-o", "manuscript.pdf"],
+                       cwd=vdir, timeout=300, env=tools.TEX_ENV)
+    else:
+        return f"error: unknown format {fmt}"
+    if r is None:
+        return f"error: {pandoc.blocked}"
     out = vdir / f"manuscript.{fmt}"
-    if r.returncode != 0 or not out.exists():
+    if not out.exists():
         return "error: " + r.stderr.decode(errors="replace")[-400:].strip()
     warn = r.stderr.decode(errors="replace").strip()
     return "ok" + (f" (warnings: {warn[:200]})" if warn else "")

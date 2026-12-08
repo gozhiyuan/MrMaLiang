@@ -33,8 +33,9 @@ def cls(n, c, fid=None, **kw):
 
 
 def ver(ob, v, fid, sev="none", **kw):
+    locator = "ll. 4" if ob == "cite:2" else "ll. 3"
     return {"finding_id": fid, "obligation": ob, "verdict": v, "severity": sev,
-            "evidence": [{"source_key": "src01", "locator": "ll. 3"}], "explanation": "x", **kw}
+            "evidence": [{"source_key": "src01", "locator": locator}], "explanation": "x", **kw}
 
 
 def parse(tmp_path, ctx, rows, attempt="att1", context="ctx", trailing=""):
@@ -75,6 +76,20 @@ def test_two_citations_one_inspected(tmp_path, ctx):
     led = parse(tmp_path, ctx, [ver("cite:1", "supported", "f1")])
     cov = review.coverage(review.base_obligations(it, out), led)
     assert cov["categories"]["cite"]["not_assessed"] == ["cite:2"]
+
+
+def test_supported_rows_require_the_evidence_locator(tmp_path, ctx):
+    led = parse(tmp_path, ctx, [
+        ver("support:s:1", "supported", "missing", evidence=[{"source_key": "src01"}]),
+        ver("cite:1", "supported", "missing-cite", evidence=[{"source_key": "src01"}]),
+        ver("cite:2", "supported", "wrong-cite", evidence=[{"source_key": "src01", "locator": "ll. 3"}]),
+    ])
+    assert led.state("support:s:1") == "invalid_row"
+    assert led.state("cite:1") == "invalid_row"
+    assert led.state("cite:2") == "invalid_row"
+    reasons = {r["obligation"]: r["reason"] for r in led.rejected}
+    assert "missing locator" in reasons["support:s:1"] and "missing locator" in reasons["cite:1"]
+    assert "cited source" in reasons["cite:2"] and "ll. 4" in reasons["cite:2"]
 
 
 def test_conflicting_duplicates_conflict(tmp_path, ctx):

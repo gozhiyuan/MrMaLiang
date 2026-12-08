@@ -29,6 +29,14 @@ PDF_EXT = {".pdf"}
 REQUIRED_META = ("dataset", "method", "configuration", "units")
 
 
+def pdf_pages(text: str, expected: int | None = None) -> dict[int, str]:
+    parts = re.split(r"(?m)^<<page (\d+)>>\n", text)
+    numbers = [int(number) for number in parts[1::2]]
+    if expected is not None and (len(numbers) != expected or any(n != i for i, n in enumerate(numbers, 1))):
+        raise ValueError("PDF extraction has ambiguous page markers")
+    return dict(zip(numbers, parts[2::2]))
+
+
 class PreparationError(Exception):
     def __init__(self, problems: list[str]):
         super().__init__("source preparation failed:\n" + "\n".join(f"- {p}" for p in problems))
@@ -83,16 +91,32 @@ class Bundle:
         return self.entry(key).lines
 
     def page_text(self, key: str, page: int) -> str:
-        text = self.text_path(key).read_text()
-        parts = re.split(r"<<page (\d+)>>\n?", text)
-        pages = {int(parts[i]): parts[i + 1] for i in range(1, len(parts) - 1, 2)}
-        return pages.get(page, "")
+        return pdf_pages(self.text_path(key).read_text()).get(page, "")
 
-    def repo_lines(self, rel: str) -> int | None:
+    def repo_path(self, rel: str) -> Path | None:
         p = self.dir / "repo" / rel
         if not p.is_file() or not p.resolve().is_relative_to((self.dir / "repo").resolve()):
             return None
-        return len(p.read_text(errors="replace").splitlines())
+        return p
+
+    def repo_lines(self, rel: str) -> int | None:
+        p = self.repo_path(rel)
+        return len(p.read_text(errors="replace").splitlines()) if p is not None else None
+
+    def verified_text(self, path: Path) -> str:
+        """Read and hash the same stored bytes that will be used as evidence."""
+        rel = path.relative_to(self.dir).as_posix()
+        try:
+            manifest = json.loads((self.dir / MANIFEST).read_text())
+            if not path.resolve().is_relative_to(self.dir.resolve()):
+                raise ValueError("path escapes the bundle")
+            data = path.read_bytes()
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"cannot verify bundle file {rel}: {exc}") from exc
+        if not isinstance(manifest, dict) or manifest.get(rel) != hashlib.sha256(data).hexdigest():
+            raise ValueError(f"bundle file changed or is unrecorded: {rel}")
+        with io.TextIOWrapper(io.BytesIO(data), errors="replace") as text:
+            return text.read()
 
     def sha(self) -> str:
         """Identity of the bundle: the hash of its recorded content manifest (every stored file)."""

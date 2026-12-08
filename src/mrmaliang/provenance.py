@@ -14,7 +14,7 @@ from malaclaw.home import Home
 
 from .items import parse_locator
 from .sources import Bundle, SourceEntry
-from .validate import locator_problem
+from .validate import locator_excerpt
 
 IDENTITY_OK = {"resolved", "attested", "pinned"}
 AUDITED = {"evidence_checked", "review_checked", "attested"}
@@ -37,25 +37,6 @@ def _sha_files(*paths: Path) -> str:
 
 def _asset_id(asset_dir: Path) -> str:
     return ("fig:" if asset_dir.parent.name == "figures" else "tbl:") + asset_dir.name
-
-
-def _locator_text(bundle: Bundle, key: str, loc: str | None) -> str | None:
-    """Text at a locator, or None if the host cannot check this kind of locator."""
-    e = bundle.entry(key)
-    p = parse_locator(loc)
-    if p["kind"] == "none":
-        if e.kind == "repo":
-            return None
-        return bundle.text_path(key).read_text(errors="replace")
-    if p["kind"] == "page":
-        return "\n".join(bundle.page_text(key, n) for n in range(p["start"], p["end"] + 1))
-    if p["kind"] == "lines":
-        lines = bundle.text_path(key).read_text(errors="replace").splitlines()
-        return "\n".join(lines[p["start"] - 1:p["end"]])
-    if p["kind"] == "repo":
-        lines = (bundle.dir / "repo" / p["path"]).read_text(errors="replace").splitlines()
-        return "\n".join(lines[(p["start"] or 1) - 1:p["end"] or len(lines)])
-    return None
 
 
 def _numbers(text: str) -> list[float]:
@@ -116,7 +97,7 @@ def data_status(asset_dir: Path, bundle: Bundle, review_supported: bool = False,
         return result("undeclared", ["no provenance.json"])
     prov, rows = asset.provenance or {}, asset.rows
     problems: list[str] = []
-    covered: dict[int, dict] = {}
+    covered: dict[int, tuple[dict, str | None]] = {}
     for entry in prov.get("rows", []):
         if not isinstance(entry, dict):
             problems.append("provenance rows must be objects")
@@ -126,10 +107,12 @@ def data_status(asset_dir: Path, bundle: Bundle, review_supported: bool = False,
             problems.append(f"provenance cites unknown source {key!r}")
             continue
         loc = entry.get("locator")
-        if parse_locator(loc)["kind"] != "other":
-            msg = locator_problem(bundle, key, loc)
-            if msg:
-                problems.append(f"provenance locator: {msg}")
+        text = None
+        if not isinstance(loc, str) or parse_locator(loc)["kind"] != "other":
+            try:
+                text = locator_excerpt(bundle, key, loc)
+            except ValueError as exc:
+                problems.append(f"provenance locator: {exc}")
                 continue
         sel = entry.get("rows", "all")
         if sel == "all":
@@ -140,7 +123,7 @@ def data_status(asset_dir: Path, bundle: Bundle, review_supported: bool = False,
             problems.append(f"provenance rows selector {sel!r} must be 'all' or [first, last]")
             continue
         for i in rng:
-            covered[i] = entry
+            covered[i] = entry, text
     for i in range(len(rows)):
         if i not in covered:
             problems.append(f"row {i} has no provenance")
@@ -160,8 +143,7 @@ def data_status(asset_dir: Path, bundle: Bundle, review_supported: bool = False,
     # never experimental correctness; anything weaker needs a context-bound review or an attestation.
     mismatches, unassociated, uncheckable = [], [], False
     for i, row in enumerate(rows):
-        entry = covered[i]
-        text = _locator_text(bundle, entry["source_key"], entry.get("locator"))
+        entry, text = covered[i]
         if text is None:
             uncheckable = True
             continue

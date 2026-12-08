@@ -54,8 +54,13 @@ def compute(manuscript_problems: list[str], bundle: Bundle, items: Items, checks
                                       else "ok", manuscript_problems)
     bad_cites = [k for name in ("citations", "codebase") if name in checks
                  for k in checks[name].failures() if k.startswith("cite:")]
-    cited = sorted({c.key for c in items.citations if c.key in bundle.keys()})
-    weak = [k for k in cited if effective_identity(bundle.entry(k), home) not in IDENTITY_OK]
+    cited = {c.key for c in items.citations}
+    # A stale ledger already blocks review_coverage, so its support rows cannot establish readiness.
+    if ledger is not None and not stale:
+        cited.update(e["source_key"] for row in ledger.rows() if row.obligation.startswith("support:")
+                     for e in row.data.get("evidence") or [])
+    known = bundle.keys()
+    weak = [k for k in sorted(cited) if k not in known or effective_identity(bundle.entry(k), home) not in IDENTITY_OK]
     r["citation_identity"] = _field(not bad_cites and not weak,
                                     "ok" if not (bad_cites or weak) else
                                     "unresolved citations or unverified source identity", bad_cites + weak)
@@ -75,8 +80,17 @@ def compute(manuscript_problems: list[str], bundle: Bundle, items: Items, checks
             if outcome(ledger.disposition(o), is_central, ledger.state(o)) == "B":
                 blocked.append(o)
         r["review_findings"] = _field(not blocked, "ok" if not blocked else "blocking findings", blocked)
-    asset_fail = [f"{k}" for n in ASSET_CHECKS if n in checks for k in checks[n].failures()]
-    r["asset_checks"] = _field(not asset_fail, "ok" if not asset_fail else "asset checks failing", asset_fail)
+    asset_results = [checks[n] for n in ASSET_CHECKS if n in checks]
+    asset_fail = [k for result in asset_results for k in result.failures()]
+    asset_blockers = {k: v["message"] for result in asset_results for k, v in result.blockers().items()}
+    if "content" not in checks:
+        asset_blockers["content"] = "Required content check was not run."
+    if asset_blockers:
+        r["asset_checks"] = _field(False, " ".join(asset_blockers.values()), [*asset_blockers, *asset_fail])
+        r["asset_checks"]["status"] = "blocked"
+    else:
+        r["asset_checks"] = _field(not asset_fail, "asset checks failing" if asset_fail else "ok", asset_fail)
+        r["asset_checks"]["status"] = "fail" if asset_fail else "pass"
     if package is None:
         r["package_build"] = _field(None, "not_built")
     else:

@@ -37,25 +37,27 @@ def test_truth_table(d, central, state, expected):
 
 
 @pytest.fixture
-def world(tmp_path, home):
-    src = tmp_path / "s.md"
+def world(tmp_path, home, pandoc):
+    src = tmp_path / "a.md"
     src.write_text("# R\n\nModel A had latency 4 ms.\n")
-    b = prepare_bundle([src], tmp_path / "b")
+    extra = tmp_path / "b.md"
+    extra.write_text("# R2\n\nModel A had latency 4 ms in a second run.\n")
+    b = prepare_bundle([src, extra], tmp_path / "b")
     out = tmp_path / "out"
     out.mkdir()
     md = "# A\n\nModel A had latency 4 ms [@src01, ll. 3].\n"
     (out / "manuscript.md").write_text(md)
     it = inventory(md)
-    res = checks.run_checks(out, b, None, dest=tmp_path / "checks")
+    res = checks.run_checks(out, b, pandoc, dest=tmp_path / "checks")
     return home, b, out, it, res, tmp_path
 
 
-def full_ledger(world, verdict="supported", sev="none", central=False):
+def full_ledger(world, verdict="supported", sev="none", central=False, support_key="src01"):
     home, b, out, it, res, tmp = world
     rows = [{"finding_id": "c1", "obligation": "classify:s:1", "classification": "attributed_finding",
              "central": central},
             {"finding_id": "s1", "obligation": "support:s:1", "verdict": verdict, "severity": sev,
-             "explanation": "x", "evidence": [{"source_key": "src01", "locator": "ll. 3"}]},
+             "explanation": "x", "evidence": [{"source_key": support_key, "locator": "ll. 3"}]},
             {"finding_id": "k1", "obligation": "cite:1", "verdict": "supported", "explanation": "x",
              "evidence": [{"source_key": "src01", "locator": "ll. 3"}]}]
     p = tmp / "l.jsonl"
@@ -94,6 +96,18 @@ def test_declared_identity_blocks_citation_identity(world):
     r = compute(world, obs, led)
     assert r["citation_identity"]["pass"] is False and "src01" in r["citation_identity"]["items"]
     assert r["research_ready"] is False
+
+
+def test_unverified_support_row_source_blocks_citation_identity(world):
+    home, b = world[:2]
+    attest(home, "source", "src01", "me", b.entry("src01").sha256)
+    obs, led = full_ledger(world, support_key="src02")
+    r = compute(world, obs, led)
+    assert r["review_coverage"]["pass"] is True
+    assert r["citation_identity"]["pass"] is False and r["citation_identity"]["items"] == ["src02"]
+    assert r["research_ready"] is False
+    attest(home, "source", "src02", "me", b.entry("src02").sha256)
+    assert compute(world, obs, led)["research_ready"] is True
 
 
 def test_central_partly_minor_blocks(world):

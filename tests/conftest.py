@@ -33,6 +33,13 @@ def pandoc():
     return p
 
 
+@pytest.fixture
+def frozen_pandoc(home, pandoc):
+    from mrmaliang.tools import doctor
+
+    doctor(home, pandoc_path=pandoc)
+
+
 def make_pdf(path: Path, pages: list[str], image_only: bool = False) -> Path:
     import matplotlib
 
