@@ -14,13 +14,13 @@ from malaclaw import procs
 from malaclaw.adapters.claude_code import ClaudeCodeAdapter
 from malaclaw.home import Home
 
-ROOT = Path(__file__).resolve().parents[2]
-FAKE = str(ROOT / "MrMaLiang/tests/fakes/fake_claude.py")
+ROOT = Path(__file__).resolve().parents[1]
+FAKE = str(ROOT / "tests/fakes/fake_claude.py")
 MODEL = "eval-model-a"
 
 
 def load_runner():
-    spec = importlib.util.spec_from_file_location("eval_runner_under_test", ROOT / "MrMaLiang/evaluation/run_case.py")
+    spec = importlib.util.spec_from_file_location("eval_runner_under_test", ROOT / "evaluation/run_case.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -35,7 +35,7 @@ def runner(monkeypatch):
 
 @pytest.fixture
 def case():
-    manifest = json.loads((ROOT / "MrMaLiang/evaluation/manifest.json").read_text())
+    manifest = json.loads((ROOT / "evaluation/manifest.json").read_text())
     return next(c for c in manifest["cases"] if c["id"] == "conflicting")
 
 
@@ -226,7 +226,7 @@ def test_baseline_interruption_stops_descendants(case, tmp_path):
     result = tmp_path / "result.json"
     driver = (
         "import importlib.util, json, os, sys; from pathlib import Path\n"
-        f"spec = importlib.util.spec_from_file_location('r', {str(ROOT / 'MrMaLiang/evaluation/run_case.py')!r})\n"
+        f"spec = importlib.util.spec_from_file_location('r', {str(ROOT / 'evaluation/run_case.py')!r})\n"
         "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
         "m.tool_python = lambda _: sys.executable\n"
         f"case = json.loads({json.dumps(json.dumps(case))})\n"

@@ -34,7 +34,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO_ROOT = HERE.parents[1]
+PROJECT = HERE.parent  # this checkout, whatever its folder is called
+REPO_ROOT = PROJECT.parent  # holds the sibling MalaClaw
 
 
 def sha_file(p: Path) -> str:
@@ -52,7 +53,7 @@ def verify_inputs(case: dict) -> list[str]:
         if case.get("repo"):
             got = git_blob_sha((HERE / case["repo"]).resolve(), case["commit"], rel)
         else:
-            p = REPO_ROOT / "MrMaLiang" / rel
+            p = PROJECT / rel
             got = sha_file(p) if p.exists() else "missing"
         if got != want:
             problems.append(f"{rel}: frozen {want[:12]}, found {got[:12]}")
@@ -245,7 +246,7 @@ def run_wrapper(case: dict, maliang: Path, home: Path, env: dict) -> dict:
     if case.get("repo"):
         args += ["--repo", f"{(HERE / case['repo']).resolve()}@{case['commit']}:{','.join(case['paths'])}"]
     else:
-        args += ["--sources", *[str(REPO_ROOT / "MrMaLiang" / p) for p in case["inputs"]]]
+        args += ["--sources", *[str(PROJECT / p) for p in case["inputs"]]]
     t0 = time.time()
     p = subprocess.run(args, capture_output=True, text=True, env=env)
     elapsed = time.time() - t0
@@ -283,7 +284,7 @@ print(json.dumps({"cmd": cmd, "identities": {
     if case.get("repo"):
         c["repo_abs"] = str((HERE / case["repo"]).resolve())
     else:
-        c["inputs_abs"] = [str(REPO_ROOT / "MrMaLiang" / p) for p in case["inputs"]]
+        c["inputs_abs"] = [str(PROJECT / p) for p in case["inputs"]]
     (work / "out").mkdir(parents=True)
     model = env.get("MALIANG_MODEL", "")
     p = subprocess.run([py, "-c", prep, json.dumps(c), str(work), claude, model], capture_output=True, text=True,
@@ -475,8 +476,8 @@ def main(argv=None) -> int:
 
 def checkout_commits() -> dict:
     out = {}
-    for name in ("MalaClaw", "MrMaLiang"):
-        p = subprocess.run(["git", "-C", str(REPO_ROOT / name), "rev-parse", "HEAD"], capture_output=True, text=True)
+    for name, path in (("MalaClaw", REPO_ROOT / "MalaClaw"), ("MrMaLiang", PROJECT)):
+        p = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True)
         out[name] = p.stdout.strip() or None
     return out
 
