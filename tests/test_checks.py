@@ -106,6 +106,7 @@ def test_content_math_denylist(tmp_path, bundle):
 def test_content_raw_html(tmp_path, bundle, pandoc):
     res = run(out_with(tmp_path, "# A\n\nHi <script>x</script> [@src01] [@src02].\n"), bundle, pandoc=pandoc)
     assert not res["content"].passed()
+    assert res["content"].status() == "fail" and res["content"].exit_code() == 1
 
 
 def test_codebase_missing_path(tmp_path):

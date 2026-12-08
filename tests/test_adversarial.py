@@ -1,10 +1,11 @@
 """Spec §8 adversarial fixtures: each ends with research_ready False for the named reason, draft delivered."""
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
-from mrmaliang import app, research
+from mrmaliang import app, checks, research
 from mrmaliang.provenance import attest
 from conftest import GOOD_DRAFT, fake_writes, make_pdf
 from test_app_research import FULL, review_files
@@ -77,14 +78,20 @@ def test_invented_chart_data_with_plausible_provenance(settings, source_file, mo
     assert "[unaudited data]" in (r["export"] / "manuscript.md").read_text()
 
 
+@pytest.mark.usefixtures("frozen_pandoc")
 def test_inconsistent_table_totals(settings, source_file, monkeypatch, tmp_path):
-    prov = {"rows": [{"rows": "all", "source_key": "src01", "locator": "ll. 3-4"}], "transformations": []}
+    with source_file.open("a") as source:
+        source.write("A: 4 items\nB: 7 items\nTotal: 12 items\n")
+    prov = {"rows": [{"rows": "all", "source_key": "src01", "locator": "ll. 5-7"}], "transformations": []}
     files = asset_files(tmp_path, make_table, tid="t", rows="part,n\nA,4\nB,7\nTotal,12\n", provenance=prov,
                         aggregation=[{"type": "sum", "of_rows": [0, 1], "equals_row": 2, "columns": ["n"],
                                       "tolerance": 0}])
     files["out/manuscript.md"] = MD + "\nSee @tbl:t.\n\n{{table:t}}\n"
     r, rd = run(settings, monkeypatch, source_file, files, ledger=FULL)
-    assert rd["asset_checks"]["pass"] is False and "tbl:t" in rd["asset_checks"]["items"]
+    assert rd["asset_checks"]["pass"] is False and rd["asset_checks"]["items"] == ["tbl:t"]
+    assert rd["data_status"]["tbl:t"] == "evidence_checked"
+    table = checks.load_checks(Path(rd["checks_dir"]))["tables"].failures()["tbl:t"]
+    assert "aggregation failed: row 2 n = 12 but sum of rows [0, 1] = 11" in table["message"]
 
 
 def test_broken_equation_reference(settings, source_file, monkeypatch):

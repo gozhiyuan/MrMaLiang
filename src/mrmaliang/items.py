@@ -106,9 +106,11 @@ def _cites_in_group(group: str) -> list[tuple[str, str | None]]:
     for part in group.split(";"):
         m = KEY_IN_GROUP_RE.search(part)
         if not m and out:
-            key = out[-1][0]
+            key, previous = out[-1]
             locator = part.strip()
-            if CONTINUATION_RE.match(locator) or (key == "repo" and parse_locator(locator)["kind"] == "repo"):
+            if CONTINUATION_RE.match(locator) or (
+                parse_locator(previous)["kind"] == "repo" and parse_locator(locator)["kind"] == "repo"
+            ):
                 out.append((key, locator))
                 continue
         if not m or part[m.start():].startswith(tuple(f"@{p}:" for p in LABEL_PREFIXES)):

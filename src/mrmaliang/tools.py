@@ -72,9 +72,13 @@ def load(home: Home) -> dict:
 
 
 def _verified(rec: dict | None) -> str | None:
-    if not rec or not rec.get("path") or not os.path.exists(rec["path"]):
+    path = rec.get("path") if rec else None
+    if not path or not os.path.isfile(path) or not os.access(path, os.X_OK):
         return None
-    return rec["path"] if sha_file(rec["path"]) == rec["sha256"] else None
+    try:
+        return path if sha_file(path) == rec["sha256"] else None
+    except OSError:
+        return None
 
 
 def pandoc(home: Home) -> str | None:

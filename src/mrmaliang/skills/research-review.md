@@ -40,9 +40,11 @@ Work in document order. After assessing each obligation, **append one JSON line*
 ```
 
 For `classify:` rows use `"classification"` instead of `"verdict"`. `finding_id` must be unique.
-Every evidence entry needs a page or line locator containing source text. A supported or partly supported
-`cite:` row must include evidence with the cited source key and the same page, line range, or repo path
-and line range as that occurrence. Never write counts or coverage summaries; the host computes them.
+Every evidence entry needs a page or line locator containing source text. For a supported or partly
+supported `cite:` row, the source key and locator must match that citation occurrence exactly.
+For example, cite evidence at `p. 13` when the occurrence cites `p. 13`. A range such as
+`pp. 12-14` will leave that obligation undischarged. Never write counts or coverage summaries.
+The host computes them.
 
 When you have worked through the obligations, write `out/review/scorecard.json`
 `{"rubric_id": "...", "rubric_sha": "...", "dimensions": {"reasoning": {"score": 3, "scale": "1-5",

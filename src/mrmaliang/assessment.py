@@ -16,7 +16,7 @@ from .items import inventory
 from .sources import load_bundle
 from .validate import manuscript_problems
 
-POLICY_VERSION = "3"
+POLICY_VERSION = "4"
 
 
 def _file_sha(p: Path) -> str:
@@ -99,8 +99,10 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
     rd.update({"integrity": [], "assessment_id": ident, "version": meta["version"], "manuscript_sha": meta["manuscript_sha"],
                "checks_dir": str(cdir), "data_status": statuses, "review_supported": sorted(supported),
                "review_context": ctx_now, "review_stale": stale})
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(rd, indent=1))
+    # The same executable may recover from a launch failure without changing its identity.
+    if pandoc is None or not any(check.blockers() for check in res.values()):
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(rd, indent=1))
     return rd
 
 

@@ -1,12 +1,13 @@
 """T08: readiness is recomputed from current dependencies; valid asset review promotes uncheckable data."""
 import json
 from pathlib import Path
+from shlex import quote
 
 import pytest
 
 from malaclaw import jobs
 from malaclaw.store import Store
-from mrmaliang import app, assessment, brief, checks, research, tools
+from mrmaliang import app, assessment, bounded, brief, checks, research, tools
 from mrmaliang.provenance import attest
 from conftest import GOOD_DRAFT, fake_writes
 from test_app_research import FULL, drafted, review_files
@@ -59,6 +60,7 @@ def test_supported_asset_review_promotes_uncheckable_data(settings, source_file,
     assert r["readiness"]["assessment_id"] == now["assessment_id"]
 
 
+@pytest.mark.usefixtures("frozen_pandoc")
 def test_host_mismatch_stays_blocking(settings, source_file, monkeypatch):
     d = setup(settings, source_file, monkeypatch, "T08b?", rows="part,n\nA,99\n", locator="ll. 3")
     fake_writes(monkeypatch, review_files(ledger_for(ASSET_OK)))
@@ -66,6 +68,10 @@ def test_host_mismatch_stays_blocking(settings, source_file, monkeypatch):
     attest(settings.home, "data", "tbl:t", "me", "anything")
     now = assessment.assess(settings, d["run_id"])
     assert now["asset_checks"]["pass"] is False and now["research_ready"] is False
+    assert now["asset_checks"]["status"] == "fail" and now["asset_checks"]["items"] == ["tbl:t"]
+    assert now["data_status"]["tbl:t"] == "mismatch"
+    table = checks.load_checks(Path(now["checks_dir"]))["tables"].failures()["tbl:t"]
+    assert "99 not found" in table["message"]
 
 
 @pytest.mark.usefixtures("frozen_pandoc")
@@ -81,22 +87,50 @@ def test_identity_attestation_refreshes_without_model_call(settings, source_file
     assert jobs.status(Store(settings.home), settings.home, d["run_id"])["usage"]["invocations"]["value"] == calls
 
 
-def test_missing_frozen_pandoc_blocks_readiness(settings, source_file, monkeypatch, tmp_path, pandoc):
+@pytest.mark.parametrize("unavailable", ["unlink", "chmod"])
+def test_missing_frozen_pandoc_blocks_readiness(settings, source_file, monkeypatch, tmp_path, pandoc, unavailable):
     frozen = tmp_path / "frozen-pandoc"
-    frozen.symlink_to(pandoc)
-    tools.doctor(settings.home, str(frozen))
+    frozen.write_text(f'#!/bin/sh\nexec {quote(pandoc)} "$@"\n')
+    frozen.chmod(0o755)
+    rec = tools.doctor(settings.home, str(frozen))
     d = drafted(settings, source_file, monkeypatch, "Missing Pandoc?")
     fake_writes(monkeypatch, review_files(FULL))
     before = research.research_review(settings, d["run_id"])["readiness"]
     assert before["research_ready"] is True
 
-    frozen.unlink()
+    if unavailable == "unlink":
+        frozen.unlink()
+    else:
+        frozen.chmod(0o644)
+        assert tools.sha_file(str(frozen)) == rec["pandoc"]["sha256"]
+    assert tools.pandoc(settings.home) is None
     after = assessment.assess(settings, d["run_id"])
     assert after["assessment_id"] != before["assessment_id"]
     assert after["asset_checks"]["pass"] is False and not after["research_ready"]
+    assert after["asset_checks"]["status"] == "blocked"
     assert "Pandoc" in after["asset_checks"]["reason"]
     content = checks.load_checks(Path(after["checks_dir"]))["content"]
-    assert not content.passed() and "Pandoc" in content.failures()["markdown"]["message"]
+    assert not content.passed() and content.exit_code() == 3
+    assert content.failures() == {} and content.blockers()["markdown"]["status"] == "blocked"
+
+
+@pytest.mark.usefixtures("frozen_pandoc")
+def test_pandoc_launch_failure_blocks_reassessment_and_can_recover(settings, source_file, monkeypatch):
+    d = drafted(settings, source_file, monkeypatch, "Pandoc launch failure?")
+    fake_writes(monkeypatch, review_files(FULL))
+
+    def fail_launch(*args, **kwargs):
+        raise PermissionError("test launch failure")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(bounded, "run", fail_launch)
+        after = research.research_review(settings, d["run_id"])["readiness"]
+        assert after["asset_checks"]["status"] == "blocked" and not after["research_ready"]
+        content = checks.load_checks(Path(after["checks_dir"]))["content"]
+        assert content.exit_code() == 3
+        assert "test launch failure" in content.blockers()["markdown"]["message"]
+
+    assert assessment.assess(settings, d["run_id"])["research_ready"] is True
 
 
 def test_rubric_change_makes_review_stale(settings, source_file, monkeypatch):
@@ -108,12 +142,16 @@ def test_rubric_change_makes_review_stale(settings, source_file, monkeypatch):
     assert now["review_coverage"]["reason"] == "stale" and now["research_ready"] is False
 
 
+@pytest.mark.usefixtures("frozen_pandoc")
 def test_stale_review_cannot_promote_assets(settings, source_file, monkeypatch):
     d = setup(settings, source_file, monkeypatch, "T08e?")
     fake_writes(monkeypatch, review_files(ledger_for(ASSET_OK)))
-    research.research_review(settings, d["run_id"])
+    current = research.research_review(settings, d["run_id"])["readiness"]
+    assert current["asset_checks"]["pass"] is True and current["data_status"]["tbl:t"] == "review_checked"
     monkeypatch.setattr(brief, "rubric_sha", lambda: "changed-rubric")
-    assert assessment.assess(settings, d["run_id"])["asset_checks"]["pass"] is False
+    stale = assessment.assess(settings, d["run_id"])
+    assert stale["asset_checks"]["pass"] is False and stale["asset_checks"]["items"] == ["tbl:t"]
+    assert stale["data_status"]["tbl:t"] == "declared" and stale["review_coverage"]["reason"] == "stale"
 
 
 @pytest.mark.usefixtures("frozen_pandoc")

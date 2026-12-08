@@ -102,8 +102,9 @@ def _report(status: str, problems: list[str], bundle: Bundle, usage: dict, check
     lines += ["", "## Plain-code checks", ""]
     for name, r in checks.items():
         fails = r.failures()
-        lines.append(f"- {name}: {'pass' if not fails else f'{len(fails)} failing'}")
-        for k, v in list(fails.items())[:20]:
+        status = r.status()
+        lines.append(f"- {name}: {f'{len(fails)} failing' if status == 'fail' else status}")
+        for k, v in list((r.blockers() | fails).items())[:20]:
             lines.append(f"  - {k}: {v['message']}")
     lines += ["", "## Formats", ""] + [f"- {k}: {v}" for k, v in formats.items()]
     lines += ["", "## Usage", ""] + _fmt_usage(usage)

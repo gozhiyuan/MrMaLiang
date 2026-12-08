@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from subprocess import SubprocessError
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -20,22 +21,37 @@ EQ_RE = re.compile(r"\$\$(.+?)\$\$\s*\{#eq:([^}\s]+)\}", re.S)
 GREEK = {"alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta", "eta", "theta", "vartheta", "iota",
          "kappa", "lambda", "mu", "nu", "xi", "pi", "rho", "sigma", "tau", "upsilon", "phi", "varphi", "chi", "psi",
          "omega", "Gamma", "Delta", "Theta", "Lambda", "Xi", "Pi", "Sigma", "Phi", "Psi", "Omega"}
+CHECK_EXIT_CODES = {"pass": 0, "fail": 1, "blocked": 3}
 
 
 @dataclass
 class CheckResult:
     name: str
-    items: dict[str, dict] = field(default_factory=dict)  # id -> {"pass": bool|None, "message", "severity"}
+    items: dict[str, dict] = field(default_factory=dict)  # blocked items also carry status="blocked"
     inputs_sha: str = ""
 
     def add(self, item_id: str, ok: bool | None, message: str = "", severity: str = "error") -> None:
         self.items[item_id] = {"pass": ok, "message": message, "severity": severity}
 
+    def block(self, item_id: str, message: str) -> None:
+        self.items[item_id] = {"pass": None, "status": "blocked", "message": message, "severity": "error"}
+
     def passed(self) -> bool:
-        return not any(v["pass"] is False and v["severity"] == "error" for v in self.items.values())
+        return self.status() == "pass"
+
+    def status(self) -> str:
+        if self.blockers():
+            return "blocked"
+        return "fail" if self.failures() else "pass"
+
+    def exit_code(self) -> int:
+        return CHECK_EXIT_CODES[self.status()]
 
     def failures(self) -> dict[str, dict]:
         return {k: v for k, v in self.items.items() if v["pass"] is False and v["severity"] == "error"}
+
+    def blockers(self) -> dict[str, dict]:
+        return {k: v for k, v in self.items.items() if v.get("status") == "blocked"}
 
 
 def _sha(*parts) -> str:
@@ -112,13 +128,14 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | N
 
     # citations
     c = res["citations"]
+    cb = res["codebase"]
+    repo_keys = {e.key for e in bundle.entries if e.kind == "repo"}
     cited = set()
     for cit in it.citations:
         cited.add(cit.key)
-        if cit.key == "repo":
-            continue
         msg = locator_problem(bundle, cit.key, cit.locator)
-        c.add(cit.id, msg is None, msg or f"@{cit.key} {cit.locator or ''}".strip())
+        result = cb if cit.key in repo_keys else c
+        result.add(cit.id, msg is None, msg or f"@{cit.key} {cit.locator or ''}".strip())
     seen_ids: dict[str, str] = {}
     for e in bundle.entries:
         ident = e.csl.get("DOI") or e.sha256
@@ -133,7 +150,7 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | N
                 c.add(f"meta:{e.key}", False, f"missing metadata: {', '.join(missing)}", severity="warning")
         if ":" in e.key:
             c.add(f"source:{e.key}", False, "source key collides with reserved label namespace")
-    c.inputs_sha = _sha(md_path, bsha)
+    c.inputs_sha = cb.inputs_sha = _sha(md_path, bsha)
 
     # figures (rendered first so the asset index can point at PNGs)
     f = res["figures"]
@@ -187,10 +204,14 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | N
     # content
     ct = res["content"]
     if pandoc:
-        for p in sanitize.markdown_problems(md, pandoc):
-            ct.add(f"md:{len(ct.items) + 1}", False, p)
+        try:
+            for p in sanitize.markdown_problems(md, pandoc):
+                ct.add(f"md:{len(ct.items) + 1}", False, p)
+        except (OSError, SubprocessError) as exc:
+            ct.block("markdown", f"Could not launch Pandoc: {exc}. Run `maliang doctor`.")
+            pandoc = None
     else:
-        ct.add("markdown", False, "Content check blocked: no verified Pandoc. Run `maliang doctor`.")
+        ct.block("markdown", "No verified executable Pandoc. Run `maliang doctor`.")
     for label, tex in equation_tex(md).items():
         bad = sanitize.math_problems(tex)
         if bad:
@@ -238,22 +259,19 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | N
                 ok = False
                 msgs.append(f"spot check rejected: {e}")
         if pandoc and ok:
-            r = bounded.run([pandoc, "-f", "markdown", "-t", "html", "--mathml"], cwd=out_dir, timeout=60,
-                            input=f"$${tex}$$".encode())
+            try:
+                r = bounded.run([pandoc, "-f", "markdown", "-t", "html", "--mathml"], cwd=out_dir, timeout=60,
+                                input=f"$${tex}$$".encode())
+            except (OSError, SubprocessError) as exc:
+                eqr.block(f"eq:{label}", f"Could not launch Pandoc: {exc}. Run `maliang doctor`.")
+                pandoc = None
+                continue
             if r.returncode != 0 or r.stderr.strip():
                 ok = False
                 msgs.append("pandoc could not render: " + r.stderr.decode(errors="replace")[:200])
         msgs.append("dimensions not_assessed")
         eqr.add(f"eq:{label}", ok, "; ".join(msgs))
     eqr.inputs_sha = _sha(md_path, sym_path, out_dir / "assets" / "checks")
-
-    # codebase
-    cb = res["codebase"]
-    for cit in it.citations:
-        if cit.key == "repo":
-            msg = locator_problem(bundle, cit.key, cit.locator)
-            cb.add(cit.id, msg is None, msg or f"@repo {cit.locator or ''}".strip())
-    cb.inputs_sha = _sha(md_path, bsha)
 
     dest.mkdir(parents=True, exist_ok=True)
     for name, r in res.items():

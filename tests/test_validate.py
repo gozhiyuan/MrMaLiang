@@ -1,7 +1,7 @@
 import pytest
 import json
 
-from mrmaliang import validate
+from mrmaliang import checks, validate
 from mrmaliang.sources import RepoSpec, prepare_bundle
 from conftest import FIXTURES, make_pdf, make_repo
 
@@ -142,14 +142,18 @@ def test_unnumbered_internal_link_is_fine(tmp_path):
 
 
 # Live baseline 2026-10-19 wrote `[@repo, a.py:1-2; b.py:9]`: the keyless second locator was never checked.
-def test_keyless_continuation_locator_is_checked(tmp_path):
+@pytest.mark.parametrize("key", ["repo", "orca"])
+def test_keyless_continuation_locator_is_checked(tmp_path, key):
     root, commit = make_repo(tmp_path / "repo")
     b = prepare_bundle([], tmp_path / "b", repo=RepoSpec(str(root), commit))
-    ok = _out(tmp_path, "# A\n\nFine [@repo, src/model.py:1-2; src/model.py:5].\n")
+    b.entries[0].key = key
+    ok = _out(tmp_path, f"# A\n\nFine [@{key}, src/model.py:1-2; src/model.py:5].\n")
     assert not [p for p in validate.manuscript_problems(ok, b) if "locator" in p or "path" in p]
-    bad = _out(tmp_path, "# A\n\nWrong [@repo, src/model.py:1-2; src/model.py:900; src/missing.py:1].\n")
+    bad = _out(tmp_path, f"# A\n\nWrong [@{key}, src/model.py:1-2; src/model.py:900; src/missing.py:1; src/model.py].\n")
     probs = validate.manuscript_problems(bad, b)
     assert any("src/model.py:900" in p for p in probs) and any("src/missing.py" in p for p in probs), probs
+    assert any("requires a line range" in p for p in probs), probs
+    assert set(checks.run_checks(bad, b, None)["codebase"].failures()) == {"cite:2", "cite:3", "cite:4"}
 
 
 def test_keyless_prose_in_group_is_not_a_locator(tmp_path):

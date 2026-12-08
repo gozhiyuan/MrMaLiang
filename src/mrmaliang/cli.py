@@ -147,7 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  research_ready={r['readiness']['research_ready']}  dir: {r['review_dir']}")
         for k in ("manuscript_complete", "citation_identity", "review_coverage", "review_findings", "asset_checks"):
             f = r["readiness"][k]
-            print(f"  {k}: {'pass' if f['pass'] else 'FAIL'} ({f['reason']})")
+            status = f.get("status", "pass" if f["pass"] else "fail")
+            print(f"  {k}: {status if status == 'pass' else status.upper()} ({f['reason']})")
         return {"available": 0, "partial": 3}.get(r["status"], 4)
     if args.cmd == "revise":
         r = app.revise(s, args.run, args.request, use_review=args.use_review)
