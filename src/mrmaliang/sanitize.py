@@ -57,8 +57,8 @@ def clean_svg(text: str) -> str:
     return ET.tostring(root, encoding="unicode")
 
 
-def _ast(md: str, pandoc: tools.Pandoc) -> dict | None:
-    return pandoc.run_json(["-f", "markdown", "-t", "json"], input=md.encode())
+def _ast(md: str, pandoc: "tools.Pandoc | str | None") -> dict | None:
+    return tools.as_pandoc(pandoc).run_json(["-f", "markdown", "-t", "json"], input=md.encode())
 
 
 def _walk(node, fn):
