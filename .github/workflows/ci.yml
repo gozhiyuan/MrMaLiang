@@ -1,0 +1,106 @@
+name: ci
+
+# Offline-by-construction checks for main-v2: a fake Claude CLI, no secrets and no provider calls.
+# The only network use is downloading dependencies and the TeX bundle Tectonic needs.
+# The two checks resolve Python packages differently. The test suite uses uv.lock and the pinned MalaClaw
+# SHA below. scripts/install_test.sh builds wheels from the same two checkouts, then installs them fresh,
+# resolving the version ranges in pyproject.toml, so it can pick up newer packages than the lockfile. It
+# logs the versions it resolved.
+on:
+  pull_request:
+    branches: [main-v2]
+  push:
+    branches: [main-v2]
+
+permissions:
+  contents: read
+
+env:
+  # MalaClaw main-v2. uv.lock records only the sibling path, so the revision is pinned here.
+  MALACLAW_REF: 73673963ced42c2356c7c03e816d6ab6f39c6259
+  MALACLAW_FORBID_REAL_CLAUDE: "1"
+  UV_PYTHON: "3.13"
+  PANDOC_VERSION: "3.14"
+  PANDOC_SHA256: c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8
+  TECTONIC_VERSION: "0.17.0"
+  TECTONIC_SHA256: 8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Deliberately not "MrMaLiang": nothing may depend on this checkout's folder name.
+          path: mrmaliang-checkout
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: gozhiyuan/MalaClaw
+          ref: ${{ env.MALACLAW_REF }}
+          path: MalaClaw
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.9.28"
+          enable-cache: false
+
+      - name: Install Pandoc and Tectonic (checksum verified)
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools/bin" "$tools/dl"
+          cd "$tools/dl"
+          curl -sSLf --retry 3 -o pandoc.tar.gz \
+            "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-linux-amd64.tar.gz"
+          curl -sSLf --retry 3 -o tectonic.tar.gz \
+            "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40$TECTONIC_VERSION/tectonic-$TECTONIC_VERSION-x86_64-unknown-linux-musl.tar.gz"
+          printf '%s  pandoc.tar.gz\n%s  tectonic.tar.gz\n' "$PANDOC_SHA256" "$TECTONIC_SHA256" | sha256sum -c
+          tar -xzf pandoc.tar.gz
+          cp "pandoc-$PANDOC_VERSION/bin/pandoc" "$tools/bin/"
+          tar -xzf tectonic.tar.gz -C "$tools/bin"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+
+      - name: Put a trap `claude` first on PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/trap"
+          printf '#!/bin/sh\ntouch "%s/REAL_CLAUDE_INVOKED"\nexit 97\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/trap/claude"
+          chmod +x "$RUNNER_TEMP/trap/claude"
+          echo "$RUNNER_TEMP/trap" >> "$GITHUB_PATH"
+
+      - name: Locked install
+        working-directory: mrmaliang-checkout
+        run: uv sync --locked
+
+      - name: Tool versions
+        working-directory: mrmaliang-checkout
+        run: |
+          uv --version
+          pandoc --version | head -1
+          tectonic --version
+          uv run --locked python -c 'import sys, matplotlib, pypdf, pytest; print("python", sys.version.split()[0], "matplotlib", matplotlib.__version__, "pypdf", pypdf.__version__, "pytest", pytest.__version__)'
+
+      - name: Test suite (a skip is a failure)
+        working-directory: mrmaliang-checkout
+        shell: bash
+        run: |
+          uv run --locked pytest -q -ra | tee "$RUNNER_TEMP/pytest.log"
+          # Without Pandoc or a PDF engine the suite skips and still exits 0.
+          if grep -E '[0-9]+ skipped' "$RUNNER_TEMP/pytest.log"; then
+            echo "::error::tests were skipped: a required tool is missing"
+            exit 1
+          fi
+
+      - name: Installed-package journey
+        working-directory: mrmaliang-checkout
+        shell: bash
+        run: |
+          bash scripts/install_test.sh | tee "$RUNNER_TEMP/install.log"
+          grep -q "pdf: ok" "$RUNNER_TEMP/install.log"
+
+      - name: The real Claude CLI was never reached
+        if: always()
+        run: test ! -e "$RUNNER_TEMP/REAL_CLAUDE_INVOKED"

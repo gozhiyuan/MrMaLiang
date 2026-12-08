@@ -3,19 +3,24 @@
 # `uv tool install` into a temp tool dir, and run the public journeys from outside both checkouts.
 # This does not qualify the real adapter or measure writing quality.
 set -euo pipefail
-REPO=$(cd "$(dirname "$0")/../.." && pwd)
+PROJECT=$(cd "$(dirname "$0")/.." && pwd)   # this checkout, whatever its folder is called
+MALACLAW=$(cd "$PROJECT/../MalaClaw" && pwd)
 TMP=$(mktemp -d)
 KEEP=${KEEP_INSTALL_TEST:-}
 trap '[ -n "$KEEP" ] && echo "kept $TMP" || { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"; }' EXIT
 step() { echo "== $*"; }
 fail() { echo "FAIL: $*"; exit 1; }
 
-uv build -q --wheel --out-dir "$TMP/dist" "$REPO/MalaClaw"
-uv build -q --wheel --out-dir "$TMP/dist" "$REPO/MrMaLiang"
+uv build -q --wheel --out-dir "$TMP/dist" "$MALACLAW"
+uv build -q --wheel --out-dir "$TMP/dist" "$PROJECT"
 export UV_TOOL_DIR="$TMP/tools" UV_TOOL_BIN_DIR="$TMP/bin"
 uv tool install -q --no-sources --with "$(ls "$TMP"/dist/malaclaw-*.whl)" "$(ls "$TMP"/dist/mrmaliang-*.whl)"
 M="$TMP/bin/maliang"
 PY="$UV_TOOL_DIR/mrmaliang/bin/python"
+# This install ignores uv.lock, so record what the version ranges resolved to.
+step "installed versions"
+"$PY" --version
+uv pip list --python "$PY"
 
 # A trap `claude` first on PATH: if anything reaches for the real CLI, the marker appears.
 mkdir -p "$TMP/trap"
@@ -27,10 +32,10 @@ export MALACLAW_FORBID_REAL_CLAUDE=1
 mkdir "$TMP/work" && cd "$TMP/work"
 printf '# Results\n\nModel A had latency 4 ms.\nModel B had latency 7 ms.\n' > results.md
 export MALACLAW_HOME="$TMP/home with space"
-export MALIANG_CLAUDE="$REPO/MrMaLiang/tests/fakes/fake_claude.py"
+export MALIANG_CLAUDE="$PROJECT/tests/fakes/fake_claude.py"
 export MALACLAW_ALLOW_TEST_QUALIFICATION=1
 case "$("$PY" -c 'import mrmaliang, malaclaw; print(mrmaliang.__file__, malaclaw.__file__)')" in
-  *"$REPO"*) fail "installed package resolves to the source checkout";;
+  *"$PROJECT"*|*"$MALACLAW"*) fail "installed package resolves to the source checkout";;
 esac
 "$PY" -c 'from malaclaw import qualify; from malaclaw.home import get_home; from malaclaw.adapters.claude_code import ClaudeCodeAdapter; import os; qualify.write_test_qualification(get_home().ensure(), ClaudeCodeAdapter(executable=os.environ["MALIANG_CLAUDE"]))'
 PANDOC=${PANDOC:-$(command -v pandoc || true)}
@@ -102,11 +107,14 @@ if [ -n "$PANDOC" ]; then
   set +e; "$M" package "$RID"; RC=$?; set -e
   [ "$RC" = 4 ] || fail "expected failed package (exit 4)"
   "$M" doctor --pandoc "$PANDOC" >/dev/null
-  "$M" package "$RID" | tee "$TMP/pkg.txt"
+  set +e; "$M" package "$RID" > "$TMP/pkg.txt"; RC=$?; set -e
+  cat "$TMP/pkg.txt"
   if grep -q "pdf engine: none" <("$M" doctor --pandoc "$PANDOC"); then
+    # Without an engine the package is delivered but its build is reported as failed (exit 4).
+    [ "$RC" = 4 ] && grep -q "html: ok" "$TMP/pkg.txt" || fail "expected an HTML-only package (exit 4), got $RC"
     echo "PDF engine unavailable on this machine: PDF step reported as unavailable"
   else
-    grep -q "pdf: ok" "$TMP/pkg.txt" || fail "package retry did not produce a PDF"
+    [ "$RC" = 0 ] && grep -q "pdf: ok" "$TMP/pkg.txt" || fail "package retry did not produce a PDF"
     PDF="$MALACLAW_HOME/exports/$RID/v2/package/manuscript.pdf"
     [ -s "$PDF" ] || fail "missing PDF"
     [ -n "${INSPECT_DIR:-}" ] && cp "$PDF" "$INSPECT_DIR/acceptance.pdf"

@@ -78,6 +78,8 @@ def test_tex_input_refused(settings, source_file, monkeypatch, pandoc, tmp_path)
 
 def test_pdf_build_suppresses_latex_caption_label(settings, built, monkeypatch):
     from mrmaliang import bounded
+    if not tools.pdf_engine(settings.home):
+        pytest.skip("no PDF engine (xelatex or tectonic)")
     seen = {}
     real = bounded.run
 

@@ -79,6 +79,18 @@ def _image_target(node) -> str:
     return node["c"][2][0]
 
 
+def _has_unsafe_image(node, root) -> bool:
+    found: list[str] = []
+
+    def look(n):
+        if n.get("t") == "Image" and not safe_asset_path(_image_target(n), root):
+            found.append(_image_target(n))
+        return None
+
+    _walk(node, look)
+    return bool(found)
+
+
 def safe_asset_path(target: str, root: Path | None) -> bool:
     """True only for a relative path that resolves inside <root>/assets without symlinks."""
     if not target or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) or target.startswith(("/", "\\")):
@@ -162,6 +174,10 @@ def strip_raw(md: str, pandoc: str, root: Path | None = None) -> str:
             return {"t": "Para", "c": [removed]}
         if t == "RawInline":
             return removed
+        # Pandoc >= 3 wraps a lone image in a Figure block. Without its image a Figure can only be written
+        # back to Markdown as raw HTML, so the whole block is replaced.
+        if t == "Figure" and _has_unsafe_image(c, root):
+            return {"t": "Para", "c": [{"t": "Str", "c": "(removed: image outside assets)"}]}
         if t == "Image" and not safe_asset_path(_image_target(n), root):
             return {"t": "Str", "c": "(removed: image outside assets)"}
         if t == "Link" and not SAFE_LINK.match(c[2][0] or ""):
