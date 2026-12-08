@@ -28,7 +28,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: MrMaLiang
+          # Deliberately not "MrMaLiang": nothing may depend on this checkout's folder name.
+          path: mrmaliang-checkout
           persist-credentials: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,11 +68,11 @@ jobs:
           echo "$RUNNER_TEMP/trap" >> "$GITHUB_PATH"
 
       - name: Locked install
-        working-directory: MrMaLiang
+        working-directory: mrmaliang-checkout
         run: uv sync --locked
 
       - name: Tool versions
-        working-directory: MrMaLiang
+        working-directory: mrmaliang-checkout
         run: |
           uv --version
           pandoc --version | head -1
@@ -79,7 +80,7 @@ jobs:
           uv run --locked python -c 'import sys, matplotlib, pypdf, pytest; print("python", sys.version.split()[0], "matplotlib", matplotlib.__version__, "pypdf", pypdf.__version__, "pytest", pytest.__version__)'
 
       - name: Test suite (a skip is a failure)
-        working-directory: MrMaLiang
+        working-directory: mrmaliang-checkout
         shell: bash
         run: |
           uv run --locked pytest -q -ra | tee "$RUNNER_TEMP/pytest.log"
@@ -90,7 +91,7 @@ jobs:
           fi
 
       - name: Installed-package journey
-        working-directory: MrMaLiang
+        working-directory: mrmaliang-checkout
         shell: bash
         run: |
           bash scripts/install_test.sh | tee "$RUNNER_TEMP/install.log"
