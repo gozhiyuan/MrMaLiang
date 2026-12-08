@@ -77,12 +77,14 @@ out = artifacts.artifact_path(get_home(), meta["artifact_sha"])
 it = inventory((out / "manuscript.md").read_text(), out)
 cov = json.loads((v / "review" / "coverage.json").read_text())["remaining"]
 ev = [{"source_key": "src01", "locator": "ll. 3-4"}]
+citations = {c.id: [{"source_key": c.key, "locator": c.locator}] for c in it.citations}
 rows = []
 for n, ob in enumerate(cov):
     if ob.startswith("classify:"):
         rows.append({"finding_id": f"r{n}", "obligation": ob, "classification": "non_claim"})
     else:
-        rows.append({"finding_id": f"r{n}", "obligation": ob, "verdict": "supported", "evidence": ev, "explanation": "matches"})
+        rows.append({"finding_id": f"r{n}", "obligation": ob, "verdict": "supported",
+                     "evidence": citations.get(ob, ev), "explanation": "matches"})
 print(json.dumps({"out/review/ledger.jsonl": "".join(json.dumps(r) + "\n" for r in rows), "out/review/report.md": "# R2"}))
 PYEOF
 export FAKE_CLAUDE_WRITE=$(cat "$TMP/rest.json")

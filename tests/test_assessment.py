@@ -1,12 +1,15 @@
 """T08: readiness is recomputed from current dependencies; valid asset review promotes uncheckable data."""
 import json
+from pathlib import Path
+
+import pytest
 
 from malaclaw import jobs
 from malaclaw.store import Store
-from mrmaliang import app, assessment, brief, research
+from mrmaliang import app, assessment, brief, checks, research, tools
 from mrmaliang.provenance import attest
 from conftest import GOOD_DRAFT, fake_writes
-from test_app_research import FULL, review_files
+from test_app_research import FULL, drafted, review_files
 
 MD = GOOD_DRAFT["out/manuscript.md"] + "\nCounts are in @tbl:t.\n\n{{table:t}}\n"
 
@@ -41,6 +44,7 @@ def setup(settings, source_file, monkeypatch, q, rows="part,n\nA,4\n", locator="
     return app.draft(settings, q, [source_file])
 
 
+@pytest.mark.usefixtures("frozen_pandoc")
 def test_supported_asset_review_promotes_uncheckable_data(settings, source_file, monkeypatch):
     d = setup(settings, source_file, monkeypatch, "T08a?")
     before = assessment.assess(settings, d["run_id"])
@@ -64,6 +68,7 @@ def test_host_mismatch_stays_blocking(settings, source_file, monkeypatch):
     assert now["asset_checks"]["pass"] is False and now["research_ready"] is False
 
 
+@pytest.mark.usefixtures("frozen_pandoc")
 def test_identity_attestation_refreshes_without_model_call(settings, source_file, monkeypatch):
     fake_writes(monkeypatch, {**GOOD_DRAFT, **review_files(FULL)})
     d = app.draft(settings, "T08c?", [source_file], mode="research")
@@ -74,6 +79,24 @@ def test_identity_attestation_refreshes_without_model_call(settings, source_file
     now = assessment.assess(settings, d["run_id"])
     assert now["citation_identity"]["pass"] is True and now["research_ready"] is True
     assert jobs.status(Store(settings.home), settings.home, d["run_id"])["usage"]["invocations"]["value"] == calls
+
+
+def test_missing_frozen_pandoc_blocks_readiness(settings, source_file, monkeypatch, tmp_path, pandoc):
+    frozen = tmp_path / "frozen-pandoc"
+    frozen.symlink_to(pandoc)
+    tools.doctor(settings.home, str(frozen))
+    d = drafted(settings, source_file, monkeypatch, "Missing Pandoc?")
+    fake_writes(monkeypatch, review_files(FULL))
+    before = research.research_review(settings, d["run_id"])["readiness"]
+    assert before["research_ready"] is True
+
+    frozen.unlink()
+    after = assessment.assess(settings, d["run_id"])
+    assert after["assessment_id"] != before["assessment_id"]
+    assert after["asset_checks"]["pass"] is False and not after["research_ready"]
+    assert "Pandoc" in after["asset_checks"]["reason"]
+    content = checks.load_checks(Path(after["checks_dir"]))["content"]
+    assert not content.passed() and "Pandoc" in content.failures()["markdown"]["message"]
 
 
 def test_rubric_change_makes_review_stale(settings, source_file, monkeypatch):
@@ -93,6 +116,7 @@ def test_stale_review_cannot_promote_assets(settings, source_file, monkeypatch):
     assert assessment.assess(settings, d["run_id"])["asset_checks"]["pass"] is False
 
 
+@pytest.mark.usefixtures("frozen_pandoc")
 def test_status_uses_current_assessment(settings, source_file, monkeypatch, capsys):
     from mrmaliang.cli import main
     d = setup(settings, source_file, monkeypatch, "T08f?")

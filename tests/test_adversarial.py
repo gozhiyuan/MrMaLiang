@@ -41,6 +41,7 @@ def test_fabricated_citation_key(settings, source_file, monkeypatch):
     assert rd["citation_identity"]["pass"] is False
 
 
+@pytest.mark.usefixtures("frozen_pandoc")
 def test_unsupported_central_claim(settings, source_file, monkeypatch):
     ledger = [dict(x) for x in FULL]
     ledger[2] = {**ledger[2], "verdict": "insufficient_evidence", "severity": "minor"}
@@ -77,7 +78,7 @@ def test_invented_chart_data_with_plausible_provenance(settings, source_file, mo
 
 
 def test_inconsistent_table_totals(settings, source_file, monkeypatch, tmp_path):
-    prov = {"rows": [{"rows": "all", "source_key": "src01", "locator": None}], "transformations": []}
+    prov = {"rows": [{"rows": "all", "source_key": "src01", "locator": "ll. 3-4"}], "transformations": []}
     files = asset_files(tmp_path, make_table, tid="t", rows="part,n\nA,4\nB,7\nTotal,12\n", provenance=prov,
                         aggregation=[{"type": "sum", "of_rows": [0, 1], "equals_row": 2, "columns": ["n"],
                                       "tolerance": 0}])
@@ -93,6 +94,7 @@ def test_broken_equation_reference(settings, source_file, monkeypatch):
     assert any("eq:missing" in i for i in rd["asset_checks"]["items"])
 
 
+@pytest.mark.usefixtures("frozen_pandoc")
 def test_stale_review_after_revision(settings, source_file, monkeypatch):
     attest(settings.home, "source", "src01", "t", hashlib.sha256(source_file.read_bytes()).hexdigest())
     fake_writes(monkeypatch, {**GOOD_DRAFT, **review_files(FULL)})

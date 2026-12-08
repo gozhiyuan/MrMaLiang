@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from mrmaliang import app, export, research
 from mrmaliang.provenance import attest
 from conftest import GOOD_DRAFT, fake_writes
@@ -32,6 +34,7 @@ def drafted(settings, source_file, monkeypatch, q):
     return d
 
 
+@pytest.mark.usefixtures("frozen_pandoc")
 def test_research_mode_full_coverage_ready(settings, source_file, monkeypatch):
     fake_writes(monkeypatch, GOOD_DRAFT)
     d = drafted(settings, source_file, monkeypatch, "R1?")
@@ -74,6 +77,7 @@ def test_research_review_failure_keeps_draft(settings, source_file, monkeypatch)
     assert r["readiness"]["review_coverage"]["pass"] is False
 
 
+@pytest.mark.usefixtures("frozen_pandoc")
 def test_revision_makes_review_stale(settings, source_file, monkeypatch):
     d = drafted(settings, source_file, monkeypatch, "R4?")
     fake_writes(monkeypatch, review_files(FULL))

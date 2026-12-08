@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .items import Items
+from .items import Citation, Items, parse_locator
 from .sources import Bundle
 from .validate import locator_problem
 
@@ -123,12 +123,12 @@ def parse_ledger(path: Path, attempt_id: str, context: str, obligations: set[str
         ob = str(obj.get("obligation", ""))
         if ob.startswith("classify:") and ob in obligations and obj.get("classification") in NEEDS_SUPPORT:
             allowed.add("support:" + ob[len("classify:"):])
-    cite_keys = {c.id: c.key for c in items.citations}
+    citations = {c.id: c for c in items.citations}
     seen_findings: set[str] = set()
     for n, obj in parsed:
         rid = f"{attempt_id}:{n}"
         ob = str(obj.get("obligation", ""))
-        reason = _row_problem(obj, ob, allowed, bundle, cite_keys)
+        reason = _row_problem(obj, ob, allowed, bundle, citations)
         fid = obj.get("finding_id")
         if reason is None and (not isinstance(fid, str) or not fid):
             reason = "missing finding_id"
@@ -149,7 +149,8 @@ def parse_ledger(path: Path, attempt_id: str, context: str, obligations: set[str
     return led
 
 
-def _row_problem(obj: dict, ob: str, allowed: set[str], bundle: Bundle, cite_keys: dict | None = None) -> str | None:
+def _row_problem(obj: dict, ob: str, allowed: set[str], bundle: Bundle,
+                 citations: dict[str, Citation]) -> str | None:
     if ob not in allowed:
         return f"unknown obligation {ob!r}"
     kind = ob.split(":", 1)[0]
@@ -173,16 +174,20 @@ def _row_problem(obj: dict, ob: str, allowed: set[str], bundle: Bundle, cite_key
             return "a verdict needs an explanation"
         if obj.get("verdict") in ("supported", "partly_supported") and not evidence:
             return "a supported/partly supported verdict needs evidence (source_key + locator)"
-        if kind == "cite" and obj.get("verdict") in ("supported", "partly_supported") and cite_keys is not None:
-            want = cite_keys.get(ob)
-            if want and not any(isinstance(e, dict) and e.get("source_key") == want for e in evidence):
-                return f"evidence does not address the cited source @{want}"
-    for ev in obj.get("evidence") or []:
+    for ev in evidence:
         if not isinstance(ev, dict):
             return "evidence entries must be objects"
         msg = locator_problem(bundle, str(ev.get("source_key")), ev.get("locator"))
         if msg:
             return f"evidence locator: {msg}"
+    if kind == "cite" and obj.get("verdict") in ("supported", "partly_supported"):
+        want = citations.get(ob)
+        if want is None:
+            return f"no citation occurrence for {ob}"
+        locator = parse_locator(want.locator)
+        if not any(ev.get("source_key") == want.key and parse_locator(ev.get("locator")) == locator
+                   for ev in evidence):
+            return f"evidence does not match the locator for cited source @{want.key} ({want.locator or 'missing'})"
     return None
 
 

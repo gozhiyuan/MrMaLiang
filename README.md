@@ -62,10 +62,12 @@ asset, or an explicit attestation. A host-detected `mismatch` cannot be overridd
 
 ## What readiness means
 
-`research_ready` requires: no manuscript validation problems; every citation resolves and every cited
-source identity is resolved, attested or pinned; every review obligation (every sentence classified,
-every citation and asset judged) has a valid disposition; no blocking finding in the truth table; all
-asset checks pass with audited data. `submission_ready` additionally requires a clean package build.
+`research_ready` requires valid manuscript content, and every citation must resolve to a nonempty
+page or line excerpt in the verified bundle. Sources cited in the manuscript or used to support a
+claim must be resolved, attested or pinned. Every review obligation needs a valid disposition, and
+blocking findings prevent readiness. Required checks include asset audits and the content check
+performed with the Pandoc binary frozen by `maliang doctor`.
+`submission_ready` additionally requires a clean package build.
 Scores are advisory. Human review of central claims is always required. Readiness is recomputed from current
 dependencies (attestations, resolutions, review context, rubric, tools), so `status` and `package` always agree.
 `research_ready` means "passes the implemented review policy", not publication certification.

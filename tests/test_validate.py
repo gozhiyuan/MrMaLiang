@@ -42,6 +42,37 @@ def test_manuscript_problems_unknown_key_and_page_range(tmp_path):
     assert not any("p. 2" in p for p in probs)
 
 
+def test_bare_citation_requires_locator(tmp_path):
+    b = prepare_bundle([FIXTURES / "notes.txt"], tmp_path / "b")
+    out = _out(tmp_path, "# A\n\nClaim [@src01]. Another claim from @src01.\n")
+    probs = validate.manuscript_problems(out, b)
+    assert len(probs) == 2 and all("missing locator" in p for p in probs)
+
+
+def test_repository_path_requires_lines(tmp_path):
+    root, commit = make_repo(tmp_path / "repo")
+    b = prepare_bundle([], tmp_path / "b", repo=RepoSpec(str(root), commit))
+    out = _out(tmp_path, "# A\n\nClaim [@repo, src/model.py]. Another [@repo, src/model.py:1; src/model.py].\n")
+    probs = validate.manuscript_problems(out, b)
+    assert len(probs) == 2 and all("requires a line range" in p for p in probs)
+
+
+def test_pdf_locator_requires_text_on_the_cited_page(tmp_path):
+    pdf = make_pdf(tmp_path / "doc.pdf", ["extractable text", ""])
+    b = prepare_bundle([pdf], tmp_path / "b")
+    assert b.entry("src01").extraction == "partial" and b.page_count("src01") == 2
+    out = _out(tmp_path, "# A\n\nFirst [@src01, p. 1]. Second [@src01, p. 2].\n")
+    probs = validate.manuscript_problems(out, b)
+    assert len(probs) == 1 and "p. 2" in probs[0] and "no text" in probs[0]
+    with b.text_path("src01").open("a") as stored_text:
+        stored_text.write("replacement text\n")
+    assert any("bundle file changed" in p for p in validate.manuscript_problems(out, b))
+
+    ambiguous = make_pdf(tmp_path / "ambiguous.pdf", ["extractable text", "", "<<page 2>>\nText on page 3"])
+    b = prepare_bundle([ambiguous], tmp_path / "ambiguous-bundle")
+    assert any("ambiguous page markers" in p for p in validate.manuscript_problems(out, b))
+
+
 def test_repo_locator_checked(tmp_path):
     root, commit = make_repo(tmp_path / "repo")
     b = prepare_bundle([], tmp_path / "b", repo=RepoSpec(str(root), commit))

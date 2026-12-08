@@ -190,7 +190,7 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | N
         for p in sanitize.markdown_problems(md, pandoc):
             ct.add(f"md:{len(ct.items) + 1}", False, p)
     else:
-        ct.add("markdown", None, "not_assessed: no pandoc frozen", severity="warning")
+        ct.add("markdown", False, "Content check blocked: no verified Pandoc. Run `maliang doctor`.")
     for label, tex in equation_tex(md).items():
         bad = sanitize.math_problems(tex)
         if bad:

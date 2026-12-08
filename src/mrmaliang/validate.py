@@ -10,7 +10,7 @@ from pathlib import Path
 from malaclaw.jobs import Validation
 
 from .items import inventory, parse_locator
-from .sources import Bundle
+from .sources import Bundle, pdf_pages
 
 PLACEHOLDERS = [r"\bTBD\b", r"\bTODO\b", r"\[citation needed\]", r"\bLorem ipsum\b", r"\bLorem\b"]
 # Reporting a marker is not leaving one: "are a TODO", `# TODO: ...` and "TODO" (quoted) describe source code.
@@ -80,38 +80,61 @@ def research_review_validator(out_dir: Path) -> Validation:
     return Validation(ok=not problems, problems=problems)
 
 
-def locator_problem(bundle: Bundle, key: str, loc: str | None) -> str | None:
-    """None if the key exists and the locator is in range; otherwise a message."""
+def locator_excerpt(bundle: Bundle, key: str, loc: str | None) -> str:
+    """Resolve a concrete locator to nonempty text from a verified bundle file."""
     if key not in bundle.keys():
-        return f"unknown citation key @{key}"
+        raise ValueError(f"unknown citation key @{key}")
     e = bundle.entry(key)
     if e.extraction == "failed":
-        return f"cited source {key} has no text ({'; '.join(e.problems)})"
+        raise ValueError(f"cited source {key} has no text ({'; '.join(e.problems)})")
+    if loc is not None and not isinstance(loc, str):
+        raise ValueError(f"locator for {key} must be text")
     p = parse_locator(loc)
-    if p["kind"] == "none":
-        return None
-    if p["kind"] == "page":
+    kind = p["kind"]
+    if kind == "none":
+        raise ValueError(f"missing locator for @{key}")
+    if kind == "page":
         if e.pages is None:
-            return f"page locator '{loc}' on non-paged source {key}"
+            raise ValueError(f"page locator '{loc}' on non-paged source {key}")
         if not (1 <= p["start"] <= p["end"] <= e.pages):
-            return f"locator '{loc}' out of range for {key} ({e.pages} pages)"
-        return None
-    if p["kind"] == "lines":
+            raise ValueError(f"locator '{loc}' out of range for {key} ({e.pages} pages)")
+        pages = pdf_pages(bundle.verified_text(bundle.text_path(key)), expected=e.pages)
+        excerpt = "\n".join(pages[n] for n in range(p["start"], p["end"] + 1))
+    elif kind == "lines":
         if e.lines is None:
-            return f"line locator '{loc}' on source {key} without lines"
-        if not (1 <= p["start"] <= p["end"] <= e.lines):
-            return f"locator '{loc}' out of range for {key} ({e.lines} lines)"
-        return None
-    if p["kind"] == "repo":
+            raise ValueError(f"line locator '{loc}' on source {key} without lines")
+        excerpt = _line_excerpt(bundle, bundle.text_path(key), p, loc, key)
+    elif kind == "repo":
         if e.kind != "repo":
-            return f"code locator '{loc}' on non-repository source {key}"
-        n = bundle.repo_lines(p["path"])
-        if n is None:
-            return f"repository path {p['path']} not in pinned snapshot"
-        if p["start"] is not None and not (1 <= p["start"] <= p["end"] <= n):
-            return f"locator '{loc}' out of range for {p['path']} ({n} lines)"
-        return None
-    return f"unrecognised locator '{loc}' for {key}"
+            raise ValueError(f"code locator '{loc}' on non-repository source {key}")
+        if p["start"] is None:
+            raise ValueError(f"repository locator '{loc}' requires a line range")
+        path = bundle.repo_path(p["path"])
+        if path is None:
+            raise ValueError(f"repository path {p['path']} not in pinned snapshot")
+        excerpt = _line_excerpt(bundle, path, p, loc, p["path"])
+    else:
+        raise ValueError(f"unrecognised locator '{loc}' for {key}")
+    if not excerpt.strip():
+        raise ValueError(f"locator '{loc}' has no text for {key}")
+    return excerpt
+
+
+def _line_excerpt(bundle: Bundle, path: Path, bounds: dict, loc: str, source: str) -> str:
+    lines = bundle.verified_text(path).splitlines()
+    start, end = bounds["start"], bounds["end"]
+    if not (1 <= start <= end <= len(lines)):
+        raise ValueError(f"locator '{loc}' out of range for {source} ({len(lines)} lines)")
+    return "\n".join(lines[start - 1:end])
+
+
+def locator_problem(bundle: Bundle, key: str, loc: str | None) -> str | None:
+    """None if the locator resolves to nonempty verified text; otherwise a message."""
+    try:
+        locator_excerpt(bundle, key, loc)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 def manuscript_problems(out_dir: Path, bundle: Bundle) -> list[str]:

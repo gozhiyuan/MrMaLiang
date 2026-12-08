@@ -40,7 +40,7 @@ def failing(res, name):
 
 
 def test_citations_unknown_key_and_range(tmp_path, bundle):
-    out = out_with(tmp_path, "# A\n\nOk [@src01, ll. 1-2]. Bad [@ghost]. Far [@src01, ll. 1-99]. B [@src02].\n")
+    out = out_with(tmp_path, "# A\n\nOk [@src01, ll. 1-2]. Bad [@ghost]. Far [@src01, ll. 1-99]. B [@src02, ll. 3].\n")
     res = run(out, bundle)
     f = failing(res, "citations")
     assert set(f) == {"cite:2", "cite:3"}
@@ -48,7 +48,7 @@ def test_citations_unknown_key_and_range(tmp_path, bundle):
 
 
 def test_citations_unused_is_warning(tmp_path, bundle):
-    out = out_with(tmp_path, "# A\n\nOk [@src01].\n")
+    out = out_with(tmp_path, "# A\n\nOk [@src01, ll. 3].\n")
     res = run(out, bundle)
     assert res["citations"].passed()
     assert res["citations"].items["source:src02"]["severity"] == "warning"
