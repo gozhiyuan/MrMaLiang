@@ -45,7 +45,7 @@ The CLI phase needs a structured "blocked" outcome from the core, so that exit 3
 
 Only entries with `gate: true` (`mrmaliang.validate-bundle`, `-manuscript`, `-claims`, `-assets`, `-readiness`) may be used as deliverable gates. Producers (`mrmaliang.prepare-sources`, `.render`, `.package`, `.doctor`) have `gate: false`, and their success is never a validation pass.
 
-`delivery` is **required on producer reports and absent on gate reports**. The report schema enforces this for the 1.0 operations, and the contract test enforces it for every manifest entry.
+`delivery` is **required on producer reports and absent on gate reports**. The report schema enforces this only for the operations known at that schema version (it lists them by name), so a producer or gate added in a later minor version is not covered by an older schema; the contract test enforces the rule for every manifest entry.
 
 | Producer report | Meaning |
 |---|---|
