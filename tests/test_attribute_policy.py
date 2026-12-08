@@ -17,10 +17,13 @@ import re
 # citeproc legitimately emits data-cites on citation spans; anything else is content-controlled.
 ACTIVE_ATTR = re.compile(r"<[a-zA-Z][^>]*\s(on\w+|style|data-(?!cites\b)[\w-]+)\s*=", re.I)
 ACTIVE_URL = re.compile(r"""(href|src)\s*=\s*["']?\s*javascript:""", re.I)
+# Pandoc's own relative column widths on wide tables: this exact form, numbers only.
+COLUMN_WIDTH = re.compile(r'<col style="width: \d+(\.\d+)?%" />')
 
 
 def inactive(html: str) -> bool:
     """No executable attribute on a real tag and no javascript: URL; payloads may remain as escaped text."""
+    html = COLUMN_WIDTH.sub("", html)
     return not ACTIVE_ATTR.search(html) and not ACTIVE_URL.search(html) and "<span onmouseover" not in html
 
 
@@ -43,7 +46,7 @@ def test_table_cell_payloads_inactive(settings, source_file, monkeypatch, pandoc
     md = BASE + "\nSee @tbl:t.\n\n{{table:t}}\n"
     v, html = draft(settings, source_file, monkeypatch, pandoc, {"out/manuscript.md": md, **table(payload)},
                     f"F01 cell {payload[:12]}")
-    assert inactive(html), [m.group(0) for m in ACTIVE_ATTR.finditer(html)]
+    assert inactive(html), [m.group(0) for m in ACTIVE_ATTR.finditer(COLUMN_WIDTH.sub("", html))]
     assert 'href="#tbl-t"' in html
 
 

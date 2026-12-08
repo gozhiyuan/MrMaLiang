@@ -75,12 +75,14 @@ def test_pandoc_renders_without_citeproc_warnings(pandoc, tmp_path):
     out, _ = rewrite(MD, ASSETS)
     (tmp_path / "refs.json").write_text(json.dumps([{"id": "src01", "type": "article-journal", "title": "T",
                                                      "author": [{"family": "Doe"}], "issued": {"date-parts": [[2020]]}}]))
-    for to, needle in (("html", 'href="#fig-lat"'), ("latex", "\\hyperlink{eq-mass}")):
+    # Older pandoc writes internal links as \hyperlink{id}, newer pandoc 3 as \hyperref[id].
+    for to, needles in (("html", ('href="#fig-lat"',)),
+                        ("latex", ("\\hyperlink{eq-mass}", "\\hyperref[eq-mass]"))):
         r = subprocess.run([pandoc, "-f", "markdown", "-t", to, "--citeproc", "--bibliography",
                             str(tmp_path / "refs.json")], input=out, capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         assert "citation" not in r.stderr.lower(), r.stderr
-        assert needle in r.stdout
+        assert any(n in r.stdout for n in needles), r.stdout
 
 
 # Live draft 2026-10-18: a single `#` title above `##` sections produced "Section 1.6" for the sixth section.
