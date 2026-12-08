@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from malaclaw.home import Home
-
 from .checks import CheckResult
 from .items import Items
+from .paths import StatePaths
 from .provenance import IDENTITY_OK, effective_identity
 from .review import Ledger
 from .sources import Bundle
@@ -48,7 +47,7 @@ def _sentence_of(ob: str, items: Items) -> str | None:
 
 def compute(manuscript_problems: list[str], bundle: Bundle, items: Items, checks: dict[str, CheckResult],
             obligations: list[str] | None, ledger: Ledger | None, central: set[str], package: dict | None,
-            home: Home, stale: bool = False) -> dict:
+            home: StatePaths, stale: bool = False) -> dict:
     r: dict = {}
     r["manuscript_complete"] = _field(not manuscript_problems, "validation problems" if manuscript_problems
                                       else "ok", manuscript_problems)

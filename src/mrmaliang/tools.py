@@ -11,9 +11,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from malaclaw.home import Home
-
 from . import bounded
+from .paths import StatePaths
 
 MIN_PANDOC = (2, 11)
 PROBE_TIMEOUT = 10
@@ -50,7 +49,7 @@ def _record(path: str | None) -> dict | None:
     return {"path": path, "sha256": sha_file(os.path.realpath(path)), "version": _version(path)}
 
 
-def doctor(home: Home, pandoc_path: str | None = None) -> dict:
+def doctor(home: StatePaths, pandoc_path: str | None = None) -> dict:
     pandoc = _record(pandoc_path or shutil.which("pandoc"))
     if pandoc is None:
         raise ToolError("pandoc not found; install pandoc >= 2.11 or pass --pandoc PATH")
@@ -77,7 +76,7 @@ class _ToolRecord:
     blocked: str | None = None
 
 
-def _load_record(home: Home) -> _ToolRecord:
+def _load_record(home: StatePaths) -> _ToolRecord:
     path = home.tools_path
     digest = "-"
     try:
@@ -91,7 +90,7 @@ def _load_record(home: Home) -> _ToolRecord:
     return _ToolRecord(data=data, sha256=digest)
 
 
-def load(home: Home) -> dict:
+def load(home: StatePaths) -> dict:
     return _load_record(home).data
 
 
@@ -191,7 +190,7 @@ def probe(path: str | None, sha256: str | None = None, version: str | None = Non
         return blocked(repr(exc))
 
 
-def probe_pandoc(home: Home) -> Pandoc:
+def probe_pandoc(home: StatePaths) -> Pandoc:
     """Probe the Pandoc frozen by `maliang doctor`, now. Never cache the result."""
     record = _load_record(home)
     if record.blocked:
@@ -210,7 +209,7 @@ def as_pandoc(p: "Pandoc | str | None") -> Pandoc:
     return p if isinstance(p, Pandoc) else probe(p)
 
 
-def pdf_engine(home: Home) -> tuple[str, str] | None:
+def pdf_engine(home: StatePaths) -> tuple[str, str] | None:
     rec = load(home).get("pdf_engine")
     path = _verified(rec)
     return (rec["name"], path) if path else None

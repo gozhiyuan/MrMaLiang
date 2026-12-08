@@ -104,3 +104,41 @@ jobs:
       - name: The real Claude CLI was never reached
         if: always()
         run: test ! -e "$RUNNER_TEMP/REAL_CLAUDE_INVOKED"
+
+  standalone:
+    # MrMaLiang installed WITHOUT MalaClaw: every deterministic module must import and run.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: mrmaliang-checkout
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.9.28"
+          enable-cache: false
+
+      - name: Install the base package only (no native extra, no MalaClaw checkout)
+        working-directory: mrmaliang-checkout
+        run: |
+          uv venv "$RUNNER_TEMP/standalone"
+          uv pip install --python "$RUNNER_TEMP/standalone/bin/python" .
+          uv pip list --python "$RUNNER_TEMP/standalone/bin/python"
+          if uv pip show --python "$RUNNER_TEMP/standalone/bin/python" malaclaw; then
+            echo "::error::MalaClaw was installed by the base package"
+            exit 1
+          fi
+
+      - name: Import and run every deterministic module
+        working-directory: mrmaliang-checkout
+        run: |
+          "$RUNNER_TEMP/standalone/bin/python" -I scripts/standalone_check.py
+          set +e
+          "$RUNNER_TEMP/standalone/bin/maliang" status 2> "$RUNNER_TEMP/maliang.err"
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/maliang.err"
+          test "$code" -eq 3
+          grep -q "mrmaliang\[native\]" "$RUNNER_TEMP/maliang.err"

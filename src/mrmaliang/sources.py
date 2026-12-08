@@ -13,6 +13,8 @@ import tarfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .locators import pdf_pages  # noqa: F401  (moved to locators; re-exported here)
+
 TEXT_EXT = {".md", ".markdown", ".txt"}
 MANIFEST = "manifest.json"
 
@@ -27,14 +29,6 @@ def content_manifest(root: Path) -> dict[str, str]:
     return out
 PDF_EXT = {".pdf"}
 REQUIRED_META = ("dataset", "method", "configuration", "units")
-
-
-def pdf_pages(text: str, expected: int | None = None) -> dict[int, str]:
-    parts = re.split(r"(?m)^<<page (\d+)>>\n", text)
-    numbers = [int(number) for number in parts[1::2]]
-    if expected is not None and (len(numbers) != expected or any(n != i for i, n in enumerate(numbers, 1))):
-        raise ValueError("PDF extraction has ambiguous page markers")
-    return dict(zip(numbers, parts[2::2]))
 
 
 class PreparationError(Exception):

@@ -12,7 +12,7 @@ from . import provenance, render, sanitize, tools
 from .items import inventory
 from .safe_eval import EvalRejected, evaluate
 from .sources import Bundle
-from .validate import locator_problem
+from .locators import locator_problem
 from .xref import AssetIndex, rewrite
 
 NAMES = ["citations", "crossrefs", "content", "figures", "tables", "equations", "codebase"]
