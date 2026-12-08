@@ -9,7 +9,10 @@ dependencies = ["malaclaw", "pypdf>=4", "matplotlib>=3.8"]
 maliang = "mrmaliang.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "jsonschema>=4.18",
+    "pytest>=8",
+]
 
 [tool.uv.sources]
 malaclaw = { path = "../MalaClaw", editable = true }
