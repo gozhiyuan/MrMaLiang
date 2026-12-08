@@ -89,7 +89,7 @@ def build(s: Settings, run_id: str, version: int | None = None, force: bool = Fa
     out = artifacts.artifact_path(s.home, meta["artifact_sha"])
     cdir = Path(rd["checks_dir"])
     if not cdir.exists():
-        checks_mod.run_checks(out, b, tools.pandoc(s.home), dest=cdir, attestations=provenance.attestations(s.home),
+        checks_mod.run_checks(out, b, tools.probe_pandoc(s.home), dest=cdir, attestations=provenance.attestations(s.home),
                               review_supported=set(rd.get("review_supported", [])))
     tmp = v / f".pkg-{uuid.uuid4().hex}"
     tmp.mkdir()
@@ -118,7 +118,7 @@ def _build_into(s, tmp: Path, v: Path, meta: dict, rd: dict, b, out: Path, cdir:
     for img in re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", body):
         if not (tmp / img).exists():
             problems.append(f"missing asset file {img}")
-    pandoc = tools.pandoc(s.home)
+    pandoc = tools.probe_pandoc(s.home)
     formats = {fmt: _render_format(s.home, tmp, fmt, pandoc) for fmt in ("html", "pdf")}
     for fmt, st in formats.items():
         if not st.startswith("ok"):

@@ -8,7 +8,7 @@ from mrmaliang import tools
 def test_doctor_records_identity(home, pandoc):
     rec = tools.doctor(home, pandoc_path=pandoc)
     assert rec["pandoc"]["version"] >= "2.11" and len(rec["pandoc"]["sha256"]) == 64
-    assert tools.pandoc(home) == rec["pandoc"]["path"]
+    assert tools.probe_pandoc(home).path == rec["pandoc"]["path"] and tools.probe_pandoc(home).ok
     assert json.loads(home.tools_path.read_text())["pandoc"]["path"] == rec["pandoc"]["path"]
 
 
@@ -18,7 +18,7 @@ def test_pandoc_sha_drift_detected(home, pandoc, tmp_path):
     fake.chmod(0o755)
     tools.doctor(home, pandoc_path=str(fake))
     fake.write_text("#!/bin/sh\necho 'pandoc 9.9'\n# changed\n")
-    assert tools.pandoc(home) is None
+    assert not tools.probe_pandoc(home).ok
 
 
 def test_old_pandoc_refused(home, tmp_path):
@@ -30,4 +30,4 @@ def test_old_pandoc_refused(home, tmp_path):
 
 
 def test_no_doctor_means_no_pandoc(home):
-    assert tools.pandoc(home) is None
+    assert not tools.probe_pandoc(home).ok

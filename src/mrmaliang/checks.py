@@ -5,11 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from subprocess import SubprocessError
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import bounded, provenance, render, sanitize
+from . import provenance, render, sanitize, tools
 from .items import inventory
 from .safe_eval import EvalRejected, evaluate
 from .sources import Bundle
@@ -114,8 +113,9 @@ def asset_index(out_dir: Path, render_root: Path, suffix=lambda label: "") -> As
     return idx
 
 
-def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | None = None,
+def run_checks(out_dir: Path, bundle: Bundle, pandoc: "tools.Pandoc | str | None", dest: Path | None = None,
                attestations: dict | None = None, review_supported: set[str] = frozenset()) -> dict[str, CheckResult]:
+    pandoc = tools.as_pandoc(pandoc)  # a blocked Pandoc blocks the content and equation checks
     out_dir = Path(out_dir)
     dest = Path(dest or out_dir.parent / "checks")
     render_root = dest / "render"
@@ -203,15 +203,11 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | N
 
     # content
     ct = res["content"]
-    if pandoc:
-        try:
-            for p in sanitize.markdown_problems(md, pandoc):
-                ct.add(f"md:{len(ct.items) + 1}", False, p)
-        except (OSError, SubprocessError) as exc:
-            ct.block("markdown", f"Could not launch Pandoc: {exc}. Run `maliang doctor`.")
-            pandoc = None
-    else:
-        ct.block("markdown", "No verified executable Pandoc. Run `maliang doctor`.")
+    found = sanitize.markdown_problems(md, pandoc)
+    if found is None:
+        ct.block("markdown", pandoc.blocked)
+    for p in found or []:
+        ct.add(f"md:{len(ct.items) + 1}", False, p)
     for label, tex in equation_tex(md).items():
         bad = sanitize.math_problems(tex)
         if bad:
@@ -258,15 +254,12 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: str | None, dest: Path | N
             except (EvalRejected, KeyError, ValueError, json.JSONDecodeError) as e:
                 ok = False
                 msgs.append(f"spot check rejected: {e}")
-        if pandoc and ok:
-            try:
-                r = bounded.run([pandoc, "-f", "markdown", "-t", "html", "--mathml"], cwd=out_dir, timeout=60,
-                                input=f"$${tex}$$".encode())
-            except (OSError, SubprocessError) as exc:
-                eqr.block(f"eq:{label}", f"Could not launch Pandoc: {exc}. Run `maliang doctor`.")
-                pandoc = None
+        if ok:
+            r = pandoc.run(["-f", "markdown", "-t", "html", "--mathml"], cwd=out_dir, input=f"$${tex}$$".encode())
+            if r is None:  # Pandoc is blocked: an unrendered equation is not a pass
+                eqr.block(f"eq:{label}", pandoc.blocked)
                 continue
-            if r.returncode != 0 or r.stderr.strip():
+            if r.stderr.strip():
                 ok = False
                 msgs.append("pandoc could not render: " + r.stderr.decode(errors="replace")[:200])
         msgs.append("dimensions not_assessed")

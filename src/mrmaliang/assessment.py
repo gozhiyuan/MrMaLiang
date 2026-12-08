@@ -62,17 +62,19 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
         for ob, rows in ledger.accepted.items():
             if ob.startswith("asset:") and ledger.state(ob) == "ok" and rows[0].data.get("verdict") == "supported":
                 supported.add(ob)
-    pandoc = tools.pandoc(s.home)
+    # Tool availability is never part of the cache identity: Pandoc is probed now, and a cached result is
+    # reused (or written) only while the probe and every run in this assessment succeed.
+    pandoc = tools.probe_pandoc(s.home)
     ident = hashlib.sha256(json.dumps({
         "manuscript": meta["manuscript_sha"], "artifact": meta["artifact_sha"], "bundle": b.sha(),
         "attestations": _file_sha(s.home.root / "attestations.jsonl"),
         "resolutions": _file_sha(s.home.root / "resolutions.json"),
         "ledger": _file_sha(led_path), "context": ctx_now, "policy": POLICY_VERSION,
-        "tools": _file_sha(s.home.tools_path), "pandoc": pandoc, "rubric": brief.rubric_sha(),
+        "tools": _file_sha(s.home.tools_path), "rubric": brief.rubric_sha(),
         "supported": sorted(supported),
     }, sort_keys=True).encode()).hexdigest()
     cache = v / "assessments" / f"{ident[:24]}.json"
-    if cache.exists():
+    if pandoc.ok and cache.exists():
         return json.loads(cache.read_text())
     atts = provenance.attestations(s.home)
     cdir = s.home.root / "checks" / f"{meta['artifact_sha']}-{ident[:16]}"
@@ -99,8 +101,7 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
     rd.update({"integrity": [], "assessment_id": ident, "version": meta["version"], "manuscript_sha": meta["manuscript_sha"],
                "checks_dir": str(cdir), "data_status": statuses, "review_supported": sorted(supported),
                "review_context": ctx_now, "review_stale": stale})
-    # The same executable may recover from a launch failure without changing its identity.
-    if pandoc is None or not any(check.blockers() for check in res.values()):
+    if pandoc.ok and not any(check.blockers() for check in res.values()):
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(rd, indent=1))
     return rd

@@ -9,6 +9,7 @@ from malaclaw import jobs
 from malaclaw.store import Store
 from mrmaliang import app, assessment, bounded, brief, checks, research, tools
 from mrmaliang.provenance import attest
+from mrmaliang.sources import load_bundle
 from conftest import GOOD_DRAFT, fake_writes
 from test_app_research import FULL, drafted, review_files
 
@@ -87,31 +88,68 @@ def test_identity_attestation_refreshes_without_model_call(settings, source_file
     assert jobs.status(Store(settings.home), settings.home, d["run_id"])["usage"]["invocations"]["value"] == calls
 
 
-@pytest.mark.parametrize("unavailable", ["unlink", "chmod"])
-def test_missing_frozen_pandoc_blocks_readiness(settings, source_file, monkeypatch, tmp_path, pandoc, unavailable):
-    frozen = tmp_path / "frozen-pandoc"
-    frozen.write_text(f'#!/bin/sh\nexec {quote(pandoc)} "$@"\n')
-    frozen.chmod(0o755)
-    rec = tools.doctor(settings.home, str(frozen))
-    d = drafted(settings, source_file, monkeypatch, "Missing Pandoc?")
+def _script(path: Path, body: str) -> None:
+    if path.is_symlink() or path.exists():
+        path.unlink()
+    path.write_text("#!/bin/sh\n" + body + "\n")
+    path.chmod(0o755)
+
+
+# Each breaker runs after a green, cached assessment. None of them changes tools.json, and the first three
+# leave the frozen wrapper's bytes untouched, so the cache identity stays the same and only a live probe
+# can tell that Pandoc no longer works.
+PANDOC_BREAKERS = {
+    "missing_binary": lambda wrapper, target, mp: wrapper.unlink(),
+    "not_executable": lambda wrapper, target, mp: wrapper.chmod(0o644),
+    "wrapper_target_removed": lambda wrapper, target, mp: target.unlink(),
+    "wrapper_to_non_pandoc": lambda wrapper, target, mp: _script(target, "echo 'imposter 1.0'"),
+    "probe_hangs": lambda wrapper, target, mp: (mp.setattr(tools, "PROBE_TIMEOUT", 0.5),
+                                                _script(target, "exec sleep 30")),
+}
+
+
+@pytest.mark.parametrize("breaker", sorted(PANDOC_BREAKERS))
+def test_unusable_pandoc_blocks_cached_and_fresh_assessment(settings, source_file, monkeypatch, tmp_path, pandoc,
+                                                            breaker):
+    target = tmp_path / "pandoc-target"
+    target.symlink_to(pandoc)
+    wrapper = tmp_path / "frozen-pandoc"
+    _script(wrapper, f'exec {quote(str(target))} "$@"')
+    tools.doctor(settings.home, str(wrapper))
+    d = drafted(settings, source_file, monkeypatch, f"Pandoc {breaker}?")
     fake_writes(monkeypatch, review_files(FULL))
     before = research.research_review(settings, d["run_id"])["readiness"]
     assert before["research_ready"] is True
+    cache = assessment.version_dir(settings, d["run_id"], None) / "assessments" / \
+        f"{before['assessment_id'][:24]}.json"
+    assert cache.exists()
 
-    if unavailable == "unlink":
-        frozen.unlink()
-    else:
-        frozen.chmod(0o644)
-        assert tools.sha_file(str(frozen)) == rec["pandoc"]["sha256"]
-    assert tools.pandoc(settings.home) is None
-    after = assessment.assess(settings, d["run_id"])
-    assert after["assessment_id"] != before["assessment_id"]
-    assert after["asset_checks"]["pass"] is False and not after["research_ready"]
-    assert after["asset_checks"]["status"] == "blocked"
-    assert "Pandoc" in after["asset_checks"]["reason"]
-    content = checks.load_checks(Path(after["checks_dir"]))["content"]
-    assert not content.passed() and content.exit_code() == 3
-    assert content.failures() == {} and content.blockers()["markdown"]["status"] == "blocked"
+    PANDOC_BREAKERS[breaker](wrapper, target, monkeypatch)
+    probe = tools.probe_pandoc(settings.home)
+    assert not probe.ok and str(wrapper) in probe.blocked
+
+    def assert_blocked(rd):
+        assert rd["asset_checks"]["status"] == "blocked" and not rd["research_ready"]
+        content = checks.load_checks(Path(rd["checks_dir"]))["content"]
+        assert content.exit_code() == 3 and content.failures() == {}
+        assert str(wrapper) in content.blockers()["markdown"]["message"]
+
+    cached = assessment.assess(settings, d["run_id"])  # the green cache entry exists under the same identity
+    assert cached["assessment_id"] == before["assessment_id"]
+    assert_blocked(cached)
+    assert json.loads(cache.read_text())["research_ready"] is True  # never overwritten by a blocked result
+
+    cache.unlink()
+    assert_blocked(assessment.assess(settings, d["run_id"]))  # fresh path
+    assert not cache.exists()  # a blocked probe never writes the cache
+
+    out = tmp_path / "eq" / "out"
+    out.mkdir(parents=True)
+    (out / "manuscript.md").write_text("# A\n\n$$ 1 + 1 = 2 $$ {#eq:e}\n")
+    eqs = checks.run_checks(out, load_bundle(Path(json.loads(
+        (assessment.version_dir(settings, d["run_id"], None) / "export.json").read_text())["bundle_dir"])),
+        tools.probe_pandoc(settings.home), dest=tmp_path / "eq" / "checks")["equations"]
+    assert eqs.items["eq:e"]["status"] == "blocked" and eqs.exit_code() == 3
 
 
 @pytest.mark.usefixtures("frozen_pandoc")

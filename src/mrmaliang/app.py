@@ -190,7 +190,7 @@ def finalize(s: Settings, run_id: str, export_run: str | None = None, label: str
     try:
         problems = prefix + manuscript_problems(out, b)
         cdir = s.home.root / "checks" / sha
-        res = checks.run_checks(out, b, tools.pandoc(s.home), dest=cdir,
+        res = checks.run_checks(out, b, tools.probe_pandoc(s.home), dest=cdir,
                                 attestations=provenance.attestations(s.home))
         v = export.export_version(s.home, export_run, out, b, usage, res, cdir, problems, label=label, meta=meta)
     except Exception as e:  # deliver the saved manuscript anyway, with the error visible

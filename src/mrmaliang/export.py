@@ -127,7 +127,7 @@ def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage
     for extra in ("completion.json", "changes.md"):
         if (out_dir / extra).exists():
             shutil.copy2(out_dir / extra, tmp / extra)
-    pandoc = tools.pandoc(home)
+    pandoc = tools.probe_pandoc(home)
     body, doc_problems, xprobs = render_document(home, out_dir, bundle, Path(checks_dir), tmp)
     problems = list(problems) + doc_problems
     status = "partial" if problems else "complete"
@@ -167,14 +167,17 @@ def render_document(home: Home, out_dir: Path, bundle: Bundle, checks_dir: Path,
     """
     src_md = (out_dir / "manuscript.md").read_text(errors="replace")
     idx = _copy_assets(out_dir, checks_dir, dest, bundle, home, review_supported)
-    pandoc = tools.pandoc(home)
+    pandoc = tools.probe_pandoc(home)
     problems: list[str] = []
     body, xprobs = rewrite(src_md, idx)
-    if pandoc:
-        found = markdown_problems(body, pandoc, root=dest)
-        if found:
-            problems += [f"content removed from rendering: {p}" for p in found]
-            body = strip_raw(body, pandoc, root=dest)
+    found = markdown_problems(body, pandoc, root=dest)
+    if found:
+        problems += [f"content removed from rendering: {p}" for p in found]
+        stripped = strip_raw(body, pandoc, root=dest)
+        if stripped is None:  # Pandoc failed mid-rewrite: keep the body, say the policy was not applied
+            problems.append(f"content policy not applied: {pandoc.blocked}")
+        else:
+            body = stripped
     neutral = neutralize_math(body)
     if neutral != body:
         problems.append("math with denied TeX commands rendered as verbatim code")
@@ -194,10 +197,11 @@ def _title(vdir: Path) -> str:
         return "Manuscript"
 
 
-def _render_format(home: Home, vdir: Path, fmt: str, pandoc: str | None) -> str:
-    if not pandoc:
-        return "error: pandoc not frozen (run `maliang doctor`)"
-    base = [pandoc, "manuscript.md", "--citeproc", "--bibliography", "references.json", "-s",
+def _render_format(home: Home, vdir: Path, fmt: str, pandoc: "tools.Pandoc | str | None") -> str:
+    pandoc = tools.as_pandoc(pandoc)
+    if not pandoc.ok:
+        return f"error: {pandoc.blocked}"
+    base = [pandoc.path, "manuscript.md", "--citeproc", "--bibliography", "references.json", "-s",
             "--metadata", f"pagetitle={_title(vdir)}"]
     try:
         if fmt == "html":
