@@ -39,7 +39,7 @@ The manifest has one top-level `exit_codes` table. The exit code and the report'
 
 **Anything outside `exit_codes` is `error`.** That covers an unknown exit code or status, a status that disagrees with the exit code, a missing or malformed report, a report that does not validate, a timeout (`timeout_seconds`) and a signal. No nonzero code is ever a pass. A `pass` carries no `error` finding; every other status carries at least one `error` finding saying why.
 
-The CLI phase needs a structured "blocked" outcome from the core, so that exit 3 never depends on matching message text. Today a missing Pandoc is recorded as a failed check; PR #13 adds the structured outcome.
+The core records missing or unusable Pandoc as a structured `blocked` check. The CLI can map that status directly to exit 3.
 
 ## Gates and producers
 

@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -8,8 +9,11 @@ from mrmaliang import tools
 def test_doctor_records_identity(home, pandoc):
     rec = tools.doctor(home, pandoc_path=pandoc)
     assert rec["pandoc"]["version"] >= "2.11" and len(rec["pandoc"]["sha256"]) == 64
-    assert tools.probe_pandoc(home).path == rec["pandoc"]["path"] and tools.probe_pandoc(home).ok
-    assert json.loads(home.tools_path.read_text())["pandoc"]["path"] == rec["pandoc"]["path"]
+    probed = tools.probe_pandoc(home)
+    record_bytes = home.tools_path.read_bytes()
+    assert probed.ok and probed.path == rec["pandoc"]["path"]
+    assert probed.record_sha == hashlib.sha256(record_bytes).hexdigest()
+    assert json.loads(record_bytes)["pandoc"]["path"] == rec["pandoc"]["path"]
 
 
 def test_pandoc_sha_drift_detected(home, pandoc, tmp_path):

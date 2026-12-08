@@ -72,7 +72,7 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
         "attestations": _file_sha(s.home.root / "attestations.jsonl"),
         "resolutions": _file_sha(s.home.root / "resolutions.json"),
         "ledger": _file_sha(led_path), "context": ctx_now, "policy": POLICY_VERSION,
-        "tools": _file_sha(s.home.tools_path), "rubric": brief.rubric_sha(),
+        "tools": pandoc.record_sha, "rubric": brief.rubric_sha(),
         "supported": sorted(supported),
     }, sort_keys=True).encode()).hexdigest()
     cache = v / "assessments" / f"{ident[:24]}.json"

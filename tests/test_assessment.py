@@ -1,4 +1,5 @@
 """T08: readiness is recomputed from current dependencies; valid asset review promotes uncheckable data."""
+import errno
 import json
 from pathlib import Path
 from shlex import quote
@@ -7,7 +8,7 @@ import pytest
 
 from malaclaw import jobs
 from malaclaw.store import Store
-from mrmaliang import app, assessment, bounded, brief, checks, research, tools
+from mrmaliang import app, assessment, bounded, brief, checks, package, research, tools
 from mrmaliang.provenance import attest
 from mrmaliang.sources import load_bundle
 from conftest import GOOD_DRAFT, fake_writes
@@ -95,20 +96,25 @@ def _script(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
-# Each breaker runs after a green, cached assessment. None of them changes tools.json, and the first three
-# leave the frozen wrapper's bytes untouched, so the cache identity stays the same and only a live probe
-# can tell that Pandoc no longer works.
+# Each breaker runs after a green, cached assessment.
 PANDOC_BREAKERS = {
-    "missing_binary": lambda wrapper, target, mp: wrapper.unlink(),
-    "not_executable": lambda wrapper, target, mp: wrapper.chmod(0o644),
-    "wrapper_target_removed": lambda wrapper, target, mp: target.unlink(),
-    "wrapper_to_non_pandoc": lambda wrapper, target, mp: _script(target, "echo 'imposter 1.0'"),
-    "probe_hangs": lambda wrapper, target, mp: (mp.setattr(tools, "PROBE_TIMEOUT", 0.5),
-                                                _script(target, "exec sleep 30")),
+    "missing_binary": lambda wrapper, target, record, mp: wrapper.unlink(),
+    "not_executable": lambda wrapper, target, record, mp: wrapper.chmod(0o644),
+    "wrapper_target_removed": lambda wrapper, target, record, mp: target.unlink(),
+    "wrapper_to_non_pandoc": lambda wrapper, target, record, mp: _script(target, "echo 'imposter 1.0'"),
+    "probe_hangs": lambda wrapper, target, record, mp: (mp.setattr(tools, "PROBE_TIMEOUT", 0.5),
+                                                        _script(target, "exec sleep 30")),
+}
+RECORD_BREAKERS = {
+    "unreadable_record": (lambda wrapper, target, record, mp: record.chmod(0o000), "Permission denied"),
+    "missing_record": (lambda wrapper, target, record, mp: record.unlink(), "No such file"),
+    "malformed_record": (lambda wrapper, target, record, mp: record.write_text("{"), "Expecting property name"),
+    "invalid_pandoc_record": (lambda wrapper, target, record, mp: record.write_text('{"pandoc": []}'),
+                              "Invalid Pandoc entry"),
 }
 
 
-@pytest.mark.parametrize("breaker", sorted(PANDOC_BREAKERS))
+@pytest.mark.parametrize("breaker", sorted(PANDOC_BREAKERS.keys() | RECORD_BREAKERS.keys()))
 def test_unusable_pandoc_blocks_cached_and_fresh_assessment(settings, source_file, monkeypatch, tmp_path, pandoc,
                                                             breaker):
     target = tmp_path / "pandoc-target"
@@ -117,6 +123,8 @@ def test_unusable_pandoc_blocks_cached_and_fresh_assessment(settings, source_fil
     command = f'exec {quote(str(target))} "$@"'
     _script(wrapper, command)
     tools.doctor(settings.home, str(wrapper))
+    record = settings.home.tools_path
+    record_bytes = record.read_bytes()
     d = drafted(settings, source_file, monkeypatch, f"Pandoc {breaker}?")
     fake_writes(monkeypatch, review_files(FULL))
     before = research.research_review(settings, d["run_id"])["readiness"]
@@ -124,6 +132,7 @@ def test_unusable_pandoc_blocks_cached_and_fresh_assessment(settings, source_fil
     cache = assessment.version_dir(settings, d["run_id"], None) / "assessments" / \
         f"{before['assessment_id'][:24]}.json"
     cache_bytes = cache.read_bytes()
+    cache_entries = set(cache.parent.glob("*.json"))
     ready_report = Path(before["checks_dir"]) / "content.json"
     report_bytes = ready_report.read_bytes()
 
@@ -132,20 +141,50 @@ def test_unusable_pandoc_blocks_cached_and_fresh_assessment(settings, source_fil
         assert rd["checks_dir"] != before["checks_dir"]
         content = checks.load_checks(Path(rd["checks_dir"]))["content"]
         assert content.exit_code() == 3 and content.failures() == {}
-        assert str(wrapper) in content.blockers()["markdown"]["message"]
+        message = content.blockers()["markdown"]["message"]
+        if breaker in RECORD_BREAKERS:
+            assert str(record) in message and RECORD_BREAKERS[breaker][1] in message
+        else:
+            assert str(wrapper) in message
+
+    record_reads = 0
+    real_open = Path.open
+
+    def track_record_reads(path, mode="r", *args, **kwargs):
+        nonlocal record_reads
+        if path == record and mode.startswith("r"):
+            record_reads += 1
+            # The fixture also needs to deny reads when pytest runs as root.
+            if breaker == "unreadable_record":
+                raise PermissionError(errno.EACCES, "Permission denied", record)
+        return real_open(path, mode, *args, **kwargs)
 
     with monkeypatch.context() as broken:
-        PANDOC_BREAKERS[breaker](wrapper, target, broken)
+        if breaker in RECORD_BREAKERS:
+            RECORD_BREAKERS[breaker][0](wrapper, target, record, broken)
+        else:
+            PANDOC_BREAKERS[breaker](wrapper, target, record, broken)
+        broken.setattr(Path, "open", track_record_reads)
         cached = assessment.assess(settings, d["run_id"])
-        assert cached["assessment_id"] == before["assessment_id"]
+        assert record_reads == 1
+        if breaker in PANDOC_BREAKERS:
+            assert cached["assessment_id"] == before["assessment_id"]
         assert_blocked(cached)
         assert cache.read_bytes() == cache_bytes
         assert ready_report.read_bytes() == report_bytes
+        assert set(cache.parent.glob("*.json")) == cache_entries
 
         saved = cache.rename(cache.with_suffix(".saved"))
         assert_blocked(assessment.assess(settings, d["run_id"]))
-        assert not cache.exists()
+        assert record_reads == 2
+        assert set(cache.parent.glob("*.json")) == cache_entries - {cache}
         saved.rename(cache)
+
+        if breaker in RECORD_BREAKERS:
+            result = package.build(settings, d["run_id"])
+            assert not result["ok"] and not result["reused"]
+            assert_blocked(result["readiness"])
+            assert record_reads == 3
 
         out = tmp_path / "eq" / "out"
         out.mkdir(parents=True)
@@ -155,6 +194,9 @@ def test_unusable_pandoc_blocks_cached_and_fresh_assessment(settings, source_fil
             tools.probe_pandoc(settings.home), dest=tmp_path / "eq" / "checks")["equations"]
         assert eqs.items["eq:e"]["status"] == "blocked" and eqs.exit_code() == 3
 
+    if record.exists():
+        record.chmod(0o600)
+    record.write_bytes(record_bytes)
     target.unlink(missing_ok=True)
     target.symlink_to(pandoc)
     _script(wrapper, command)

@@ -1,6 +1,6 @@
 """Paper package bound to one manuscript version and its current assessment.
 
-A package is reused only when its files verify and its identity (manuscript, assessment, tools,
+A package is reused only when its files verify and its identity (manuscript, assessment including tools,
 policy) is unchanged. Rebuilds happen in a temporary directory; a previous package is kept as
 package-prev-<n>. Formatting repairs never require a writing-model invocation.
 """
@@ -23,7 +23,7 @@ from .assessment import assess, version_dir
 from .export import UNQUALIFIED, _render_format, render_document
 from .sources import load_bundle
 
-PACKAGE_POLICY = "2"
+PACKAGE_POLICY = "3"
 
 
 def to_bibtex(refs: list[dict]) -> str:
@@ -49,10 +49,9 @@ def _sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def _identity(meta: dict, rd: dict, home) -> str:
-    tools_sha = _sha(home.tools_path) if home.tools_path.exists() else "-"
+def _identity(meta: dict, rd: dict) -> str:
     return hashlib.sha256(json.dumps({"manuscript": meta["manuscript_sha"], "assessment": rd["assessment_id"],
-                                      "tools": tools_sha, "policy": PACKAGE_POLICY}, sort_keys=True).encode()
+                                      "policy": PACKAGE_POLICY}, sort_keys=True).encode()
                           ).hexdigest()
 
 
@@ -79,7 +78,7 @@ def build(s: Settings, run_id: str, version: int | None = None, force: bool = Fa
         # Never reuse or build a package on top of inputs that fail verification.
         return {"ok": False, "problems": [f"input integrity: {p}" for p in rd["integrity"]], "formats": {},
                 "readiness": rd, "identity": rd["assessment_id"], "dir": None, "reused": False}
-    ident = _identity(meta, rd, s.home)
+    ident = _identity(meta, rd)
     if rd["asset_checks"]["status"] == "blocked":
         return {"ok": False, "problems": [rd["asset_checks"]["reason"]], "formats": {},
                 "readiness": rd, "identity": ident, "dir": None, "reused": False}

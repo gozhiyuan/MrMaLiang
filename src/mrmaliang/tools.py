@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from malaclaw.home import Home
@@ -70,11 +70,29 @@ def doctor(home: Home, pandoc_path: str | None = None) -> dict:
     return data
 
 
-def load(home: Home) -> dict:
+@dataclass(frozen=True)
+class _ToolRecord:
+    data: dict = field(default_factory=dict)
+    sha256: str = "-"
+    blocked: str | None = None
+
+
+def _load_record(home: Home) -> _ToolRecord:
+    path = home.tools_path
+    digest = "-"
     try:
-        return json.loads(home.tools_path.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
+        contents = path.read_bytes()
+        digest = hashlib.sha256(contents).hexdigest()
+        data = json.loads(contents)
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
+    except (OSError, ValueError, RecursionError) as exc:
+        return _ToolRecord(sha256=digest, blocked=f"Cannot read tool record {path}: {exc}. Run `maliang doctor`.")
+    return _ToolRecord(data=data, sha256=digest)
+
+
+def load(home: Home) -> dict:
+    return _load_record(home).data
 
 
 def _verified(rec: dict | None) -> str | None:
@@ -94,6 +112,7 @@ class Pandoc:
     path: str | None = None
     blocked: str | None = NO_PANDOC
     version: tuple[int, ...] = ()
+    record_sha: str = "-"
 
     @property
     def ok(self) -> bool:
@@ -174,8 +193,17 @@ def probe(path: str | None, sha256: str | None = None, version: str | None = Non
 
 def probe_pandoc(home: Home) -> Pandoc:
     """Probe the Pandoc frozen by `maliang doctor`, now. Never cache the result."""
-    rec = load(home).get("pandoc") or {}
-    return probe(rec.get("path"), rec.get("sha256"), rec.get("version"))
+    record = _load_record(home)
+    if record.blocked:
+        return Pandoc(blocked=record.blocked, record_sha=record.sha256)
+    rec = record.data.get("pandoc")
+    if not isinstance(rec, dict) or not all(isinstance(rec.get(k), str) and rec[k]
+                                           for k in ("path", "sha256", "version")):
+        return Pandoc(blocked=f"Invalid Pandoc entry in {home.tools_path}. Run `maliang doctor`.",
+                      record_sha=record.sha256)
+    pandoc = probe(rec["path"], rec["sha256"], rec["version"])
+    pandoc.record_sha = record.sha256
+    return pandoc
 
 
 def as_pandoc(p: "Pandoc | str | None") -> Pandoc:
