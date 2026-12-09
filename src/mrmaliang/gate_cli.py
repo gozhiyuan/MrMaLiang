@@ -110,8 +110,7 @@ def _digest_inputs(report: Report, paths: dict[str, Path], target: Path) -> Iter
     for item in report.entry["inputs"]:
         name, kind = item["name"], item["kind"]
         path = paths[name]
-        exclude = target if name == "project" else None
-        yield name, kind, input_files(path, kind, exclude)
+        yield name, kind, input_files(path, kind, exclude=target)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -131,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     required = entry["required_tools"] if entry["gate"] else sorted({
         tool for item in entries.values() for tool in item["required_tools"]})
     report.tools = dict.fromkeys(required)
-    target = None
+    target = out_dir = None
     try:
         try:
             parsed = parser.parse_args(args)
@@ -145,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
             raise
         paths = {item["name"]: getattr(parsed, item["name"]).resolve() for item in entry["inputs"]}
         target = _report_target(parsed.report, entry["inputs"], paths)
+        out_dir = getattr(parsed, "out_dir", None)
         for name, kind, files in _digest_inputs(report, paths, target):
             report.add_input(name, kind, files)
         pandoc = _probe_required(report)
@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"mrmaliang: {report.findings[-1]['message']}", file=sys.stderr)
     else:
         try:
-            report.write(target)
+            report.write(target, out_dir=out_dir)
         except Exception as exc:
             message = f"cannot write report {target}: {exc}"
             report.finding("run.report", message, Status.ERROR)

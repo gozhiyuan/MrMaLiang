@@ -1,8 +1,8 @@
 """Contract tests for the validator manifest and report schema.
 
 Offline and model-free. The contract is read as plain data from a directory,
-the way a consumer such as MalaClaw reads it, without importing mrmaliang;
-only test_accessor_finds_the_shipped_contract imports the package.
+the way a consumer such as MalaClaw reads it. CLI and digest integration tests
+also exercise the package that ships the contract.
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ GATES = {f"mrmaliang.{v}" for v in
 PRODUCERS = {f"mrmaliang.{v}" for v in ("prepare-sources", "render", "package", "doctor")}
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 EXAMPLES = {
+    "directory-digest.json": "pass",
     "pass.json": "pass",
     "fail.json": "fail",
     "blocked.json": "blocked",
@@ -224,6 +225,28 @@ def test_report_paths_are_relative_to_their_named_argument(name, contract):
     writes = any("{out_dir}" in a for a in entry["command"])
     for item in report["outputs"]:
         assert writes and item["name"] == "out_dir" and item["path"] != ".", item
+    for item in report.get("directory_digests", []):
+        assert item["path"] == ".", item
+        assert kinds.get(item["name"]) == "directory" or (writes and item["name"] == "out_dir"), item
+
+
+@pytest.mark.parametrize("inside_out_dir", [False, True], ids=["external-report", "nested-report"])
+def test_golden_directory_digest_matches_fixture(contract, tmp_path, inside_out_dir):
+    from mrmaliang.gate_report import Report
+
+    expected = _example("directory-digest.json")
+    out_dir = tmp_path / "out_dir"
+    shutil.copytree(CONTRACT / "examples" / "fixtures" / "directory-digest" / "out_dir", out_dir)
+    target = (out_dir if inside_out_dir else tmp_path) / "report.json"
+    target.write_text("{}\n", encoding="utf-8")
+
+    report = Report(contract.entries[expected["operation"]], expected["schema_version"], tools=expected["tools"])
+    report.write(target, out_dir=out_dir)
+
+    actual = _load(target)
+    contract.report_schema.validate(actual)
+    assert actual["outputs"] == expected["outputs"]
+    assert actual["directory_digests"] == expected["directory_digests"]
 
 
 def test_examples_cover_a_producer_partial():

@@ -70,11 +70,18 @@ class Report:
         else:
             self.finding(check, success)
 
-    def write(self, path: Path) -> None:
+    def write(self, path: Path, *, out_dir: Path | None = None) -> None:
+        outputs = []
+        directories = self.directory_digests.copy()
+        if out_dir is not None:
+            # A previous report at the destination is excluded just like the report being written.
+            files = directory_files(out_dir.resolve(), exclude=path.parent.resolve() / path.name)
+            outputs = digest_rows("out_dir", files)
+            directories.extend(digest_rows("out_dir", {".": directory_sha256(files)}))
         data = {"schema_version": self.schema_version, "validator": "mrmaliang", "version": version("mrmaliang"),
                 "operation": self.entry["name"], "status": self.status.name.lower(), "tools": self.tools,
-                "inputs": self.inputs, "directory_digests": self.directory_digests,
-                "findings": self.findings, "check_ids": self.check_ids, "outputs": []}
+                "inputs": self.inputs, "directory_digests": directories,
+                "findings": self.findings, "check_ids": self.check_ids, "outputs": outputs}
         if not self.entry["gate"]:
             data["delivery"] = "complete" if self.status == Status.PASS else "partial"
         path.parent.mkdir(parents=True, exist_ok=True)
