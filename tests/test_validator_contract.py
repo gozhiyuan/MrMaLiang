@@ -7,6 +7,7 @@ also exercise the package that ships the contract.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import shutil
@@ -175,6 +176,10 @@ def test_implemented_manifest_and_cli_verbs_match(contract):
     assert callable(getattr(cli, function))
     entries = {v["command"][1]: v for v in contract.entries.values() if v["implemented"]}
     assert set(entries) == set(cli.VERBS)
+    assert cli.STARTUP_TOOLS == {
+        **{verb: tuple(entry["required_tools"]) for verb, entry in entries.items() if entry["gate"]},
+        "doctor": tuple(sorted({tool for entry in entries.values() for tool in entry["required_tools"]})),
+    }
     parser = cli._parser(entries)
     for verb, entry in entries.items():
         args = parser.parse_args([part.replace("{", "/").replace("}", "") for part in entry["command"][1:]])
@@ -247,6 +252,16 @@ def test_golden_directory_digest_matches_fixture(contract, tmp_path, inside_out_
     contract.report_schema.validate(actual)
     assert actual["outputs"] == expected["outputs"]
     assert actual["directory_digests"] == expected["directory_digests"]
+
+
+def test_directory_digest_frames_the_utf8_path_bytes():
+    from mrmaliang.digests import directory_sha256
+
+    nested = bytes.fromhex("12" * 32)
+    root = bytes.fromhex("34" * 32)
+    expected = hashlib.sha256(b"\0\0\0\0\0\0\0\x05a.txt" + root
+                              + b"\0\0\0\0\0\0\0\x09\xc3\xa9/\xce\xb2.txt" + nested).hexdigest()
+    assert directory_sha256({"é/β.txt": nested.hex(), "a.txt": root.hex()}) == expected
 
 
 def test_examples_cover_a_producer_partial():

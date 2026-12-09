@@ -11,14 +11,14 @@ import json
 import shutil
 import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from malaclaw import artifacts, jobs
 from malaclaw.jobs import WorkspacePlan
 from malaclaw.store import Store
 
-from . import brief, readiness, review
+from . import brief, checks, provenance, review, tools
 from .app import Settings, _current, _spec, _stage_manuscript
-from .checks import load_checks
 from .items import inventory
 from .reviews import ReviewStore
 from .sources import Bundle
@@ -39,12 +39,12 @@ def _dir_sha(p: Path) -> str:
     return h.hexdigest()
 
 
-def _context(meta: dict, items, b: Bundle, out: Path, obligations: list[str], checks: dict) -> str:
+def _context(meta: dict, items, b: Bundle, out: Path, obligations: list[str], check_digests: dict[str, str]) -> str:
     return review.context_sha(manuscript=meta["manuscript_sha"], items=items.sha(), bundle=b.sha(),
                               assets=_dir_sha(out / "assets"), rubric=brief.rubric_sha(),
                               obligations=hashlib.sha256(json.dumps(obligations).encode()).hexdigest(),
                               skill=brief.skill_sha("research-review"),
-                              checks={k: v.inputs_sha for k, v in sorted(checks.items())})
+                              check_digest_version=checks.INPUT_DIGEST_VERSION, checks=check_digests)
 
 
 def _state_dir(s: Settings, run_id: str, version: Path) -> Path:
@@ -78,11 +78,10 @@ def research_review(s: Settings, run_id: str, budget: dict | None = None, cont: 
     store = Store(s.home)
     v, meta, b = _current(s, run_id)
     out = artifacts.artifact_path(s.home, meta["artifact_sha"])
-    checks_dir = s.home.root / "checks" / meta["artifact_sha"]
-    checks = load_checks(checks_dir)
     items = inventory((out / "manuscript.md").read_text(errors="replace"), out)
     base = review.base_obligations(items, out)
-    ctx = _context(meta, items, b, out, base, checks)
+    check_digests = checks.input_digests(out, b)
+    ctx = _context(meta, items, b, out, base, check_digests)
     sdir = _state_dir(s, run_id, v)
     prior = _load_state(sdir) if cont else None
     if cont and (prior is None or prior.context_sha != ctx):
@@ -94,11 +93,19 @@ def research_review(s: Settings, run_id: str, budget: dict | None = None, cont: 
     if prior is not None:
         remaining = review.coverage(allowed, prior)["remaining"]
         if not remaining:
-            return _finish(s, run_id, v, meta, b, items, base, prior, checks, sdir, None, ctx)
+            return _finish(s, run_id, v, meta, b, items, base, prior, sdir, None, ctx)
     rs = ReviewStore(s.home)
     rid = rs.add_review(run_id, "research", meta["manuscript_sha"], meta["version"], context_sha=ctx)
     staged = _stage_manuscript(s, v)
-    inputs_dir = _stage_inputs(s, items, allowed, out, checks_dir)
+    checks_dir = s.home.root / "checks" / meta["artifact_sha"]
+    historical = checks.load_checks(checks_dir)
+    if {name: result.inputs_sha for name, result in historical.items()} == check_digests:
+        inputs_dir = _stage_inputs(s, items, allowed, out, checks_dir)
+    else:
+        with TemporaryDirectory(prefix="review-checks-", dir=s.home.tmp) as scratch:
+            checks.run_checks(out, b, tools.probe_pandoc(s.home), dest=Path(scratch),
+                              attestations=provenance.attestations(s.home))
+            inputs_dir = _stage_inputs(s, items, allowed, out, Path(scratch))
     ws = WorkspacePlan(readonly={"sources": str(b.dir), "manuscript": str(staged), "review-input": str(inputs_dir)},
                        files={"brief.md": brief.research_review_brief(ctx, remaining),
                               "skill.md": brief.skill_text("research-review")})
@@ -134,7 +141,7 @@ def research_review(s: Settings, run_id: str, budget: dict | None = None, cont: 
             _put(art / "review" / "ledger.jsonl", sdir / f"ledger-{attempt_id}.jsonl")
     elif prior is not None:
         ledger = prior
-    result = _finish(s, run_id, v, meta, b, items, base, ledger, checks, sdir, run, ctx)
+    result = _finish(s, run_id, v, meta, b, items, base, ledger, sdir, run, ctx)
     status = result["status"]
     rs.update_review(rid, status={"available": "available", "partial": "partial"}.get(status, "failed"),
                      review_sha=sha)
@@ -142,7 +149,7 @@ def research_review(s: Settings, run_id: str, budget: dict | None = None, cont: 
     return result
 
 
-def _finish(s, run_id, v, meta, b, items, base, ledger, checks, sdir: Path, run, ctx) -> dict:
+def _finish(s, run_id, v, meta, b, items, base, ledger, sdir: Path, run, ctx) -> dict:
     completion = {}
     out = artifacts.artifact_path(s.home, meta["artifact_sha"])
     if (out / "completion.json").exists():

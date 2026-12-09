@@ -29,10 +29,27 @@ VERBS = {
     "doctor": doctor,
 }
 
+# Startup diagnostics must work even if the manifest cannot be read.
+STARTUP_TOOLS = {
+    "validate-bundle": ("pypdf",),
+    "validate-manuscript": ("pandoc",),
+    "validate-claims": ("pypdf",),
+    "validate-assets": ("matplotlib",),
+    "validate-readiness": ("pypdf", "pandoc"),
+    "doctor": ("matplotlib", "pandoc", "pypdf"),
+}
+
 
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         raise InvalidInput(message)
+
+
+class UniquePath(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            parser.error(f"{option_string} may only be specified once")
+        setattr(namespace, self.dest, values)
 
 
 def _parser(entries: dict[str, dict]) -> Parser:
@@ -42,19 +59,47 @@ def _parser(entries: dict[str, dict]) -> Parser:
         command = verbs.add_parser(verb, help=entry["description"], allow_abbrev=False)
         template = entry["command"][2:]
         for flag, placeholder in zip(template[::2], template[1::2], strict=True):
-            command.add_argument(flag, dest=placeholder[1:-1], type=Path, required=True)
+            command.add_argument(flag, dest=placeholder[1:-1], type=Path, action=UniquePath, required=True)
     return parser
 
 
-def _path_arg(argv: list[str], flag: str) -> Path | None:
-    for index, arg in enumerate(argv):
-        if arg == "--":
-            break
-        if arg.startswith(flag + "="):
-            return Path(arg.split("=", 1)[1])
-        if arg == flag and index + 1 < len(argv) and not argv[index + 1].startswith("-"):
-            return Path(argv[index + 1])
-    return None
+def _recover_report_target(args: list[str], verb: str | None) -> Path | None:
+    """Recover a single destination and treat every other value as a possible input path."""
+    seen = set()
+    supplied = {}
+    target = None
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--" or (arg.startswith("-") and not arg.startswith("--")):
+            return None
+        if not arg.startswith("--"):
+            supplied[str(index)] = Path(arg)
+            continue
+        flag, separator, value = arg.partition("=")
+        if flag in seen:
+            return None
+        seen.add(flag)
+        has_value = bool(separator)
+        if not separator and index < len(args) and not args[index].startswith("-"):
+            value = args[index]
+            index += 1
+            has_value = True
+        if has_value and not value:
+            return None
+        if flag == "--report":
+            target = Path(value) if value else None
+        elif value:
+            name = "project" if verb == "validate-readiness" and flag == "--project" else flag
+            supplied[name] = Path(value)
+    if target is None:
+        return None
+    try:
+        entries = [{"name": name, "kind": "directory"} for name in supplied]
+        return _report_target(target, entries, supplied)
+    except (InvalidInput, OSError, RuntimeError, ValueError):
+        return None
 
 
 def _pandoc() -> tools.Pandoc:
@@ -89,20 +134,21 @@ def _probe_required(report: Report) -> tools.Pandoc | None:
 
 def _report_target(target: Path, entries: list[dict], inputs: dict[str, Path]) -> Path:
     target = target.parent.resolve() / target.name
-    destination = target.resolve()
+    destinations = {target, target.resolve()}
     for entry in entries:
         name = entry["name"]
         if name not in inputs:
             continue
         root = inputs[name].resolve()
-        if name == "project" and destination.is_relative_to(root):
-            rel = destination.relative_to(root)
-            if rel.parts and rel.parts[0] not in {"bundle", "assets", "manuscript.md", "claims.jsonl",
-                                                "attestations.jsonl", "resolutions.json"} and not (
-                    rel.parent == Path("reports") and rel.stem in VERBS.keys() - {"validate-readiness", "doctor"}):
-                continue
-        if destination == root or (entry["kind"] == "directory" and destination.is_relative_to(root)):
-            raise InvalidInput(f"Report path {target} overlaps the {name} input")
+        for destination in destinations:
+            if name == "project" and destination.is_relative_to(root):
+                rel = destination.relative_to(root)
+                if rel.parts and rel.parts[0] not in {"bundle", "assets", "manuscript.md", "claims.jsonl",
+                                                    "attestations.jsonl", "resolutions.json"} and not (
+                        rel.parent == Path("reports") and rel.stem in VERBS.keys() - {"validate-readiness", "doctor"}):
+                    continue
+            if destination == root or (entry["kind"] == "directory" and destination.is_relative_to(root)):
+                raise InvalidInput(f"Report path {target} overlaps a supplied input")
     return target
 
 
@@ -115,10 +161,27 @@ def _digest_inputs(report: Report, paths: dict[str, Path], target: Path) -> Iter
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    manifest = json.loads(manifest_path().read_text(encoding="utf-8"))
-    entries = {entry["command"][1]: entry for entry in manifest["validators"] if entry["implemented"]}
-    parser = _parser(entries)
-    entry = entries.get(args[0]) if args else None
+    verb = args[0] if args else None
+    try:
+        manifest = json.loads(manifest_path().read_text(encoding="utf-8"))
+        schema_version = manifest["schema_version"]
+        entries = {entry["command"][1]: entry for entry in manifest["validators"] if entry["implemented"]}
+        parser = _parser(entries)
+        entry = entries.get(verb)
+        if entry is not None:
+            report = Report(entry, schema_version)
+            required = entry["required_tools"] if entry["gate"] else sorted({
+                tool for item in entries.values() for tool in item["required_tools"]})
+            report.tools = dict.fromkeys(required)
+    except Exception as exc:
+        message = f"CLI startup failed ({type(exc).__name__}): {exc}"
+        if verb not in STARTUP_TOOLS:
+            print(f"mrmaliang: {message}", file=sys.stderr)
+            return int(Status.ERROR)
+        report = Report({"name": f"mrmaliang.{verb}", "gate": verb != "doctor"}, "1.1",
+                        tools=dict.fromkeys(STARTUP_TOOLS[verb]))
+        report.finding("run.startup", message, Status.ERROR)
+        return _finish(report, _recover_report_target(args[1:], verb))
     if entry is None:
         try:
             parser.parse_args(args)
@@ -126,21 +189,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"mrmaliang: {exc}", file=sys.stderr)
             return int(Status.INVALID)
 
-    report = Report(entry, manifest["schema_version"])
-    required = entry["required_tools"] if entry["gate"] else sorted({
-        tool for item in entries.values() for tool in item["required_tools"]})
-    report.tools = dict.fromkeys(required)
     target = out_dir = None
     try:
         try:
             parsed = parser.parse_args(args)
         except InvalidInput:
-            # Recover a report location from an otherwise bad invocation, without replacing a supplied input.
-            candidate = _path_arg(args[1:], "--report")
-            if candidate is not None:
-                paths = {item["name"]: path for item in entry["inputs"]
-                         if (path := _path_arg(args[1:], f"--{item['name']}")) is not None}
-                target = _report_target(candidate, entry["inputs"], paths)
+            target = _recover_report_target(args[1:], verb)
             raise
         paths = {item["name"]: getattr(parsed, item["name"]).resolve() for item in entry["inputs"]}
         target = _report_target(parsed.report, entry["inputs"], paths)
@@ -160,6 +214,10 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         report.finding("run.error", f"{type(exc).__name__}: {exc}", Status.ERROR)
 
+    return _finish(report, target, out_dir)
+
+
+def _finish(report: Report, target: Path | None, out_dir: Path | None = None) -> int:
     if target is None:
         print(f"mrmaliang: {report.findings[-1]['message']}", file=sys.stderr)
     else:

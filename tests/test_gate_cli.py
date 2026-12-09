@@ -116,6 +116,56 @@ def test_bad_arguments_write_invalid_report(verb, project, tmp_path):
     _run(verb, project, tmp_path / "report.json", "invalid", extra=["--unknown"])
 
 
+@pytest.mark.parametrize("equals", [False, True])
+def test_repeated_input_declines_invalid_report_recovery(project, tmp_path, equals):
+    supplied = project / "manuscript.md"
+    original = supplied.read_bytes()
+    args = _argv("validate-manuscript", project, supplied)
+    args[args.index("--manuscript") + 1] = str(tmp_path / "first.md")
+    repeat = [f"--manuscript={supplied}"] if equals else ["--manuscript", str(supplied)]
+    assert gate_cli.main([*args, *repeat, "--unknown"]) == 2
+    assert supplied.read_bytes() == original
+
+
+def test_repeated_report_declines_invalid_report_recovery(project, tmp_path):
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+    args = _argv("validate-manuscript", project, first)
+    assert gate_cli.main([*args, f"--report={second}"]) == 2
+    assert not first.exists() and not second.exists()
+
+
+@pytest.mark.parametrize("problem", ["missing", "malformed", "parser"])
+def test_startup_failures_write_error_report(project, tmp_path, monkeypatch, problem):
+    manifest = tmp_path / "manifest.json"
+
+    def broken_parser(entries):
+        raise ValueError("injected parser failure")
+
+    if problem == "parser":
+        monkeypatch.setattr(gate_cli, "_parser", broken_parser)
+    else:
+        if problem == "malformed":
+            manifest.write_text("not json")
+        monkeypatch.setattr(gate_cli, "manifest_path", lambda: manifest)
+    report = _run("validate-manuscript", project, tmp_path / "report.json", "error")
+    assert report["check_ids"] == ["run.startup"]
+    assert report["tools"] == {"pandoc": None}
+
+
+def test_startup_failure_preserves_a_supplied_input(project, tmp_path, monkeypatch):
+    path = project / "manuscript.md"
+    original = path.read_bytes()
+    monkeypatch.setattr(gate_cli, "manifest_path", lambda: tmp_path / "missing.json")
+    assert gate_cli.main(_argv("validate-manuscript", project, path)) == 4
+    assert path.read_bytes() == original
+
+
+def test_startup_failure_can_report_inside_the_readiness_project(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(gate_cli, "manifest_path", lambda: tmp_path / "missing.json")
+    report = _run("validate-readiness", project, project / "reports" / "validate-readiness.json", "error")
+    assert report["check_ids"] == ["run.startup"]
+
+
 @pytest.mark.parametrize(("verb", "rel"), [
     ("validate-bundle", "bundle"), ("validate-manuscript", "manuscript.md"),
     ("validate-claims", "claims.jsonl"), ("validate-assets", "assets"), ("validate-readiness", "."),
@@ -228,6 +278,19 @@ def test_readiness_report_inside_project_excludes_itself(project):
     first = path.read_bytes()
     _run("validate-readiness", project, path, "pass")
     assert path.read_bytes() == first
+
+
+def test_readiness_probes_pandoc_after_a_prior_manuscript_pass(project, tmp_path, pandoc_stub, monkeypatch):
+    state = LocalPaths(tmp_path)
+    state.tools_path.write_text(json.dumps({"pandoc": {"path": str(pandoc_stub), "version": "3.14",
+                                                        "sha256": tools.sha_file(pandoc_stub)}}))
+    monkeypatch.setenv("MRMALIANG_HOME", str(state.root))
+    _run("validate-readiness", project, tmp_path / "before.json", "pass")
+    pandoc_stub.unlink()
+
+    blocked = _run("validate-readiness", project, tmp_path / "after.json", "blocked")
+    assert blocked["tools"]["pandoc"] is None
+    assert any(f["id"] == "env.pandoc" and str(pandoc_stub) in f["message"] for f in blocked["findings"])
 
 
 def test_asset_gate_draws_figures_and_checks_recorded_content(project, tmp_path):

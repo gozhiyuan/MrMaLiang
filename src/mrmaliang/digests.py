@@ -39,8 +39,7 @@ def directory_files(root: Path, exclude: Path | None = None) -> dict[str, str]:
 def directory_sha256(files: Mapping[str, str]) -> str:
     """Hash sorted UTF-8 names framed by their lengths, followed by raw file hashes."""
     digest = hashlib.sha256()
-    for name, sha in sorted(files.items()):
-        encoded = name.encode("utf-8", "surrogateescape")
+    for encoded, sha in sorted((name.encode("utf-8", "surrogateescape"), sha) for name, sha in files.items()):
         digest.update(len(encoded).to_bytes(8, "big"))
         digest.update(encoded)
         digest.update(bytes.fromhex(sha))
