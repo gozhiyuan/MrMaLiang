@@ -12,9 +12,10 @@ and uses deterministic checks to determine readiness.
 
 - Branch from `origin/main-v2` and target `main-v2` in pull requests. Keep `main`
   for the legacy development line.
-- Use Python 3.12 or newer and `uv`. The locked install expects a MalaClaw
-  checkout at `../MalaClaw`. Use the `MALACLAW_REF` in
-  [the CI workflow](.github/workflows/ci.yml) to match CI's dependency revision.
+- Use Python 3.12 or newer and `uv`. The locked install uses `../MalaClaw`.
+  In Orca worktrees, this is the shared sibling folder next to the worktrees.
+  Verify it matches [CI's `MALACLAW_REF`](.github/workflows/ci.yml) before trusting
+  local results. Report any mismatch and leave the shared folder untouched.
 - For the full test run, put Pandoc 2.11 or newer and a PDF engine
   (`tectonic` or `xelatex`) on `PATH`.
   CI uses Python 3.13, Pandoc 3.14, and Tectonic 0.17.0.
