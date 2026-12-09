@@ -1,8 +1,9 @@
-"""scripts/seam_equivalence.py only ever removes the private directory it created."""
+"""scripts/seam_equivalence.py deletes only the private directory it made; caller paths are never deleted."""
 
 import importlib.util
 import json
 import tempfile
+import threading
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "seam_equivalence.py"
@@ -34,9 +35,7 @@ def test_existing_directories_and_contents_are_preserved(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     report = tmp_path / "r.json"
 
-    # A non-empty --work directory, a directory as the report path and the old `run WORK OUT` form are
-    # refused before anything runs.
-    assert mod.main(["run", str(report), "--work", str(existing)]) == 2
+    # A directory as the report path and the old `run WORK OUT` form are refused before anything runs.
     assert mod.main(["run", str(existing)]) == 2
     assert mod.main(["run", str(existing), str(report)]) == 2
     assert _contents(existing) == before and not report.exists()
@@ -46,13 +45,41 @@ def test_existing_directories_and_contents_are_preserved(tmp_path, monkeypatch):
     assert _contents(scratch) == scratch_before
     assert json.loads(report.read_text())["cases"] and str(scratch) not in report.read_text()
 
-    # --work that does not exist is created and removed; an empty one is kept, and left empty.
-    absent, empty = tmp_path / "absent", tmp_path / "empty"
-    empty.mkdir()
-    for work, name in ((absent, "a.json"), (empty, "e.json")):
-        assert mod.main(["run", str(tmp_path / name), "--work", str(work)]) == 0
-    assert not absent.exists() and empty.is_dir() and not any(empty.iterdir())
-    # The same --work path gives the same results, input digests included.
-    assert mod.main(["run", str(tmp_path / "a2.json"), "--work", str(absent)]) == 0
-    assert mod.main(["compare", str(tmp_path / "a.json"), str(tmp_path / "a2.json")]) == 0
+    # --work: the private directory goes inside it; the caller's directory and files stay, and so does a
+    # directory --work created.
+    absent = tmp_path / "absent"
+    assert mod.main(["run", str(tmp_path / "e.json"), "--work", str(existing)]) == 0
+    assert mod.main(["run", str(tmp_path / "a.json"), "--work", str(absent)]) == 0
     assert _contents(existing) == before
+    assert absent.is_dir() and not any(absent.iterdir())
+    # Different private directories, same results, input digests included.
+    assert mod.main(["compare", str(tmp_path / "a.json"), str(tmp_path / "e.json")]) == 0
+    assert mod.main(["compare", str(tmp_path / "a.json"), str(report)]) == 0
+
+
+def test_files_written_into_the_work_directory_during_a_run_survive(tmp_path, monkeypatch):
+    mod = _script()
+    work = tmp_path / "work"
+    work.mkdir()
+    started, written = threading.Event(), threading.Event()
+    real_run = mod._run
+
+    def slow_run(private):
+        started.set()
+        assert written.wait(30)  # another writer adds a file to the caller's directory mid-run
+        return real_run(private)
+
+    def writer():
+        assert started.wait(30)
+        (work / "other-process.txt").write_text("not yours")
+        (work / "other-dir").mkdir()
+        (work / "other-dir" / "f.txt").write_text("not yours either")
+        written.set()
+
+    monkeypatch.setattr(mod, "_run", slow_run)
+    t = threading.Thread(target=writer)
+    t.start()
+    assert mod.main(["run", str(tmp_path / "r.json"), "--work", str(work)]) == 0
+    t.join(30)
+    assert _contents(work) == {"other-dir": None, "other-dir/f.txt": "not yours either",
+                               "other-process.txt": "not yours"}

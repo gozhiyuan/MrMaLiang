@@ -3,14 +3,15 @@
 Used to show that a refactor changes no validator result: run it once with the old source tree first on
 PYTHONPATH and once with the new one, then compare the two files.
 
-    PYTHONPATH=<old>/src python scripts/seam_equivalence.py run base.json --work WORK
-    PYTHONPATH=<new>/src python scripts/seam_equivalence.py run head.json --work WORK
+    PYTHONPATH=<old>/src python scripts/seam_equivalence.py run base.json [--work DIR]
+    PYTHONPATH=<new>/src python scripts/seam_equivalence.py run head.json [--work DIR]
     python scripts/seam_equivalence.py compare base.json head.json
 
-Without --work, each run uses a new private temporary directory. Paths are written as <WORK> in the report,
-but check input digests (`inputs_sha`) also hash file paths, so a byte-for-byte comparison needs both runs to
-use the same --work path. WORK must not exist or must be empty: the script never deletes anything it did not
-create, and afterwards it removes only what it created there.
+Each run works in its own new directory made by tempfile.mkdtemp, in the system temp directory or, with
+--work, inside DIR (created if absent) under a unique name. It deletes only that directory; it never deletes
+DIR or anything else in it. Work paths appear as <WORK> in the report. The sources are read in place from
+tests/fixtures, so bundle identities, and the check input digests (`inputs_sha`) built from them, do not
+depend on the work directory and two runs compare byte for byte.
 
 It uses only interfaces present before and after the MalaClaw seam cut, and makes no model or network calls.
 """
@@ -34,24 +35,6 @@ class _State:
         self.root = root
         self.tools_path = root / "tools.json"
         self.exports = root / "exports"
-
-
-def _pdf(path: Path, pages: list[str]) -> Path:
-    import matplotlib
-
-    matplotlib.use("Agg")
-    matplotlib.rcParams["pdf.fonttype"] = 42
-    matplotlib.rcParams["svg.hashsalt"] = "seam"
-    import matplotlib.pyplot as plt
-    from matplotlib.backends.backend_pdf import PdfPages
-
-    with PdfPages(path, metadata={"CreationDate": None, "ModDate": None}) as pdf:
-        for text in pages:
-            fig = plt.figure(figsize=(6, 4))
-            fig.text(0.1, 0.5, text)
-            pdf.savefig(fig)
-            plt.close(fig)
-    return path
 
 
 MANUSCRIPTS = {
@@ -92,34 +75,15 @@ def _checks(res: dict) -> dict:
     return {name: {**dataclasses.asdict(r), "status": r.status()} for name, r in sorted(res.items())}
 
 
-class WorkNotEmpty(Exception):
-    pass
-
-
 def run(work: Path | None = None) -> dict:
-    """Run every case in `work` (absent or empty) or in a new private temporary directory. Afterwards remove
-    only what this run created: the directory itself if it made it, otherwise just the entries it added."""
-    if work is None:
-        work, created = Path(tempfile.mkdtemp(prefix="seam-equivalence-")), True
-    elif work.exists():
-        if not work.is_dir() or any(work.iterdir()):
-            raise WorkNotEmpty(f"{work} exists and is not an empty directory; refusing to use it")
-        created = False
-    else:
-        work.mkdir(parents=True)
-        created = True
-    work = work.resolve()
+    """Run every case in a new private directory (inside `work` when given) and delete only that directory."""
+    if work is not None:
+        work.mkdir(parents=True, exist_ok=True)
+    private = Path(tempfile.mkdtemp(prefix="seam-equivalence-", dir=work)).resolve()
     try:
-        return _run(work)
+        return _run(private)
     finally:
-        if created:
-            shutil.rmtree(work, ignore_errors=True)
-        else:
-            for p in work.iterdir():
-                if p.is_dir() and not p.is_symlink():
-                    shutil.rmtree(p, ignore_errors=True)
-                else:
-                    p.unlink()
+        shutil.rmtree(private, ignore_errors=True)
 
 
 def _run(work: Path) -> dict:
@@ -130,12 +94,10 @@ def _run(work: Path) -> dict:
     state = _State(work / "state")
     state.root.mkdir()
     pandoc = shutil.which("pandoc")
-    srcs = work / "sources"
-    srcs.mkdir()
-    for name in ("paper.md", "notes.txt"):
-        shutil.copy(FIXTURES / name, srcs / name)
-    _pdf(srcs / "z.pdf", ["Page one says 12 ms.", "Page two says 30 ms."])
-    bundle = prepare_bundle([srcs / "paper.md", srcs / "notes.txt", srcs / "z.pdf"], work / "bundle")
+    # Read in place, so the bundle manifest (which records source paths) is the same for every run.
+    # z-pages.pdf: two pages, "Page one says 12 ms." and "Page two says 30 ms.", made with Matplotlib.
+    bundle = prepare_bundle([FIXTURES / "paper.md", FIXTURES / "notes.txt", FIXTURES / "z-pages.pdf"],
+                            work / "bundle")
     report: dict = {"pandoc": bool(pandoc), "bundle": {e.key: [e.kind, e.extraction, e.pages, e.lines, e.identity]
                                                        for e in bundle.entries}}
     # Output-contract validators on complete, incomplete and empty outputs.
@@ -206,11 +168,7 @@ def main(argv: list[str]) -> int:
         if out.is_dir():
             print(f"{out} is a directory; give the path of the JSON report to write")
             return 2
-        try:
-            result = run(Path(argv[3]) if len(argv) == 4 else None)
-        except WorkNotEmpty as exc:
-            print(exc)
-            return 2
+        result = run(Path(argv[3]) if len(argv) == 4 else None)
         out.write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
         print(f"wrote {out} using mrmaliang from {Path(mrmaliang.__file__).parent}")
         return 0
