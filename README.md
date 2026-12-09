@@ -20,6 +20,11 @@ malaclaw qualify --live                    # LIVE model calls: qualifies your Cl
 `--restricted`, `--tools`), denied writes/reads/shell, usage reporting and cancellation. Runs are
 refused until the exact executable + configuration is qualified.
 
+MalaClaw is the optional `native` extra (`mrmaliang[native]`), needed only by the `maliang` job CLI and
+the modules behind it (`app`, `research`, `reviews`, `cli`, `assessment`, `package`). A base install
+without it imports and runs every deterministic module (sources, validation, checks, review ledger,
+readiness, export); `scripts/standalone_check.py` proves it, and CI runs it in a MalaClaw-free install.
+
 ## Use
 
 ```bash

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .items import Citation, Items, parse_locator
 from .sources import Bundle
-from .validate import locator_problem
+from .locators import locator_problem
 
 CLASSIFICATIONS = {"factual_claim", "attributed_finding", "code_observation", "interpretation", "proposed_work",
                    "background_definition", "non_claim"}

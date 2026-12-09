@@ -10,10 +10,9 @@ import shutil
 import uuid
 from pathlib import Path
 
-from malaclaw.home import Home
-
 from . import provenance, tools
 from .checks import CheckResult
+from .paths import StatePaths
 from .sanitize import markdown_problems, neutralize_math, strip_raw
 from .sources import Bundle
 from .xref import AssetIndex, rewrite
@@ -22,7 +21,7 @@ UNQUALIFIED = "> Unqualified draft — not reviewed for scientific accuracy."
 PARTIAL = "> Partial — see delivery-report.md."
 
 
-def versions(home: Home, run_id: str) -> list[Path]:
+def versions(home: StatePaths, run_id: str) -> list[Path]:
     root = home.exports / run_id
     if not root.exists():
         return []
@@ -30,7 +29,7 @@ def versions(home: Home, run_id: str) -> list[Path]:
     return sorted(vs, key=lambda p: int(p.name[1:]))
 
 
-def current_version(home: Home, run_id: str) -> Path | None:
+def current_version(home: StatePaths, run_id: str) -> Path | None:
     vs = versions(home, run_id)
     return vs[-1] if vs else None
 
@@ -57,7 +56,7 @@ def _suffix(status: str) -> str:
         status, "" if provenance.is_audited(status) else " [unaudited data]")
 
 
-def _copy_assets(out_dir: Path, checks_dir: Path, dest: Path, bundle: Bundle, home: Home,
+def _copy_assets(out_dir: Path, checks_dir: Path, dest: Path, bundle: Bundle, home: StatePaths,
                  review_supported: frozenset = frozenset()) -> AssetIndex:
     """Author files go to assets-source/ as inactive evidence; only host-rendered outputs go to assets/."""
     from .assets import load_figure, load_table
@@ -115,7 +114,7 @@ def _report(status: str, problems: list[str], bundle: Bundle, usage: dict, check
     return "\n".join(lines) + "\n"
 
 
-def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage: dict,
+def export_version(home: StatePaths, run_id: str, out_dir: Path, bundle: Bundle, usage: dict,
                    checks: dict[str, CheckResult], checks_dir: Path, problems: list[str],
                    formats=("md",), label: str = "draft", meta: dict | None = None) -> Path:
     root = home.exports / run_id
@@ -157,7 +156,7 @@ def export_version(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage
     return final
 
 
-def render_document(home: Home, out_dir: Path, bundle: Bundle, checks_dir: Path, dest: Path,
+def render_document(home: StatePaths, out_dir: Path, bundle: Bundle, checks_dir: Path, dest: Path,
                     review_supported: frozenset = frozenset()) -> tuple[str, list[str], list[str]]:
     """Copy assets into `dest` and return the fully expanded, policy-checked Markdown body.
 
@@ -196,7 +195,7 @@ def _title(vdir: Path) -> str:
         return "Manuscript"
 
 
-def _render_format(home: Home, vdir: Path, fmt: str, pandoc: "tools.Pandoc | str | None") -> str:
+def _render_format(home: StatePaths, vdir: Path, fmt: str, pandoc: "tools.Pandoc | str | None") -> str:
     pandoc = tools.as_pandoc(pandoc)
     if not pandoc.ok:
         return f"error: {pandoc.blocked}"
@@ -224,7 +223,7 @@ def _render_format(home: Home, vdir: Path, fmt: str, pandoc: "tools.Pandoc | str
     return "ok" + (f" (warnings: {warn[:200]})" if warn else "")
 
 
-def find_export(home: Home, run_id: str, **match) -> Path | None:
+def find_export(home: StatePaths, run_id: str, **match) -> Path | None:
     for v in reversed(versions(home, run_id)):
         meta = json.loads((v / "export.json").read_text())
         if all(meta.get(k) == val for k, val in match.items()):
@@ -232,7 +231,7 @@ def find_export(home: Home, run_id: str, **match) -> Path | None:
     return None
 
 
-def export_minimal(home: Home, run_id: str, out_dir: Path, bundle: Bundle, usage: dict, problems: list[str],
+def export_minimal(home: StatePaths, run_id: str, out_dir: Path, bundle: Bundle, usage: dict, problems: list[str],
                    label: str = "partial-draft", meta: dict | None = None) -> Path:
     """Last-resort delivery: the saved manuscript bytes, sources and a report, with no rendering."""
     root = home.exports / run_id

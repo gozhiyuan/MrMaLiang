@@ -10,11 +10,10 @@ import time
 import urllib.request
 from pathlib import Path
 
-from malaclaw.home import Home
-
 from .items import parse_locator
+from .locators import locator_excerpt
+from .paths import StatePaths
 from .sources import Bundle, SourceEntry
-from .validate import locator_excerpt
 
 IDENTITY_OK = {"resolved", "attested", "pinned"}
 AUDITED = {"evidence_checked", "review_checked", "attested"}
@@ -53,13 +52,13 @@ def _found(value: float, numbers: list[float]) -> bool:
     return any(abs(n - value) <= 1e-9 * max(1.0, abs(value)) for n in numbers)
 
 
-def attest(home: Home, kind: str, target: str, by: str, sha: str) -> None:
+def attest(home: StatePaths, kind: str, target: str, by: str, sha: str) -> None:
     rec = {"kind": kind, "target": target, "by": by, "sha": sha, "at": time.time()}
     with open(home.root / "attestations.jsonl", "a") as f:
         f.write(json.dumps(rec) + "\n")
 
 
-def attestations(home: Home) -> dict:
+def attestations(home: StatePaths) -> dict:
     out: dict[str, dict] = {}
     p = home.root / "attestations.jsonl"
     if p.exists():
@@ -224,12 +223,12 @@ def _line_units(line: str, numeric: dict, col_units: dict) -> str:
     return status
 
 
-def _resolutions(home: Home) -> dict:
+def _resolutions(home: StatePaths) -> dict:
     p = home.root / "resolutions.json"
     return json.loads(p.read_text()) if p.exists() else {}
 
 
-def effective_identity(entry: SourceEntry, home: Home) -> str:
+def effective_identity(entry: SourceEntry, home: StatePaths) -> str:
     if entry.identity == "pinned":
         return "pinned"
     if _attested(attestations(home), "source", entry.key, entry.sha256):
@@ -246,7 +245,7 @@ def _default_fetch(url: str) -> str:
         return r.read().decode()
 
 
-def resolve_identifiers(bundle: Bundle, home: Home, fetch=_default_fetch) -> dict[str, str]:
+def resolve_identifiers(bundle: Bundle, home: StatePaths, fetch=_default_fetch) -> dict[str, str]:
     res = _resolutions(home)
     out: dict[str, str] = {}
     for e in bundle.entries:
