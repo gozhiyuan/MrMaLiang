@@ -72,7 +72,7 @@ def _label(axis: dict) -> str:
     return f"{axis.get('label', axis.get('column', ''))}" + (f" ({units})" if units and units != "-" else "")
 
 
-def _spec_problems(spec: dict, rows: list[dict]) -> list[str]:
+def figure_spec_problems(spec: dict, rows: list[dict]) -> list[str]:
     problems = []
     kind = spec.get("kind")
     if kind not in KINDS:
@@ -95,14 +95,14 @@ def _spec_problems(spec: dict, rows: list[dict]) -> list[str]:
     return problems
 
 
-def _figure_main(fig_dir: str, out_dir: str) -> None:
+def _figure_main(fig_dir: str, out_dir: str | None = None) -> None:
     """Runs in a bounded subprocess."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fd, od = Path(fig_dir), Path(out_dir)
+    fd = Path(fig_dir)
     spec = json.loads((fd / "spec.json").read_text())
     rows = apply_transforms(load_table_csv(fd / "data.csv"), spec.get("transformations", []))
     kind = spec["kind"]
@@ -139,9 +139,26 @@ def _figure_main(fig_dir: str, out_dir: str) -> None:
     if series:
         ax.legend()
     fig.tight_layout()
-    fig.savefig(od / "figure.svg")
-    fig.savefig(od / "figure.png", dpi=150)
+    if out_dir is None:
+        fig.canvas.draw()
+    else:
+        od = Path(out_dir)
+        fig.savefig(od / "figure.svg")
+        fig.savefig(od / "figure.png", dpi=150)
     plt.close(fig)
+
+
+def figure_draw_problem(fig_dir: Path) -> str | None:
+    """Exercise the quantitative figure renderer without producing files."""
+    try:
+        result = bounded.run([sys.executable, "-c", "import sys; from mrmaliang.render import _figure_main; "
+                             "_figure_main(sys.argv[1])", str(fig_dir)], cwd=fig_dir, timeout=RENDER_TIMEOUT)
+    except bounded.BoundedTimeout as exc:
+        return str(exc)
+    if result.returncode:
+        lines = result.stderr.decode(errors="replace").strip().splitlines()
+        return f"Figure could not be drawn: {lines[-1][:400] if lines else 'renderer exited unsuccessfully'}"
+    return None
 
 
 def render_figure(fig_dir: Path, out_dir: Path | None = None) -> dict:
@@ -176,7 +193,7 @@ def render_figure(fig_dir: Path, out_dir: Path | None = None) -> dict:
         rows = apply_transforms(asset.rows, spec.get("transformations", []))
     except (SpecError, KeyError, ValueError, TypeError, ZeroDivisionError) as e:
         return {"ok": False, "problems": [f"transformation failed: {e}"], "png": None, "svg": None, "render": {}}
-    problems += _spec_problems(spec, rows)
+    problems += figure_spec_problems(spec, rows)
     fatal = [p for p in problems if "not in data" in p or "unknown figure kind" in p or "errorbar needs" in p]
     if fatal:
         return {"ok": False, "problems": problems, "png": None, "svg": None, "render": {}}

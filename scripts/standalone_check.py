@@ -12,6 +12,7 @@ import importlib
 import importlib.abc
 import io
 import json
+import subprocess
 import sys
 import tempfile
 from contextlib import redirect_stderr
@@ -19,7 +20,8 @@ from pathlib import Path
 
 DETERMINISTIC = ["sources", "items", "brief", "assets", "render", "xref", "sanitize", "safe_eval", "bounded",
                  "locators", "results", "paths", "validate", "provenance", "tools", "checks", "review",
-                 "calibrate", "readiness", "export", "contract", "launcher"]
+                 "calibrate", "readiness", "export", "contract", "launcher", "digests", "gate_report", "gates",
+                 "gate_cli"]
 # Native job path: these keep their MalaClaw imports and need `mrmaliang[native]`.
 NATIVE = ["app", "research", "reviews", "cli", "assessment", "package"]
 FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
@@ -63,6 +65,47 @@ def _flow(work: Path) -> None:
     assert rd["asset_checks"]["status"] == "blocked" and rd["research_ready"] is False, rd
 
 
+def _cli_flow(binary: Path, work: Path) -> None:
+    from jsonschema import Draft202012Validator
+
+    from mrmaliang.contract import manifest_path, report_schema_path
+    from mrmaliang.paths import LocalPaths
+    from mrmaliang.provenance import attest
+    from mrmaliang.sources import prepare_bundle
+
+    project = work / "project"
+    bundle = prepare_bundle([FIXTURES / "paper.md"], project / "bundle")
+    attest(LocalPaths(project), "source", "src01", "standalone-check", bundle.entry("src01").sha256)
+    (project / "manuscript.md").write_text("# Survey\n\nSparse attention reduces cost [@src01, ll. 3].\n")
+    evidence = {"source_key": "src01", "locator": "ll. 3"}
+    rows = [{"finding_id": "classification", "obligation": "classify:s:1", "classification": "factual_claim"}]
+    rows.extend({"finding_id": obligation, "obligation": obligation, "verdict": "supported",
+                 "explanation": "Verified on the source line", "evidence": [evidence]}
+                for obligation in ("support:s:1", "cite:1"))
+    (project / "claims.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (project / "assets").mkdir()
+    paths = {"project": project, "bundle": project / "bundle", "manuscript": project / "manuscript.md",
+             "claims": project / "claims.jsonl", "assets": project / "assets"}
+    manifest = json.loads(manifest_path().read_text())
+    schema = Draft202012Validator(json.loads(report_schema_path().read_text()))
+    passed = []
+    for entry in manifest["validators"]:
+        if not entry["implemented"]:
+            continue
+        verb = entry["command"][1]
+        paths["report"] = project / "reports" / f"{verb}.json"
+        args = [str(paths[arg[1:-1]]) if arg.startswith("{") else arg for arg in entry["command"][1:]]
+        result = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, (args, result.stderr, paths["report"].read_text() if paths["report"].exists() else "")
+        report = json.loads(paths["report"].read_text())
+        schema.validate(report)
+        assert report["status"] == "pass" and report["operation"] == entry["name"], report
+        print(f"ok   mrmaliang {verb}")
+        passed.append(verb)
+    assert len(passed) == 6, passed
+    print(f"ok   {len(passed)} installed standalone CLI verbs")
+
+
 def main(argv: list[str]) -> int:
     if "--block" in argv:
         sys.meta_path.insert(0, _Block())
@@ -78,6 +121,8 @@ def main(argv: list[str]) -> int:
         print(f"ok   mrmaliang.{name}")
     with tempfile.TemporaryDirectory() as tmp:
         _flow(Path(tmp))
+        if "--cli" in argv:
+            _cli_flow(Path(argv[argv.index("--cli") + 1]).resolve(), Path(tmp))
     print("ok   offline flow: bundle, draft validator, manuscript problems, checks, attestation, readiness")
     for name in NATIVE:
         try:

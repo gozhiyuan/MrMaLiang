@@ -120,6 +120,16 @@ jobs:
           version: "0.9.28"
           enable-cache: false
 
+      - name: Install Pandoc (checksum verified)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -sSLf --retry 3 -o pandoc.tar.gz \
+            "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-linux-amd64.tar.gz"
+          printf '%s  pandoc.tar.gz\n' "$PANDOC_SHA256" | sha256sum -c
+          tar -xzf pandoc.tar.gz
+          echo "$RUNNER_TEMP/pandoc-$PANDOC_VERSION/bin" >> "$GITHUB_PATH"
+
       - name: Install the base package only (no native extra, no MalaClaw checkout)
         working-directory: mrmaliang-checkout
         run: |
@@ -131,10 +141,10 @@ jobs:
             exit 1
           fi
 
-      - name: Import and run every deterministic module
+      - name: Run deterministic modules and the six installed validator verbs
         working-directory: mrmaliang-checkout
         run: |
-          "$RUNNER_TEMP/standalone/bin/python" -I scripts/standalone_check.py
+          "$RUNNER_TEMP/standalone/bin/python" -I scripts/standalone_check.py --cli "$RUNNER_TEMP/standalone/bin/mrmaliang"
           set +e
           "$RUNNER_TEMP/standalone/bin/maliang" status 2> "$RUNNER_TEMP/maliang.err"
           code=$?

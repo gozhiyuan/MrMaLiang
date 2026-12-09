@@ -50,6 +50,16 @@
       "type": "array",
       "items": {"$ref": "#/$defs/digest"}
     },
+    "directory_digests": {
+      "description": "Aggregate digests of the declared directory roots, with path '.' for each root. Their files are still listed individually in inputs.",
+      "type": "array",
+      "items": {
+        "allOf": [
+          {"$ref": "#/$defs/digest"},
+          {"properties": {"path": {"const": "."}}}
+        ]
+      }
+    },
     "findings": {
       "type": "array",
       "items": {"$ref": "#/$defs/finding"}

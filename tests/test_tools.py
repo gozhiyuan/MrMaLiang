@@ -18,7 +18,7 @@ def test_doctor_records_identity(home, pandoc):
 
 def test_pandoc_sha_drift_detected(home, pandoc, tmp_path):
     fake = tmp_path / "pandoc"
-    fake.write_text("#!/bin/sh\necho 'pandoc 2.14.2'\n")
+    fake.write_text("#!/bin/sh\nprintf 'pandoc 2.14.2\\nhttps://pandoc.org\\n'\n")
     fake.chmod(0o755)
     tools.doctor(home, pandoc_path=str(fake))
     fake.write_text("#!/bin/sh\necho 'pandoc 9.9'\n# changed\n")
@@ -27,7 +27,7 @@ def test_pandoc_sha_drift_detected(home, pandoc, tmp_path):
 
 def test_old_pandoc_refused(home, tmp_path):
     fake = tmp_path / "pandoc"
-    fake.write_text("#!/bin/sh\necho 'pandoc 2.9.1'\n")
+    fake.write_text("#!/bin/sh\nprintf 'pandoc 2.9.1\\nhttps://pandoc.org\\n'\n")
     fake.chmod(0o755)
     with pytest.raises(tools.ToolError):
         tools.doctor(home, pandoc_path=str(fake))

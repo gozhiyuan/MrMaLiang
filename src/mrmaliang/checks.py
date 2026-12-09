@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import provenance, render, sanitize, tools
+from .digests import directory_files, directory_sha256, file_sha256
 from .items import inventory
 from .safe_eval import EvalRejected, evaluate
 from .sources import Bundle
@@ -56,15 +57,15 @@ class CheckResult:
 def _sha(*parts) -> str:
     h = hashlib.sha256()
     for p in parts:
-        if isinstance(p, Path):
-            if p.is_dir():
-                for f in sorted(x for x in p.rglob("*") if x.is_file()):
-                    h.update(str(f.relative_to(p)).encode())
-                    h.update(f.read_bytes())
-            elif p.exists():
-                h.update(p.read_bytes())
+        if not isinstance(p, Path):
+            value = str(p).encode()
+            h.update(b"V" + len(value).to_bytes(8, "big") + value)
+        elif p.is_dir():
+            h.update(b"D" + bytes.fromhex(directory_sha256(directory_files(p))))
+        elif p.exists():
+            h.update(b"F" + bytes.fromhex(file_sha256(p)))
         else:
-            h.update(str(p).encode())
+            h.update(b"M")
     return h.hexdigest()
 
 

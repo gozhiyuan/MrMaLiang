@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-from .items import inventory
+from .items import Items, inventory
 from .locators import locator_excerpt, locator_problem  # noqa: F401  (moved to locators; re-exported here)
 from .results import Validation
 from .sources import Bundle
@@ -82,7 +82,10 @@ def research_review_validator(out_dir: Path) -> Validation:
 
 def manuscript_problems(out_dir: Path, bundle: Bundle) -> list[str]:
     md = (out_dir / "manuscript.md").read_text(errors="replace")
-    it = inventory(md, out_dir)
+    return manuscript_text_problems(md, inventory(md, out_dir), bundle)
+
+
+def manuscript_text_problems(md: str, it: Items, bundle: Bundle) -> list[str]:
     problems: list[str] = list(it.diagnostics)
     for c in it.citations:
         msg = locator_problem(bundle, c.key, c.locator)

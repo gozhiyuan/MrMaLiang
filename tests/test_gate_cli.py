@@ -1,0 +1,270 @@
+"""Exercise reports using the shipped manifest, without providers or network access."""
+
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator
+
+from mrmaliang import checks, gate_cli, tools
+from mrmaliang.contract import manifest_path, report_schema_path
+from mrmaliang.paths import LocalPaths
+from mrmaliang.provenance import attest
+from mrmaliang.sources import load_bundle, prepare_bundle
+
+MANIFEST = json.loads(manifest_path().read_text())
+ENTRIES = {entry["command"][1]: entry for entry in MANIFEST["validators"] if entry["implemented"]}
+SCHEMA = Draft202012Validator(json.loads(report_schema_path().read_text()))
+GATES = [verb for verb, entry in ENTRIES.items() if entry["gate"]]
+
+
+def _argv(verb, project, target):
+    paths = {"project": project, "bundle": project / "bundle", "manuscript": project / "manuscript.md",
+             "claims": project / "claims.jsonl", "assets": project / "assets", "report": target}
+    return [str(paths[arg[1:-1]]) if arg.startswith("{") else arg for arg in ENTRIES[verb]["command"][1:]]
+
+
+def _assert_report(verb, target, code, status):
+    report = json.loads(target.read_bytes())
+    SCHEMA.validate(report)
+    assert code == next(int(k) for k, v in MANIFEST["exit_codes"].items() if v == status)
+    assert report["operation"] == f"mrmaliang.{verb}" and report["status"] == status
+    assert report["check_ids"] and report["findings"]
+    assert {finding["id"] for finding in report["findings"]} == set(report["check_ids"])
+    assert set(ENTRIES[verb]["required_tools"]) <= set(report["tools"])
+    assert report["outputs"] == []
+    assert ("delivery" in report) == (verb == "doctor")
+    if verb == "doctor":
+        assert report["delivery"] == ("complete" if status == "pass" else "partial")
+    return report
+
+
+def _run(verb, project, target, status, extra=()):
+    code = gate_cli.main([*_argv(verb, project, target), *extra])
+    return _assert_report(verb, target, code, status)
+
+
+@pytest.fixture
+def pandoc_stub(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    path = bin_dir / "pandoc"
+    path.write_text("#!/bin/sh\ncase \"$1\" in\n  --version) printf 'pandoc 3.14\\nhttps://pandoc.org\\n' ;;\n"
+                    "  *) printf '{\"blocks\":[],\"meta\":{},\"pandoc-api-version\":[1,23]}\\n' ;;\nesac\n")
+    path.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.delenv("MRMALIANG_HOME", raising=False)
+    return path
+
+
+@pytest.fixture
+def project(tmp_path, pandoc_stub):
+    root = tmp_path / "project"
+    root.mkdir()
+    source = Path(__file__).parent / "fixtures" / "paper.md"
+    bundle = prepare_bundle([source], root / "bundle")
+    attest(LocalPaths(root), "source", "src01", "fixture", bundle.entry("src01").sha256)
+    (root / "manuscript.md").write_text("# Survey\n\nSparse attention reduces cost [@src01, ll. 3].\n")
+    evidence = [{"source_key": "src01", "locator": "ll. 3"}]
+    rows = [{"finding_id": "classify", "obligation": "classify:s:1", "classification": "factual_claim"},
+            {"finding_id": "support", "obligation": "support:s:1", "verdict": "supported",
+             "explanation": "Verified claim", "evidence": evidence},
+            {"finding_id": "cite", "obligation": "cite:1", "verdict": "supported",
+             "explanation": "Verified citation", "evidence": evidence}]
+    (root / "claims.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (root / "assets").mkdir()
+    for verb in GATES[:-1]:
+        _run(verb, root, root / "reports" / f"{verb}.json", "pass")
+    return root
+
+
+@pytest.mark.parametrize("verb", ENTRIES)
+def test_each_verb_passes_and_writes_deterministic_reports(verb, project, tmp_path):
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+    for target in (first, second):
+        result = subprocess.run([sys.executable, "-m", "mrmaliang.gate_cli", *_argv(verb, project, target)],
+                                capture_output=True, text=True, timeout=45)
+        assert result.returncode == 0, result.stderr
+        report = _assert_report(verb, target, result.returncode, "pass")
+        for row in report["inputs"]:
+            root = project if row["name"] == "project" else project / {
+                "manuscript": "manuscript.md", "claims": "claims.jsonl",
+            }.get(row["name"], row["name"])
+            assert row["sha256"] == hashlib.sha256((root / row["path"]).read_bytes()).hexdigest()
+    assert first.read_bytes() == second.read_bytes()
+
+
+@pytest.mark.parametrize(("verb", "rel", "text", "check"), [
+    ("validate-bundle", "bundle/text/src01.txt", "tampered\n", "bundle.integrity"),
+    ("validate-manuscript", "manuscript.md", "# Draft\n\nTBD [@src01, ll. 9999].\n", "manuscript.structure-and-citations"),
+    ("validate-claims", "claims.jsonl", "", "claims.coverage"),
+    ("validate-assets", "manuscript.md", "# Draft\n\n{{figure:absent}}\n", "assets.validation"),
+    ("validate-readiness", "manuscript.md", "# Changed\n\nOnly the metadata changed.\n", "readiness.validate-manuscript"),
+])
+def test_gate_failures(verb, rel, text, check, project, tmp_path):
+    (project / rel).write_text(text)
+    report = _run(verb, project, tmp_path / "report.json", "fail")
+    assert any(f["id"] == check and f["severity"] == "error" for f in report["findings"])
+
+
+@pytest.mark.parametrize("verb", ENTRIES)
+def test_bad_arguments_write_invalid_report(verb, project, tmp_path):
+    _run(verb, project, tmp_path / "report.json", "invalid", extra=["--unknown"])
+
+
+@pytest.mark.parametrize(("verb", "rel"), [
+    ("validate-bundle", "bundle"), ("validate-manuscript", "manuscript.md"),
+    ("validate-claims", "claims.jsonl"), ("validate-assets", "assets"), ("validate-readiness", "."),
+])
+def test_missing_input_is_invalid(verb, rel, project, tmp_path):
+    path = project / rel
+    path.rename(path.with_name(path.name + "-moved"))
+    _run(verb, project, tmp_path / "report.json", "invalid")
+
+
+@pytest.mark.parametrize("verb", ENTRIES)
+def test_missing_required_tool_blocks(verb, project, tmp_path, monkeypatch):
+    tool = "pandoc" if verb == "doctor" else ENTRIES[verb]["required_tools"][0]
+    if tool == "pandoc":
+        monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
+    else:
+        import_module = gate_cli.importlib.import_module
+
+        def missing(name):
+            if name == tool:
+                raise ModuleNotFoundError(name)
+            return import_module(name)
+
+        monkeypatch.setattr(gate_cli.importlib, "import_module", missing)
+    report = _run(verb, project, tmp_path / "report.json", "blocked")
+    assert report["tools"][tool] is None
+    assert any(f["id"] == f"env.{tool}" and tool.lower() in f["message"].lower() for f in report["findings"])
+
+
+@pytest.mark.parametrize("verb", ENTRIES)
+def test_unexpected_error_writes_error_report(verb, project, tmp_path, monkeypatch):
+    def crash(*args):
+        raise RuntimeError("injected failure")
+
+    monkeypatch.setitem(gate_cli.VERBS, verb, crash)
+    report = _run(verb, project, tmp_path / "report.json", "error")
+    assert report["findings"][-1]["message"] == "RuntimeError: injected failure"
+
+
+@pytest.mark.parametrize("problem", ["missing", "nonexecutable", "wrapper-target", "timeout", "unreadable", "malformed"])
+def test_pandoc_reprobes_and_reports_unusable_path(problem, project, tmp_path, pandoc_stub, monkeypatch):
+    state = tmp_path / "state"
+    state.mkdir()
+    tool_record = state / "tools.json"
+    monkeypatch.setenv("MRMALIANG_HOME", str(state))
+    if problem == "wrapper-target":
+        wrapper = pandoc_stub.with_name("wrapper")
+        wrapper.write_text(f'#!/bin/sh\nexec "{pandoc_stub}" "$@"\n')
+        wrapper.chmod(0o755)
+        invoked = wrapper
+    elif problem == "timeout":
+        pandoc_stub.write_text(pandoc_stub.read_text().replace("case", 'if [ ! -e "$0.ready" ]; then /bin/sleep 2; fi\ncase', 1))
+        flag = Path(str(pandoc_stub) + ".ready")
+        flag.touch()
+        invoked = pandoc_stub
+    else:
+        invoked = pandoc_stub
+    tool_record.write_text(json.dumps({"pandoc": {"path": str(invoked), "version": "3.14",
+                                                   "sha256": tools.sha_file(invoked)}}))
+    target = tmp_path / "report.json"
+    _run("validate-manuscript", project, target, "pass")
+    culprit = invoked
+    if problem in {"missing", "wrapper-target"}:
+        pandoc_stub.unlink()
+    elif problem == "nonexecutable":
+        pandoc_stub.chmod(0o644)
+    elif problem == "timeout":
+        flag.unlink()
+        monkeypatch.setattr(tools, "PROBE_TIMEOUT", 0.1)
+    else:
+        culprit = tool_record
+        if problem == "unreadable":
+            tool_record.unlink()
+            tool_record.mkdir()
+        else:
+            tool_record.write_text("{{")
+    report = _run("validate-manuscript", project, target, "blocked")
+    assert str(culprit) in report["findings"][-1]["message"]
+
+
+def test_digest_rows_and_checks_survive_a_move(project, tmp_path):
+    first_root, other_root = tmp_path / "one" / "same", tmp_path / "two" / "same"
+    shutil.copytree(project, first_root)
+    shutil.copytree(project, other_root)
+    results = []
+    for n, root in enumerate((first_root, other_root)):
+        target = tmp_path / f"{n}.json"
+        report = _run("validate-bundle", root, target, "pass")
+        assert report["directory_digests"][0]["path"] == "."
+        legacy = checks.run_checks(root, load_bundle(root / "bundle"), None, dest=tmp_path / f"checks-{n}")
+        results.append((target.read_bytes(), {name: result.inputs_sha for name, result in legacy.items()}))
+    assert results[0] == results[1]
+
+
+def test_failure_to_write_report_exits_error(project, tmp_path, capsys):
+    assert gate_cli.main(_argv("doctor", project, tmp_path)) == 4
+    assert "cannot write report" in capsys.readouterr().err
+
+
+def test_invalid_overlapping_report_does_not_replace_input(project):
+    path = project / "manuscript.md"
+    original = path.read_bytes()
+    assert gate_cli.main(_argv("validate-manuscript", project, path)) == 2
+    assert path.read_bytes() == original
+
+
+def test_readiness_report_inside_project_excludes_itself(project):
+    path = project / "reports" / "validate-readiness.json"
+    _run("validate-readiness", project, path, "pass")
+    first = path.read_bytes()
+    _run("validate-readiness", project, path, "pass")
+    assert path.read_bytes() == first
+
+
+def test_asset_gate_draws_figures_and_checks_recorded_content(project, tmp_path):
+    path = project / "assets" / "figures" / "data"
+    path.mkdir(parents=True)
+    (project / "manuscript.md").write_text("# Results\n\nSee @fig:data.\n\n{{figure:data}}\n")
+    (path / "spec.json").write_text(json.dumps({"kind": "line", "caption": "Measurements", "x": {
+        "column": "x", "label": "x", "units": "s"}, "y": {"column": "y", "label": "y", "units": "m"}}))
+    (path / "data.csv").write_text("x,y\n1,2\n2,4\n")
+    target = tmp_path / "assets.json"
+    _run("validate-assets", project, target, "pass")
+    assert not (path / "figure.png").exists()
+
+    (path / "render.json").write_text(json.dumps({
+        "data_sha": "0" * 64, "spec_sha": tools.sha_file(path / "spec.json"), "output_sha": "1" * 64,
+    }))
+    report = _run("validate-assets", project, target, "fail")
+    assert any("Recorded data_sha does not match" in f["message"] for f in report["findings"])
+    (path / "spec.json").write_text("[]")
+    _run("validate-assets", project, target, "invalid")
+
+
+def test_pandoc_cannot_satisfy_the_gate_with_non_ast_json(project, pandoc_stub, tmp_path):
+    script = pandoc_stub.read_text().replace('"blocks":[],', '')
+    pandoc_stub.write_text(script)
+    report = _run("validate-manuscript", project, tmp_path / "report.json", "blocked")
+    assert str(pandoc_stub) in report["findings"][-1]["message"]
+
+
+def test_gate_refuses_a_pass_when_inputs_change_during_a_check(project, tmp_path, monkeypatch):
+    original = gate_cli.VERBS["validate-manuscript"]
+
+    def mutate(report, paths, pandoc):
+        original(report, paths, pandoc)
+        with paths["manuscript"].open("a") as stream:
+            stream.write("\nChanged after checking.\n")
+
+    monkeypatch.setitem(gate_cli.VERBS, "validate-manuscript", mutate)
+    report = _run("validate-manuscript", project, tmp_path / "report.json", "invalid")
+    assert report["findings"][-1]["message"] == "The manuscript input changed during validation"

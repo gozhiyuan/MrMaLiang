@@ -136,7 +136,7 @@ def test_manifest_lists_planned_gates_and_producers(contract):
     assert len(contract.entries) == len(contract.manifest["validators"]), "duplicate names"
     assert set(contract.entries) == GATES | PRODUCERS
     assert {n for n, v in contract.entries.items() if v["gate"]} == GATES
-    assert all(v["implemented"] is False for v in contract.entries.values())
+    assert {n for n, v in contract.entries.items() if v["implemented"]} == GATES | {"mrmaliang.doctor"}
     assert all(v["network"] is False for v in contract.entries.values())
 
 
@@ -165,10 +165,22 @@ def test_implemented_entries_name_an_installed_script(contract):
             assert v["command"][0] in scripts, f"{name}: {v['command'][0]} is not a [project.scripts] entry"
 
 
-def test_implemented_check_catches_a_missing_script(contract):
+def test_implemented_manifest_and_cli_verbs_match(contract):
+    from importlib import import_module
+
     scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
-    # The planned executable does not exist yet; flipping an entry would fail the check above.
-    assert "mrmaliang" not in scripts
+    module, function = scripts["mrmaliang"].split(":")
+    cli = import_module(module)
+    assert callable(getattr(cli, function))
+    entries = {v["command"][1]: v for v in contract.entries.values() if v["implemented"]}
+    assert set(entries) == set(cli.VERBS)
+    parser = cli._parser(entries)
+    for verb, entry in entries.items():
+        args = parser.parse_args([part.replace("{", "/").replace("}", "") for part in entry["command"][1:]])
+        assert args.verb == verb and args.report == Path("/report")
+        for item in entry["inputs"]:
+            assert getattr(args, item["name"]) == Path("/", item["name"])
+        assert callable(cli.VERBS[verb])
 
 
 def test_manifest_schema_rejects_a_bad_exit_code_table(contract):

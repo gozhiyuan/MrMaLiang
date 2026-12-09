@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import bounded
+from .digests import file_sha256 as sha_file
 from .paths import StatePaths
 
 MIN_PANDOC = (2, 11)
@@ -22,14 +23,6 @@ TEX_ENV = {"openin_any": "p", "openout_any": "p", "shell_escape": "f"}
 
 class ToolError(Exception):
     pass
-
-
-def sha_file(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _version(path: str) -> str:
@@ -50,12 +43,17 @@ def _record(path: str | None) -> dict | None:
 
 
 def doctor(home: StatePaths, pandoc_path: str | None = None) -> dict:
-    pandoc = _record(pandoc_path or shutil.which("pandoc"))
-    if pandoc is None:
+    path = os.path.abspath(pandoc_path) if pandoc_path else find_pandoc()
+    if path is None:
         raise ToolError("pandoc not found; install pandoc >= 2.11 or pass --pandoc PATH")
-    ver = tuple(int(x) for x in pandoc["version"].split(".")[:2]) if pandoc["version"] else (0, 0)
-    if ver < MIN_PANDOC:
-        raise ToolError(f"pandoc {pandoc['version']} at {pandoc['path']} is older than 2.11")
+    try:
+        sha = sha_file(path)
+    except OSError as exc:
+        raise ToolError(f"Cannot read Pandoc at {path}: {exc}") from exc
+    verified = probe(path, sha256=sha)
+    if not verified.ok:
+        raise ToolError(verified.blocked)
+    pandoc = {"path": path, "sha256": sha, "version": ".".join(map(str, verified.version))}
     engine = None
     for name in ("xelatex", "tectonic"):
         rec = _record(shutil.which(name))
@@ -185,9 +183,20 @@ def probe(path: str | None, sha256: str | None = None, version: str | None = Non
             return blocked("`--version` does not identify Pandoc")
         if version and m.group(1) != version:
             return blocked(f"it reports version {m.group(1)}, not the frozen {version}")
-        return Pandoc(path=path, blocked=None, version=tuple(map(int, m.group(1).split("."))))
+        parsed = tuple(map(int, m.group(1).split(".")))
+        if parsed < MIN_PANDOC:
+            return blocked(f"version {m.group(1)} is older than 2.11")
+        return Pandoc(path=path, blocked=None, version=parsed)
     except Exception as exc:
         return blocked(repr(exc))
+
+
+def find_pandoc() -> str | None:
+    path = shutil.which("pandoc")
+    if path is None:
+        # Keep the path of an unusable executable so the probe can explain the failure.
+        path = next((str(p) for root in os.get_exec_path() if os.path.lexists(p := Path(root) / "pandoc")), None)
+    return os.path.abspath(path) if path else None
 
 
 def probe_pandoc(home: StatePaths) -> Pandoc:
