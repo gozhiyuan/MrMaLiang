@@ -71,9 +71,15 @@ def render(cli: str, root: Path, name: str, cache: Path, redirect: str | None = 
 def main(argv: list[str]) -> int:
     cli = argv[0]
     warm = tools.tectonic_cache_dir(dict(os.environ))
-    if not shutil.which("tectonic") or not shutil.which("pandoc") or not (warm / "bundles").is_dir():
-        print(f"offline: skipped (needs pandoc, tectonic and a warm cache at {warm})")
+    missing = [name for name in ("pandoc", "tectonic") if not shutil.which(name)]
+    if not missing and not any(warm.rglob("*")):
+        missing.append(f"a warm cache at {warm}")
+    if missing:
+        caches = sorted(str(p) for p in Path.home().glob(".cache/*")) + sorted(
+            str(p) for p in Path.home().glob("Library/Caches/*ectonic*"))
+        print(f"offline: skipped (missing {', '.join(missing)}; home caches: {caches})")
         return 0
+    print(f"offline: warm Tectonic cache {warm}: {sorted(str(p.relative_to(warm)) for p in warm.iterdir())}")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         empty = root / "empty-cache"
