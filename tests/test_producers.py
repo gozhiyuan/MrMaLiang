@@ -817,3 +817,13 @@ def test_relative_tectonic_cache_dir_is_made_absolute(tmp_path, bin_dir, monkeyp
     (bin_dir / "pandoc").write_text(LOGGING_PANDOC)
     _render(_manuscript(tmp_path / "paper", figure=False))
     assert f"TECTONIC_CACHE_DIR={tmp_path / 'tectonic-cache'}" in (bin_dir / "pandoc.log").read_text().splitlines()
+
+
+@pytest.mark.parametrize("name", ["tectonic", "Tectonic"])
+def test_default_tectonic_cache_dir_finds_either_spelling(tmp_path, monkeypatch, name):
+    """CI's Tectonic 0.17 keeps its cache in ~/.cache/tectonic (lowercase); older releases used Tectonic."""
+    monkeypatch.setattr(tools.sys, "platform", "linux")
+    (tmp_path / "xdg" / name).mkdir(parents=True)
+    environ = {"HOME": str(tmp_path / "home"), "XDG_CACHE_HOME": str(tmp_path / "xdg")}
+    assert tools.tectonic_cache_dir(environ) == tmp_path / "xdg" / name
+    assert tools.tectonic_cache_dir({"HOME": str(tmp_path / "none")}) == tmp_path / "none" / ".cache" / "tectonic"

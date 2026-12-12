@@ -256,8 +256,11 @@ def tectonic_cache_dir(environ: dict) -> Path:
         return Path(environ["TECTONIC_CACHE_DIR"]).absolute()
     home = Path(environ.get("HOME") or Path.home())
     if sys.platform == "darwin":
-        return (home / "Library" / "Caches" / "Tectonic").absolute()
-    return (Path(environ.get("XDG_CACHE_HOME") or home / ".cache") / "Tectonic").absolute()
+        base, names = home / "Library" / "Caches", ("Tectonic", "tectonic")
+    else:
+        # Tectonic 0.17 on Linux uses a lowercase directory; older releases used "Tectonic".
+        base, names = Path(environ.get("XDG_CACHE_HOME") or home / ".cache"), ("tectonic", "Tectonic")
+    return next((base / n for n in names if (base / n).is_dir()), base / names[0]).absolute()
 
 
 def probe_pdf_engine(home: StatePaths | None, timeout: float | None = None, *, offline: bool = False,
