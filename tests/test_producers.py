@@ -1,11 +1,14 @@
 """The standalone producer verbs `prepare-sources` and `render`: offline, model-free, with frozen tool stubs."""
 
+import errno
 import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -158,7 +161,8 @@ def test_prepare_sources_without_usable_text_fails_and_publishes_nothing(tmp_pat
     assert not paths["out_dir"].exists()
 
 
-@pytest.mark.parametrize("problem", ["no-supported-files", "out-not-empty", "out-inside-input", "out-is-report"])
+@pytest.mark.parametrize("problem", ["no-supported-files", "out-not-empty", "out-holds-an-empty-dir",
+                                     "out-inside-input", "out-is-a-file"])
 def test_prepare_sources_invalid_input(tmp_path, problem):
     sources = _sources(tmp_path / "sources", {"data.bin": "x"} if problem == "no-supported-files" else None)
     paths = {"sources": sources, "out_dir": tmp_path / "out", "report": tmp_path / "report.json"}
@@ -167,8 +171,10 @@ def test_prepare_sources_invalid_input(tmp_path, problem):
         (tmp_path / "out" / "keep.txt").write_text("mine")
     elif problem == "out-inside-input":
         paths["out_dir"] = sources / "bundle"
-    elif problem == "out-is-report":
-        paths["out_dir"] = paths["report"]
+    elif problem == "out-holds-an-empty-dir":
+        (tmp_path / "out" / "empty").mkdir(parents=True)
+    elif problem == "out-is-a-file":
+        (tmp_path / "out").write_text("mine")
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     code = gate_cli.main(_args("prepare-sources", **paths))
     report = json.loads(paths["report"].read_bytes())
@@ -445,72 +451,179 @@ def test_render_drops_a_figure_whose_renderer_fails(tmp_path, bin_dir, monkeypat
     assert "figure.svg" not in (paths["out_dir"] / "manuscript.md").read_text()
 
 
-# Review of ebb2017, finding 1: the report must never replace or nest in a produced artifact.
+# Publish rule: out_dir is absent or empty, the report lives outside it, and one rename(2) publishes.
 
-@pytest.mark.parametrize("rel", ["manifest.json", "manifest.json/nested.json", "text"])
-def test_report_path_colliding_with_an_artifact_is_invalid(tmp_path, rel):
+def _validate_bundle(bundle: Path, report: Path) -> int:
+    return gate_cli.main(["validate-bundle", "--bundle", str(bundle), "--report", str(report)])
+
+
+@pytest.mark.parametrize("rel", ["report.json", "manifest.json", "text/report.json"])
+def test_report_inside_out_dir_writes_nothing(tmp_path, capsys, rel):
     _sources(tmp_path / "sources")
     out = tmp_path / "bundle"
     paths = {"sources": tmp_path / "sources", "out_dir": out, "report": out / rel}
-    code = gate_cli.main(_args("prepare-sources", **paths))
-    report = json.loads(paths["report"].read_bytes())
-    SCHEMA.validate(report)
-    assert (code, report["status"], report["outputs"]) == (2, "invalid", [])
-    assert f"collides with the produced artifact {rel.split('/')[0]}" in report["findings"][-1]["message"]
-    assert [p for p in out.rglob("*") if p.is_file()] == [paths["report"]]
+    assert gate_cli.main(_args("prepare-sources", **paths)) == 2
+    assert "is inside the output directory" in capsys.readouterr().err
+    assert not out.exists() and sorted(p.name for p in tmp_path.iterdir()) == ["sources"]
 
 
-def test_report_inside_out_dir_is_published_with_the_tree(tmp_path):
+def test_rerun_with_report_inside_an_existing_bundle_never_touches_it(tmp_path, capsys):
+    """Re-check finding 2: a rejected rerun must not overwrite the frozen bundle's manifest."""
     _sources(tmp_path / "sources")
-    out = tmp_path / "bundle"
-    paths = {"sources": tmp_path / "sources", "out_dir": out, "report": out / "reports" / "prepare.json"}
-    report = _run("prepare-sources", "pass", **paths)
-    assert "reports/prepare.json" not in {row["path"] for row in report["outputs"]}
-    assert json.loads(paths["report"].read_bytes()) == report
+    _, paths = _prepare(tmp_path)
+    before = {p: p.read_bytes() for p in paths["out_dir"].rglob("*") if p.is_file()}
+    rerun = {**paths, "report": paths["out_dir"] / "manifest.json"}
+    assert gate_cli.main(_args("prepare-sources", **rerun)) == 2
+    assert "is inside the output directory" in capsys.readouterr().err
+    assert {p: p.read_bytes() for p in paths["out_dir"].rglob("*") if p.is_file()} == before
+    assert _validate_bundle(paths["out_dir"], tmp_path / "validate.json") == 0
 
 
-# Finding 2: the tree and its report are published together, or not at all.
-
-def test_publish_succeeds_with_a_previous_report_nested_in_out_dir(tmp_path):
+def test_nested_previous_report_is_refused_and_untouched(tmp_path, capsys):
+    """Re-check finding 3: no producer report is ever added to a frozen bundle."""
     _sources(tmp_path / "sources")
     out = tmp_path / "bundle"
     previous = out / "text" / "report.json"
     previous.parent.mkdir(parents=True)
     previous.write_text("{}")
     paths = {"sources": tmp_path / "sources", "out_dir": out, "report": previous}
+    assert gate_cli.main(_args("prepare-sources", **paths)) == 2
+    assert previous.read_text() == "{}" and [p for p in out.rglob("*") if p.is_file()] == [previous]
+
+
+def test_published_bundle_verifies_and_is_private(tmp_path):
+    """Re-check finding 6: out_dir keeps the private staging mode; the report is written 0600."""
+    _sources(tmp_path / "sources")
+    out = tmp_path / "bundle"
+    out.mkdir(mode=0o755)
+    out.chmod(0o755)
+    paths = {"sources": tmp_path / "sources", "out_dir": out, "report": tmp_path / "report.json"}
     report = _run("prepare-sources", "pass", **paths)
-    assert all((out / row["path"]).is_file() for row in report["outputs"])
-    assert json.loads(previous.read_bytes()) == report
+    assert out.stat().st_mode & 0o777 == 0o700
+    assert paths["report"].stat().st_mode & 0o777 == 0o600
+    assert _validate_bundle(out, tmp_path / "validate.json") == 0
+    assert load_bundle(out).verify() == []
 
 
-def test_failed_tree_commit_rolls_back_and_keeps_out_dir(tmp_path, monkeypatch):
+def test_failed_publish_keeps_out_dir_and_replaces_the_report_atomically(tmp_path, monkeypatch):
+    """Re-check finding 5: no backup and no rollback; a failed rename leaves out_dir exactly as it was."""
     _sources(tmp_path / "sources")
     out = tmp_path / "bundle"
     out.mkdir()
-    (out / "empty-subdir").mkdir()
-    rename = os.rename
-
-    def failing(src, dst):
-        if Path(src).name == "tree":
-            raise OSError("injected commit failure")
-        return rename(src, dst)
-
-    monkeypatch.setattr(gate_cli.os, "rename", failing)
-    paths = {"sources": tmp_path / "sources", "out_dir": out, "report": out / "report.json"}
+    target = tmp_path / "report.json"
+    target.write_text("previous report\n")
+    monkeypatch.setattr(gate_cli.os, "rename", lambda src, dst: (_ for _ in ()).throw(
+        PermissionError(13, "Permission denied")))
+    paths = {"sources": tmp_path / "sources", "out_dir": out, "report": target}
     report = _run("prepare-sources", "error", **paths)
-    assert report["findings"][-1]["message"] == "OSError: injected commit failure"
-    assert sorted(p.name for p in out.iterdir()) == ["empty-subdir", "report.json"]
+    assert "Cannot publish into" in report["findings"][-1]["message"]
+    assert list(out.iterdir()) == []
 
 
-def test_unwritable_report_rolls_back_the_published_tree(tmp_path, capsys):
+@pytest.mark.parametrize("code", [errno.EXDEV, errno.EBUSY])
+def test_mount_point_output_is_invalid_and_named(tmp_path, monkeypatch, code):
+    """Re-check finding 7: a mount-root out_dir cannot take a rename from its parent; say so, as invalid."""
+    _sources(tmp_path / "sources")
+    monkeypatch.setattr(gate_cli.os, "rename", lambda src, dst: (_ for _ in ()).throw(
+        OSError(code, os.strerror(code))))
+    report, paths = _prepare(tmp_path, "invalid")
+    assert "mount point or on another filesystem" in report["findings"][-1]["message"]
+    assert not paths["out_dir"].exists()
+
+
+def test_unwritable_report_after_publish_exits_error_and_keeps_the_output(tmp_path, capsys):
     _sources(tmp_path / "sources")
     target = tmp_path / "report-is-a-directory"
     target.mkdir()
     paths = {"sources": tmp_path / "sources", "out_dir": tmp_path / "bundle", "report": target}
     assert gate_cli.main(_args("prepare-sources", **paths)) == 4
     assert "cannot write report" in capsys.readouterr().err
-    assert not paths["out_dir"].exists() and list(target.iterdir()) == []
-    assert not any(".mrmaliang-" in p.name for p in tmp_path.rglob("*"))
+    assert _validate_bundle(paths["out_dir"], tmp_path / "validate.json") == 0
+    assert not any(".mrmaliang-" in p.name for p in tmp_path.iterdir())
+
+
+PAUSED_CLI = """
+import sys, time
+from pathlib import Path
+from mrmaliang import gate_cli
+release, ready = Path(sys.argv[1]), Path(sys.argv[2])
+original = gate_cli.VERBS["prepare-sources"]
+def paused(report, inputs, pandoc, out, engine=None):
+    original(report, inputs, pandoc, out, engine)
+    ready.write_text(str(out))
+    while not release.exists():
+        time.sleep(0.02)
+gate_cli.VERBS["prepare-sources"] = paused
+sys.exit(gate_cli.main(sys.argv[3:]))
+"""
+
+
+def _paused(tmp_path, name, sources, out):
+    ready, release = tmp_path / f"{name}.ready", tmp_path / f"{name}.release"
+    report = tmp_path / f"{name}.json"
+    proc = subprocess.Popen([sys.executable, "-c", PAUSED_CLI, str(release), str(ready),
+                             *_args("prepare-sources", sources=sources, out_dir=out, report=report)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 60
+    while not ready.exists():
+        assert proc.poll() is None, proc.communicate()
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    return proc, release, report, Path(ready.read_text())
+
+
+def test_concurrent_runs_never_clobber_each_others_output(tmp_path):
+    """Re-check finding 4: two processes, one out_dir. The first to publish wins; the other errors."""
+    first = _sources(tmp_path / "first", {"a.md": "# A\n\nAlpha.\n"})
+    second = _sources(tmp_path / "second", {"b.md": "# B\n\nBeta.\n"})
+    out = tmp_path / "bundle"
+    proc, release, loser_report, staging = _paused(tmp_path, "loser", first, out)
+    winner = subprocess.run([sys.executable, "-m", "mrmaliang.gate_cli",
+                             *_args("prepare-sources", sources=second, out_dir=out,
+                                    report=tmp_path / "winner.json")], capture_output=True, text=True, timeout=120)
+    assert winner.returncode == 0, winner.stderr
+    release.touch()
+    proc.communicate(timeout=60)
+    assert proc.returncode == 4
+    loser = json.loads(loser_report.read_bytes())
+    SCHEMA.validate(loser)
+    assert loser["status"] == "error" and loser["outputs"] == []
+    assert "Another run may have published there first" in loser["findings"][-1]["message"]
+    won = json.loads((tmp_path / "winner.json").read_bytes())
+    assert {row["path"]: row["sha256"] for row in won["outputs"]} == directory_files(out)
+    assert [e.original_path for e in load_bundle(out).entries] == ["b.md"]
+    assert _validate_bundle(out, tmp_path / "validate.json") == 0
+    assert not staging.exists()
+
+
+def test_sigint_removes_only_its_own_staging(tmp_path):
+    _sources(tmp_path / "sources")
+    sentinel = tmp_path / "unrelated.txt"
+    sentinel.write_text("keep")
+    out = tmp_path / "bundle"
+    proc, _, report, staging = _paused(tmp_path, "run", tmp_path / "sources", out)
+    proc.send_signal(signal.SIGINT)
+    proc.communicate(timeout=60)
+    assert proc.returncode != 0
+    assert not staging.exists() and not out.exists() and not report.exists()
+    assert sentinel.read_text() == "keep"
+
+
+def test_sigkill_leaves_at_most_an_orphaned_staging_dir(tmp_path):
+    _sources(tmp_path / "sources")
+    sentinel = tmp_path / "unrelated.txt"
+    sentinel.write_text("keep")
+    out = tmp_path / "bundle"
+    proc, _, report, staging = _paused(tmp_path, "run", tmp_path / "sources", out)
+    proc.kill()
+    proc.communicate(timeout=60)
+    assert staging.is_dir() and staging.name.startswith(".bundle.mrmaliang-staging-")
+    assert staging.stat().st_mode & 0o777 == 0o700
+    assert not out.exists() and not report.exists() and sentinel.read_text() == "keep"
+    # A later run publishes normally and leaves the orphan alone: it never cleans up other runs' dirs.
+    again = {"sources": tmp_path / "sources", "out_dir": out, "report": tmp_path / "again.json"}
+    assert gate_cli.main(_args("prepare-sources", **again)) == 0
+    assert staging.is_dir() and _validate_bundle(out, tmp_path / "validate.json") == 0
 
 
 # Finding 3: no network, and no writes outside the outputs.
@@ -604,3 +717,103 @@ def test_render_captions_follow_the_asset_kind(tmp_path, bin_dir):
     body = (paths["out_dir"] / "manuscript.md").read_text()
     assert "Measurements [unaudited data]" in body and "Measurements [qualitative]" not in body
     assert "Verdicts. [qualitative]" in body
+
+
+# Re-check finding 1: network: false holds for every tool a standalone producer launches.
+
+PROXY_LOGGING_PANDOC = PANDOC_STUB.replace(
+    "  *) out=;",
+    "  *) /usr/bin/env | /usr/bin/grep -iE '^(https?|all|ftp|no)_proxy=' | /usr/bin/sort >> \"$0.env\"; echo --- >> \"$0.env\"\n"
+    "     out=;")
+
+
+def test_render_routes_every_tool_through_a_dead_loopback_proxy(tmp_path, bin_dir, monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setenv("https_proxy", "http://proxy.example:3128")
+    _stub(bin_dir / "tectonic", TECTONIC_STUB)
+    (bin_dir / "pandoc").write_text(PROXY_LOGGING_PANDOC)
+    report, _ = _render(_manuscript(tmp_path / "paper", figure=False))
+    assert report["delivery"] == "complete"
+    runs = [chunk.split() for chunk in (bin_dir / "pandoc.env").read_text().split("---")[:-1]]
+    expected = sorted(f"{name}={tools.OFFLINE_PROXY}" for name in gate_cli.PROXY_VARS)
+    assert runs and all(sorted(run) == expected for run in runs)  # no NO_PROXY, every proxy is the dead one
+    assert os.environ["NO_PROXY"] == "*" and os.environ["https_proxy"] == "http://proxy.example:3128"
+    assert tools.OFFLINE_PROXY.startswith("http://127.0.0.1:")
+
+
+@pytest.fixture
+def real_tectonic(tmp_path, monkeypatch, pandoc):
+    """Real Pandoc and Tectonic only (skipped without them; CI's test job has both)."""
+    tectonic = shutil.which("tectonic")
+    if not tectonic:
+        pytest.skip("tectonic not available")
+    bin_dir = tmp_path / "real-bin"
+    bin_dir.mkdir()
+    os.symlink(pandoc, bin_dir / "pandoc")
+    os.symlink(tectonic, bin_dir / "tectonic")
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.delenv("MRMALIANG_HOME", raising=False)
+    cache = tmp_path / "tectonic-cache"
+    cache.mkdir()
+    monkeypatch.setenv("TECTONIC_CACHE_DIR", str(cache))
+    return cache
+
+
+class _RecordingProxy:
+    """A loopback HTTP proxy that records every request and forwards nothing."""
+
+    def __enter__(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+
+        requests = self.requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_CONNECT(self):
+                requests.append((self.command, self.path))
+                self.send_error(502, "records requests and forwards nothing")
+            do_GET = do_HEAD = do_CONNECT
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def test_real_tectonic_with_an_empty_cache_sends_nothing(tmp_path, real_tectonic, monkeypatch):
+    """The reviewer's loopback-proxy repro: the caller's proxy must see no CONNECT from a standalone render."""
+    with _RecordingProxy() as caller_proxy:
+        for name in gate_cli.PROXY_VARS:
+            monkeypatch.setenv(name, caller_proxy.url)
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        report, _ = _render(_manuscript(tmp_path / "paper", figure=False), "blocked")
+    assert caller_proxy.requests == []
+    assert report["findings"][-1]["id"] == "render.pdf"
+
+
+def test_real_tectonic_honours_the_proxy_it_is_given(tmp_path, real_tectonic, monkeypatch):
+    """Why the dead proxy is enough: Tectonic sends its bundle request to the proxy in its environment.
+    Pointing the offline proxy at a recorder shows the attempt lands there, never on the network."""
+    with _RecordingProxy() as offline_proxy:
+        monkeypatch.setattr(tools, "OFFLINE_PROXY", offline_proxy.url)
+        _render(_manuscript(tmp_path / "paper", figure=False), "blocked")
+    assert offline_proxy.requests and all(method == "CONNECT" for method, _ in offline_proxy.requests)
+
+
+# Re-check finding 8: cache paths are absolute before probing and launching.
+
+def test_relative_tectonic_cache_dir_is_made_absolute(tmp_path, bin_dir, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TECTONIC_CACHE_DIR", "tectonic-cache")
+    assert tools.tectonic_cache_dir(dict(os.environ)) == tmp_path / "tectonic-cache"
+    _stub(bin_dir / "tectonic", TECTONIC_STUB)
+    (bin_dir / "pandoc").write_text(LOGGING_PANDOC)
+    _render(_manuscript(tmp_path / "paper", figure=False))
+    assert f"TECTONIC_CACHE_DIR={tmp_path / 'tectonic-cache'}" in (bin_dir / "pandoc.log").read_text().splitlines()

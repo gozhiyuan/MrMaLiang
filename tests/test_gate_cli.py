@@ -145,13 +145,20 @@ def test_declared_unimplemented_verb_reports_invalid(verb, tmp_path, capsys):
     assert f"{verb} is declared in validators.json but not implemented" in capsys.readouterr().err
     assert not out.exists()
 
+    # A report inside the output directory is never written, not even for an unimplemented verb.
+    assert gate_cli.main(args) == 2
+    assert f"{verb} is declared in validators.json but not implemented" in capsys.readouterr().err
+    assert not out.exists()
+
+    target = tmp_path / "report.json"
+    args[args.index("--report") + 1] = str(target)
     report = _assert_report(verb, target, gate_cli.main(args), "invalid")
     assert report["check_ids"] == ["input.unimplemented"]
     assert report["inputs"] == [] and report["directory_digests"] == []
     message = f"{verb} is declared in validators.json but not implemented in {report['version']}"
     assert report["findings"][0]["message"] == message
     assert message in capsys.readouterr().err
-    assert list(out.iterdir()) == [target]
+    assert not out.exists()
 
 
 @pytest.mark.parametrize("equals", [False, True])
@@ -398,3 +405,8 @@ def test_gate_refuses_a_pass_when_inputs_change_during_a_check(project, tmp_path
 def test_readiness_report_may_use_a_producer_name_in_the_project_reports(project):
     """Only the four gate reports readiness reads are reserved; producers did not widen that set."""
     _run("validate-readiness", project, project / "reports" / "render.json", "pass")
+
+
+def test_readiness_reserves_exact_report_filenames(project):
+    """Only reports/validate-*.json are read by readiness; other names, even with the same stem, are free."""
+    _run("validate-readiness", project, project / "reports" / "validate-bundle.txt", "pass")

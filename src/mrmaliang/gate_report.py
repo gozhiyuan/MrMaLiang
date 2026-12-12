@@ -95,12 +95,13 @@ class Report:
             data["delivery"] = "complete" if self.status == Status.PASS and not self.partial else "partial"
         return json.dumps(data, indent=2, sort_keys=True) + "\n"
 
-    def write(self, path: Path, *, out_dir: Path | None = None) -> None:
-        files = None
-        if out_dir is not None and out_dir.is_dir():
-            # A previous report at the destination is excluded just like the report being written.
-            files = directory_files(out_dir.resolve(), exclude=path.parent.resolve() / path.name)
-        temp = write_temp(path.parent, self.serialize(files))
+    def write(self, path: Path, *, out_files: dict[str, str] | None = None, out_dir: Path | None = None) -> None:
+        """Atomically replace `path` (temp file in its directory, mode 0600, then rename): a previous report
+        there is either kept or replaced, never deleted. Outputs are `out_files`, or the files under `out_dir`
+        with this report excluded (the contract's directory digest rule)."""
+        if out_files is None and out_dir is not None and out_dir.is_dir():
+            out_files = directory_files(out_dir.resolve(), exclude=path.parent.resolve() / path.name)
+        temp = write_temp(path.parent, self.serialize(out_files))
         try:
             temp.replace(path)
         finally:

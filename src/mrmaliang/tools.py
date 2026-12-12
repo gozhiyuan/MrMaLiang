@@ -226,6 +226,8 @@ def pdf_engine(home: StatePaths) -> tuple[str, str] | None:
 
 
 PDF_ENGINES = ("xelatex", "tectonic")  # the order `maliang doctor` tries them
+# Standalone producers send every proxy-aware client here: a loopback port (discard) where nothing listens.
+OFFLINE_PROXY = "http://127.0.0.1:9"
 # What each engine's `--version` must start with. The captured version is the one doctor records.
 ENGINE_BANNERS = {"xelatex": re.compile(r"\s*XeTeX\s+(\d+(?:\.\d+)+)"),
                   "tectonic": re.compile(r"\s*Tectonic\s+(\d+(?:\.\d+)+)")}
@@ -248,13 +250,14 @@ class PdfEngine:
 
 
 def tectonic_cache_dir(environ: dict) -> Path:
-    """Where Tectonic keeps its downloaded bundle: TECTONIC_CACHE_DIR, else the platform cache directory."""
+    """Where Tectonic keeps its downloaded bundle: TECTONIC_CACHE_DIR, else the platform cache directory.
+    Always absolute, so it names the same directory wherever Tectonic is launched from."""
     if environ.get("TECTONIC_CACHE_DIR"):
-        return Path(environ["TECTONIC_CACHE_DIR"])
+        return Path(environ["TECTONIC_CACHE_DIR"]).absolute()
     home = Path(environ.get("HOME") or Path.home())
     if sys.platform == "darwin":
-        return home / "Library" / "Caches" / "Tectonic"
-    return Path(environ.get("XDG_CACHE_HOME") or home / ".cache") / "Tectonic"
+        return (home / "Library" / "Caches" / "Tectonic").absolute()
+    return (Path(environ.get("XDG_CACHE_HOME") or home / ".cache") / "Tectonic").absolute()
 
 
 def probe_pdf_engine(home: StatePaths | None, timeout: float | None = None, *, offline: bool = False,

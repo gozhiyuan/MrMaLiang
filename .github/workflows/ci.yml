@@ -100,6 +100,8 @@ jobs:
         run: |
           bash scripts/install_test.sh | tee "$RUNNER_TEMP/install.log"
           grep -q "pdf: ok" "$RUNNER_TEMP/install.log"
+          # Standalone render with real Tectonic sends nothing to the network (empty, stale and warm caches).
+          grep -q "^offline: ok" "$RUNNER_TEMP/install.log"
 
       - name: The real Claude CLI was never reached
         if: always()
