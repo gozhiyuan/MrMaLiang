@@ -50,9 +50,22 @@ is out of date: say so and stop.
 
 ## Reading a report
 
-Read `status` and compare it with the exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`. If
-they disagree, the report is missing or it does not parse, treat the run as `error`. On any status other
-than `pass` nothing was published and `outputs` is empty.
+Before each run, delete any old file at the `--report` path, so an earlier report can never be mistaken for
+this run's. Accept a result only when all of these hold; otherwise treat the run as **error**:
+
+- the process exited on its own within the verb's `timeout_seconds` in `validators.json` (a timeout or a
+  signal is an error) with an exit code from 0 to 4;
+- the report exists at the path you passed, parses as JSON, and validates against
+  `schemas/validator-report.schema.json` (the path is relative to `validators.json`);
+- its `operation` is the verb you ran (for example `mrmaliang.validate-bundle`), and its `status` matches the
+  exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`.
+
+A missing or malformed report is an error, never a pass. When no report was written (the CLI refuses a
+report path that is, or lies inside, an input or `--out`, and then writes nothing), read the reason on stderr.
+
+Then read `delivery` and the findings. A non-pass run publishes nothing, with one exception: if the report
+could not be written after `--out` was published, the run is exit 4 and the output stays. Never use an
+`--out` from a run that did not end in a valid `pass` report.
 
 ## What to do on each exit code
 
@@ -64,6 +77,6 @@ than `pass` nothing was published and `outputs` is empty.
 - **3 blocked**: Pandoc or matplotlib is missing, or a PDF engine is present but unusable (the message names
   the path), or the Tectonic cache is missing. Not a verdict on the manuscript: report the `error` finding
   and rerun after the environment is fixed.
-- **4 error**: an operational failure, including another run publishing to the same `--out` first. Do not
-  use that `--out` directory. Retry once with a new `--out` and a new `--report` path. If it fails again,
+- **4 error**: an operational failure, including another run publishing to the same `--out` first, or a
+  report-write failure after publishing. Do not use that `--out` directory, even if it holds files. Retry once with a new `--out` and a new `--report` path. If it fails again,
   stop and report the `error` findings.

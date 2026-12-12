@@ -11,12 +11,15 @@ A deterministic fake model plays the author and the reviewer: it copies canned o
     review    fresh review of the revision; validate-claims passes
     readiness the four gates rerun into reports/; validate-readiness fails on unverified source identity,
               a synthetic person attests the sources, validate-readiness passes
-    package   render is a producer (its delivery is reported, never counted as a pass); package is declared
-              but not implemented, so it is not run
+    package   render, with Pandoc and no PDF engine on its PATH, is an HTML-only producer pass with delivery
+              partial (never counted as a pass); package is declared but not implemented, so it is not run
     blocked   validate-manuscript with no Pandoc on PATH is blocked (exit 3)
 
 It must run where MalaClaw is not installed (CI's standalone job). With --block-malaclaw it shadows the
-`malaclaw` package for every CLI run, for environments where it is installed. Validation needs Pandoc on
+`malaclaw` package for every CLI run, for environments where it is installed. MalaClaw is looked for with
+`importlib.util.find_spec` in the CLI's interpreter, which runs none of its code. Every report is checked
+against the report schema, its operation and the exit code, and each expected failure must have its exact
+expected findings. Validation needs Pandoc on
 PATH. Nothing here opens a network connection, and every CLI run gets dead proxy settings.
 
 Exit codes: 0 every step matched the expected outcome, 1 a step did not, 2 MalaClaw is importable or the
@@ -35,6 +38,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "src" / "mrmaliang" / "contract" / "validators.json"
@@ -83,6 +88,9 @@ class Rehearsal:
         self.work = work
         self.env = env
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        schemas = {entry["report_schema"] for entry in manifest["validators"]}
+        assert len(schemas) == 1, schemas
+        self.schema = Draft202012Validator(json.loads((MANIFEST.parent / schemas.pop()).read_text(encoding="utf-8")))
         self.entries = {entry["command"][1]: entry for entry in manifest["validators"]}
         self.project = work / "project"
         self.runs = work / "runs"
@@ -100,35 +108,69 @@ class Rehearsal:
         argv = [str(self.cli)]
         for arg in entry["command"][1:]:
             argv.append(str(paths[arg[1:-1]]) if arg.startswith("{") else arg)
-        proc = subprocess.run(argv, env=env or self.env, capture_output=True, text=True,
-                              timeout=entry["timeout_seconds"])
-        status = STATUS.get(proc.returncode, "error")
-        report = None
+        paths["report"].unlink(missing_ok=True)  # an earlier report must never stand in for this run's
         try:
-            report = json.loads(paths["report"].read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-        if not isinstance(report, dict) or report.get("status") != status:
-            status = "error"  # a missing report or one that disagrees with the exit code is an error
-        findings = report.get("findings", []) if isinstance(report, dict) else []
+            proc = subprocess.run(argv, env=env or self.env, capture_output=True, text=True,
+                                  timeout=entry["timeout_seconds"])
+            code, stderr = proc.returncode, proc.stderr.strip()
+        except subprocess.TimeoutExpired:
+            code, stderr = None, f"timed out after {entry['timeout_seconds']} s"
+        status = STATUS.get(code, "error")  # a timeout, a signal or an unknown code is an error
+        report, problem = self.read_report(paths["report"], verb, status)
+        if problem:
+            status = "error"
+            stderr = f"{problem}; {stderr}"
+        findings = report.get("findings", []) if report else []
         step = {
-            "label": label, "verb": f"mrmaliang.{verb}", "gate": entry["gate"], "exit": proc.returncode,
+            "label": label, "verb": f"mrmaliang.{verb}", "gate": entry["gate"], "exit": code,
             "status": status, "expected": expect, "delivery": (report or {}).get("delivery"),
             "errors": [f"{f['id']}: {f['message']}" for f in findings if f.get("severity") == "error"],
+            "warnings": [f"{f['id']}: {f['message']}" for f in findings if f.get("severity") == "warning"],
+            "inputs": {f"{row['name']}/{row['path']}": row["sha256"] for row in (report or {}).get("inputs", [])},
+            "outputs": sorted(row["path"] for row in (report or {}).get("outputs", [])),
             "report": str(paths["report"]),
         }
         self.steps.append(step)
         if status != expect:
-            self.mismatches.append(f"{label}: mrmaliang {verb} was {status} (exit {proc.returncode}), expected "
-                                   f"{expect}; stderr: {proc.stderr.strip()}")
+            self.mismatches.append(f"{label}: mrmaliang {verb} was {status} (exit {code}), expected "
+                                   f"{expect}; stderr: {stderr}")
         kind = "gate" if entry["gate"] else "producer"
         extra = f", delivery {step['delivery']}" if step["delivery"] else ""
         mark = "ok  " if status == expect else "FAIL"
-        print(f"{mark} {label}: mrmaliang {verb} [{kind}] exit {proc.returncode} {status}{extra}")
+        print(f"{mark} {label}: mrmaliang {verb} [{kind}] exit {code} {status}{extra}")
         for error in step["errors"]:
             print(f"       error {error}")
         step["findings"] = findings
         return step
+
+    def read_report(self, path: Path, verb: str, status: str) -> tuple[dict | None, str | None]:
+        """The report, and why it cannot be trusted (None if it can): it must exist, parse, validate against
+        the report schema, name the verb that ran and carry the status the exit code gives."""
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return None, f"no usable report at {path}: {exc}"
+        errors = sorted(self.schema.iter_errors(report), key=lambda e: list(e.path))
+        if errors:
+            return None, f"report does not validate against the report schema: {errors[0].message}"
+        if report["operation"] != f"mrmaliang.{verb}":
+            return None, f"report is for {report['operation']}, not mrmaliang.{verb}"
+        if report["status"] != status:
+            return None, f"report status {report['status']} disagrees with the exit code ({status})"
+        return report, None
+
+    def expect_errors(self, step: dict, expected: list[tuple[str, str]]) -> None:
+        """The step's error findings are exactly `expected`: one (id, message fragment) pair per finding."""
+        actual = [f for f in step["findings"] if f.get("severity") == "error"]
+        unmatched = list(actual)
+        for check, fragment in expected:
+            match = next((f for f in unmatched if f["id"] == check and fragment in f["message"]), None)
+            if match is None:
+                self.mismatches.append(f"{step['label']}: {step['verb']} lacks the error {check}: ...{fragment}...")
+            else:
+                unmatched.remove(match)
+        for f in unmatched:
+            self.mismatches.append(f"{step['label']}: {step['verb']} has an unexpected error {f['id']}: {f['message']}")
 
     def gate_paths(self, verb: str, report: Path | None = None) -> dict[str, Path]:
         p = self.project
@@ -149,15 +191,29 @@ class Rehearsal:
                 if f.get("id") == "claims.coverage" and f.get("severity") == "error" and f.get("claim_ref")}
 
 
-def _malaclaw_state(cli: Path, env: dict[str, str]) -> str | None:
-    """None if MalaClaw cannot be imported by the CLI's interpreter under `env`; otherwise its location."""
+# Finds the top-level package without importing it: find_spec on a top-level name executes no package code.
+PROBE = ("import importlib.util, json, sys; spec = importlib.util.find_spec('malaclaw'); "
+         "sys.stdout.write(json.dumps(None if spec is None else "
+         "{'origin': spec.origin, 'locations': list(spec.submodule_search_locations or [])}))")
+
+
+def _malaclaw_state(cli: Path, env: dict[str, str], shadow: Path | None = None) -> str | None:
+    """None if the CLI's interpreter under `env` cannot reach MalaClaw (absent, or only `shadow` is found);
+    otherwise where it is. Discovery only: no MalaClaw code runs."""
     python = cli.parent / "python"
     interpreter = str(python) if python.exists() else sys.executable
-    probe = "import malaclaw, sys; sys.stdout.write(str(getattr(malaclaw, '__file__', 'namespace')))"
-    proc = subprocess.run([interpreter, "-c", probe], env=env, capture_output=True, text=True, timeout=60)
-    if proc.returncode != 0 and "ModuleNotFoundError" in proc.stderr and "malaclaw" in proc.stderr:
+    # Same interpreter, environment and sys.path[0] (the script's directory) as the CLI's console script.
+    proc = subprocess.run([interpreter, "-c", PROBE], env=env, cwd=cli.parent, capture_output=True, text=True,
+                          timeout=60)
+    if proc.returncode != 0:
+        return f"probe failed: {proc.stderr.strip()}"
+    found = json.loads(proc.stdout)
+    if found is None:
         return None
-    return proc.stdout or proc.stderr.strip() or "importable"
+    where = [found["origin"], *found["locations"]]
+    if shadow is not None and all(w and Path(w).resolve().is_relative_to(shadow.resolve()) for w in where):
+        return None
+    return ", ".join(w for w in where if w) or "importable"
 
 
 def rehearse(r: Rehearsal, model: FakeModel) -> int:
@@ -181,14 +237,19 @@ def rehearse(r: Rehearsal, model: FakeModel) -> int:
     print("== research-draft (seeded bad draft)")
     r.note("draft", "fake author wrote " + ", ".join(model.act("author", "draft", project)))
     (project / "assets").mkdir()
-    r.run("draft", "validate-manuscript", "fail", **r.gate_paths("validate-manuscript"))
+    draft = r.run("draft", "validate-manuscript", "fail", **r.gate_paths("validate-manuscript"))
+    r.expect_errors(draft, [("manuscript.structure-and-citations",
+                             "locator 'll. 40' out of range for src02 (5 lines) (cite:2, s:2)")])
     r.run("draft", "validate-assets", "pass", **r.gate_paths("validate-assets"))
 
     for label, step, expect in (("review-1", "review-1", "fail"), ("review-2", "review-2", "pass")):
         if label == "review-2":
             print("== research-revise")
             r.note("revise", "fake author wrote " + ", ".join(model.act("author", "revise", project)))
-            r.run("revise", "validate-manuscript", "pass", **r.gate_paths("validate-manuscript"))
+            revised = r.run("revise", "validate-manuscript", "pass", **r.gate_paths("validate-manuscript"))
+            current = _sha(project / "manuscript.md")
+            if not (revised["inputs"].get("manuscript/.") == current != draft["inputs"].get("manuscript/.")):
+                r.mismatches.append("revise: the manuscript pass is not on the revised manuscript's digest")
             r.run("revise", "validate-assets", "pass", **r.gate_paths("validate-assets"))
         print(f"== research-review ({label})")
         (project / "claims.jsonl").unlink(missing_ok=True)  # a changed manuscript needs a fresh ledger
@@ -198,26 +259,45 @@ def rehearse(r: Rehearsal, model: FakeModel) -> int:
             r.mismatches.append(f"{label}: the ledger covers {sorted(assessed)}, the gate listed {sorted(discovered)}")
         r.note(label, f"{len(discovered)} obligations discovered; fake reviewer wrote "
                + ", ".join(model.act("reviewer", step, project)))
-        r.run(label, "validate-claims", expect, **r.gate_paths("validate-claims"))
+        claims = r.run(label, "validate-claims", expect, **r.gate_paths("validate-claims"))
+        r.expect_errors(claims, [] if expect == "pass" else [
+            ("claims.supported-verdict", "support:s:2: a supported verdict is required"),
+            ("claims.supported-verdict", "cite:2: a supported verdict is required")])
 
     print("== research-readiness")
     for verb in ("validate-bundle", "validate-manuscript", "validate-claims", "validate-assets"):
         r.run("readiness", verb, "pass", **r.gate_paths(verb))
     readiness = {"project": project, "report": project / "reports" / "validate-readiness.json"}
     first = r.run("readiness", "validate-readiness", "fail", **readiness)
-    if not any(e.startswith("readiness.citation_identity") for e in first["errors"]):
-        r.mismatches.append("readiness: expected the first readiness run to fail on readiness.citation_identity")
+    r.expect_errors(first, [("readiness.citation_identity", "unverified source identity: src01, src02")])
+    # Test input only: a sandboxed, digest-bound record shows how attestation affects readiness. The skills
+    # forbid agents from writing trust files; a real guarantee needs the runner to protect them.
     inventory = json.loads((project / "bundle" / "inventory.json").read_text(encoding="utf-8"))
     (project / "attestations.jsonl").write_text("".join(
         json.dumps({"kind": "source", "target": e["key"], "by": "rehearsal-person", "sha": e["sha256"], "at": 0})
         + "\n" for e in inventory))
-    r.note("readiness", "a synthetic person attested the source identity of "
-           + ", ".join(e["key"] for e in inventory) + " (the skills never do this themselves)")
+    r.note("readiness", "test input: a sandboxed, digest-bound attestation record for "
+           + ", ".join(e["key"] for e in inventory) + " (agents never write trust files)")
     r.run("readiness", "validate-readiness", "pass", **readiness)
 
     print("== research-package")
-    rendered = r.run("package", "render", "pass", manuscript=project / "manuscript.md", assets=project / "assets",
-                     out_dir=runs / "render-1", report=runs / "render-1.json")
+    # A controlled tool path: Pandoc only, no PDF engine and no Tectonic cache, so the outcome does not depend on
+    # this machine (HTML only, delivery partial) and no PDF engine or cache is touched.
+    render_bin = r.work / "render-bin"
+    render_bin.mkdir()
+    pandoc = shutil.which("pandoc", path=r.env.get("PATH"))
+    if pandoc is None:
+        r.mismatches.append("package: no pandoc on PATH for render")
+    else:
+        (render_bin / "pandoc").symlink_to(Path(pandoc).resolve())
+    render_env = {k: v for k, v in r.env.items() if k != "TECTONIC_CACHE_DIR"}
+    render_env["PATH"] = str(render_bin)
+    rendered = r.run("package", "render", "pass", env=render_env, manuscript=project / "manuscript.md",
+                     assets=project / "assets", out_dir=runs / "render-1", report=runs / "render-1.json")
+    if rendered["delivery"] != "partial" or "manuscript.html" not in rendered["outputs"] or not any(
+            w.startswith("render.pdf: No PDF engine found") for w in rendered["warnings"]):
+        r.mismatches.append(f"package: expected an HTML-only partial render, got delivery {rendered['delivery']}, "
+                            f"outputs {rendered['outputs']}")
     r.note("package", f"render is a producer: delivery {rendered['delivery']}, not a validation pass")
     if r.entries["package"]["implemented"]:
         r.mismatches.append("package: validators.json now marks package implemented; update the skill")
@@ -228,6 +308,7 @@ def rehearse(r: Rehearsal, model: FakeModel) -> int:
     empty_bin.mkdir()
     blocked = r.run("blocked", "validate-manuscript", "blocked", env={**r.env, "PATH": str(empty_bin)},
                     **r.gate_paths("validate-manuscript", runs / "blocked-validate-manuscript.json"))
+    r.expect_errors(blocked, [("env.pandoc", "Pandoc executable was not found on PATH")])
     r.note("blocked", "environment problem, not a verdict on the manuscript: nothing is revised"
            if blocked["status"] == "blocked" else "expected blocked")
     return 0 if not r.mismatches else 1
@@ -264,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
             (shadow / "__init__.py").write_text(SHADOW)
             env["PYTHONPATH"] = str(shadow.parent)
             mode = "shadowed for every CLI run (--block-malaclaw)"
-        found = _malaclaw_state(cli, env)
+        found = _malaclaw_state(cli, env, shadow if args.block_malaclaw else None)
         if found is not None:
             print(f"MalaClaw is importable by the CLI ({found}); run without it installed or pass --block-malaclaw")
             return 2
@@ -273,15 +354,17 @@ def main(argv: list[str] | None = None) -> int:
         code = rehearse(r, FakeModel(CANNED))
         for mismatch in r.mismatches:
             print(f"MISMATCH {mismatch}")
-        summary = {status: [f"{s['label']}: {s['verb']}" for s in r.steps if s.get("status") == status]
-                   for status in ("fail", "pass", "blocked")}
+        gate_summary = {status: sorted({s["verb"] for s in r.steps if s.get("gate") and s.get("status") == status})
+                        for status in ("pass", "fail", "invalid", "blocked", "error")}
         if args.transcript:
             transcript = {"malaclaw": mode, "cli": str(cli), "exit": code, "steps": r.steps,
-                          "mismatches": r.mismatches, "summary": summary}
+                          "mismatches": r.mismatches, "gate_summary": gate_summary,
+                          "gate_steps": [{"label": s["label"], "verb": s["verb"], "status": s["status"]}
+                                         for s in r.steps if s.get("gate")]}
             args.transcript.parent.mkdir(parents=True, exist_ok=True)
             args.transcript.write_text(json.dumps(transcript, indent=1, default=str) + "\n")
-        gates = lambda status: sorted({s["verb"] for s in r.steps if s.get("gate") and s.get("status") == status})
-        print(f"summary: gates failed {gates('fail')}; gates passed {gates('pass')}; blocked {gates('blocked')}")
+        print(f"summary: gates failed {gate_summary['fail']}; gates passed {gate_summary['pass']}; "
+              f"blocked {gate_summary['blocked']}")
         print("rehearsal: ok" if code == 0 else f"rehearsal: exit {code}")
         return code
 

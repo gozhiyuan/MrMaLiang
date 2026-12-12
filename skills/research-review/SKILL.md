@@ -53,8 +53,14 @@ If the manuscript changes, the ledger no longer matches it: start again at step 
   support the whole sentence? Give a `verdict`.
 - `cite:<n>`: for each citation occurrence separately, does **that** source at **that** locator support the
   claim it is attached to? Give a `verdict`.
-- `asset:fig:<id>`, `asset:tbl:<id>`: do the data match the sources, is the presentation honest, does the
-  prose agree with the asset? `asset:eq:<id>`: notation, assumptions and references.
+
+Write ledger rows **only** for obligations this gate emits (the `claim_ref` values from step 1 and step 3).
+In this standalone flow it emits sentence and citation obligations only. A row for any other obligation,
+such as `asset:fig:<id>`, `asset:tbl:<id>` or `asset:eq:<id>`, is rejected as an unknown obligation and fails
+the gate. Check figures, tables and equations yourself (do the data match the sources, is the presentation
+honest, does the prose agree with the asset; notation, assumptions and references for equations) and put
+those findings in the advisory `review/report.md`. A claims pass is not an asset review; `validate-assets`
+is the separate technical gate for assets.
 
 Verdicts: `supported`, `partly_supported`, `contradicted`, `insufficient_evidence`.
 Severity: `critical` (central argument wrong or fabricated), `major`, `minor`, `none`.
@@ -95,9 +101,20 @@ concrete suggested change; then what you could not assess.
 
 ## Reading a report
 
-Read `status` and compare it with the exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`. If
-they disagree, the report is missing or it does not parse, treat the run as `error`. Findings with id
-`claims.coverage` list undischarged obligations; `claims.supported-verdict` errors list obligations whose
+Before each run, delete any old file at the `--report` path, so an earlier report can never be mistaken for
+this run's. Accept a result only when all of these hold; otherwise treat the run as **error**:
+
+- the process exited on its own within the verb's `timeout_seconds` in `validators.json` (a timeout or a
+  signal is an error) with an exit code from 0 to 4;
+- the report exists at the path you passed, parses as JSON, and validates against
+  `schemas/validator-report.schema.json` (the path is relative to `validators.json`);
+- its `operation` is the verb you ran (for example `mrmaliang.validate-bundle`), and its `status` matches the
+  exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`.
+
+A missing or malformed report is an error, never a pass. When no report was written (the CLI refuses a
+report path that is, or lies inside, an input or `--out`, and then writes nothing), read the reason on stderr.
+
+Then read the findings. Findings with id `claims.coverage` list undischarged obligations; `claims.supported-verdict` errors list obligations whose
 verdict or severity blocks delivery; `claims.ledger` errors list rejected rows with the reason.
 
 ## What to do on each exit code

@@ -56,7 +56,8 @@ Keep the user's raw source files outside `<project>/bundle/`.
    in path order. Read the report's `delivery`:
    - `complete`: every source yielded text.
    - `partial`: some sources failed extraction; each has a `warning` finding with its `source_ref`. Tell
-     the user which sources cannot be cited. Do not present the bundle as complete.
+     the user which sources cannot be cited. Do not present the bundle as complete. A producer pass, even
+     a complete one, does not authorize drafting: only a `validate-bundle` pass in step 3 does.
 3. Check the bundle with the gate:
 
    ```bash
@@ -70,9 +71,20 @@ Keep the user's raw source files outside `<project>/bundle/`.
 
 ## Reading a report
 
-Every verb writes one JSON report at `--report`, on success and on failure. Read `status` and compare it
-with the exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`. If they disagree, the report is
-missing or it does not parse, treat the run as `error`. Then read `findings[]`: each has `id`, `severity`
+Before each run, delete any old file at the `--report` path, so an earlier report can never be mistaken for
+this run's. Accept a result only when all of these hold; otherwise treat the run as **error**:
+
+- the process exited on its own within the verb's `timeout_seconds` in `validators.json` (a timeout or a
+  signal is an error) with an exit code from 0 to 4;
+- the report exists at the path you passed, parses as JSON, and validates against
+  `schemas/validator-report.schema.json` (the path is relative to `validators.json`);
+- its `operation` is the verb you ran (for example `mrmaliang.validate-bundle`), and its `status` matches the
+  exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`.
+
+A missing or malformed report is an error, never a pass. When no report was written (the CLI refuses a
+report path that is, or lies inside, an input or `--out`, and then writes nothing), read the reason on stderr.
+
+Then read `findings[]`: each has `id`, `severity`
 (`error`, `warning` or `info`), `message`, and `source_ref` or `claim_ref` when it points at a source or claim.
 Every non-pass status has at least one `error` finding saying why. Producer reports also carry `delivery`
 (`complete` or `partial`) and `outputs`.
@@ -82,10 +94,14 @@ Every non-pass status has at least one `error` finding saying why. Producer repo
 - **0 pass**: continue. A pass holds only for the exact input digests recorded in the report.
 - **1 fail**: `prepare-sources` found no usable text in any source, or `validate-bundle` found a broken or
   tampered bundle. Report the `error` findings to the user; ask for readable sources. Do not draft.
+  A bundle that `prepare-sources` already published stays where it is: never edit, overwrite or reuse it.
+  Recover by preparing and validating a **fresh** bundle at a new path, in a new project directory (or, if
+  you keep the project, switch it to the newly validated bundle without touching the old one).
 - **2 invalid**: an argument or input problem, such as a missing path, an `--out` that is not empty, a
   report path inside an input, or a directory with no supported files. Fix the invocation and rerun. It is
   not a verdict on the sources.
 - **3 blocked**: the environment is missing a tool. This is not a verdict on the sources. Do not change any
   input. Report the missing tool named in the `error` finding and retry after the environment is fixed.
-- **4 error**: an operational failure. Do not reuse that `--out` directory. Retry once with a new `--out` and
-  a new `--report` path. If it fails again, stop and report the `error` findings.
+- **4 error**: an operational failure. Do not use that `--out` directory, even if it exists: a report-write
+  failure after publishing leaves a published but unreported output there. Retry once with a new `--out`
+  (a fresh bundle path, in a new project if needed) and a new `--report` path. If it fails again, stop and report the `error` findings.

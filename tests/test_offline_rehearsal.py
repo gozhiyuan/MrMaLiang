@@ -23,6 +23,12 @@ def _module():
     return module
 
 
+def _installed(env) -> bool:
+    """MalaClaw discoverable by this interpreter, found without importing (running) it."""
+    probe = "import importlib.util, sys; sys.exit(importlib.util.find_spec('malaclaw') is None)"
+    return subprocess.run([sys.executable, "-c", probe], env=env, capture_output=True).returncode == 0
+
+
 def _statuses(steps, label):
     return [(s["verb"], s["status"]) for s in steps if s.get("label") == label and "verb" in s]
 
@@ -54,7 +60,9 @@ def test_seeded_bad_draft_fails_and_passes_after_revise(transcript):
     assert _statuses(steps, "review-2")[-1] == ("mrmaliang.validate-claims", "pass")
 
 
-def test_readiness_needs_a_person_to_attest_sources(transcript):
+def test_digest_bound_attestation_record_changes_readiness(transcript):
+    """A digest-matched record in the sandboxed project turns readiness from fail to pass. This proves the record
+    affects readiness, not that a person made it: the CLI checks no signature or identity."""
     readiness = _statuses(transcript["steps"], "readiness")
     assert readiness[-2:] == [("mrmaliang.validate-readiness", "fail"), ("mrmaliang.validate-readiness", "pass")]
 
@@ -62,8 +70,16 @@ def test_readiness_needs_a_person_to_attest_sources(transcript):
 def test_producers_are_never_counted_as_gates(transcript):
     render = next(s for s in transcript["steps"] if s.get("verb") == "mrmaliang.render")
     assert render["gate"] is False and render["status"] == "pass" and render["delivery"] in {"complete", "partial"}
+    assert render["delivery"] == "partial" and "manuscript.html" in render["outputs"]
+    assert any(w.startswith("render.pdf: No PDF engine found") for w in render["warnings"])
     assert not any(s.get("verb") == "mrmaliang.package" for s in transcript["steps"])
-    assert "mrmaliang.render" not in transcript["summary"]["pass"]
+    summary = transcript["gate_summary"]
+    gates = {"mrmaliang.validate-bundle", "mrmaliang.validate-manuscript", "mrmaliang.validate-claims",
+             "mrmaliang.validate-assets", "mrmaliang.validate-readiness"}
+    assert set(summary["pass"]) == gates and set(summary["fail"]) == gates - {"mrmaliang.validate-bundle",
+                                                                             "mrmaliang.validate-assets"}
+    assert summary["blocked"] == ["mrmaliang.validate-manuscript"] and summary["invalid"] == summary["error"] == []
+    assert all(step["verb"] in gates for step in transcript["gate_steps"])
 
 
 def test_missing_tool_is_blocked_not_failed(transcript):
@@ -79,15 +95,26 @@ def test_shadow_hides_malaclaw_from_the_cli_interpreter(tmp_path):
     shadow.mkdir()
     (shadow / "__init__.py").write_text(module.SHADOW)
     env = {**os.environ, "PYTHONPATH": str(tmp_path)}
-    assert module._malaclaw_state(CLI, env) is None
+    assert module._malaclaw_state(CLI, env, shadow) is None
     plain = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    installed = subprocess.run([sys.executable, "-c", "import malaclaw"], env=plain, capture_output=True).returncode == 0
-    assert (module._malaclaw_state(CLI, plain) is None) is (not installed)
+    assert (module._malaclaw_state(CLI, plain) is None) is (not _installed(plain))
+
+
+def test_probe_finds_malaclaw_without_running_it(tmp_path):
+    module = _module()
+    planted = tmp_path / "planted" / "malaclaw"
+    planted.mkdir(parents=True)
+    marker = tmp_path / "executed"
+    (planted / "__init__.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    env = {**os.environ, "PYTHONPATH": str(planted.parent)}
+    found = module._malaclaw_state(CLI, env)
+    assert found is not None and str(planted) in found
+    assert not marker.exists()
 
 
 def test_refuses_to_run_without_shadow_when_malaclaw_is_importable(tmp_path):
     plain = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    if subprocess.run([sys.executable, "-c", "import malaclaw"], env=plain, capture_output=True).returncode != 0:
+    if not _installed(plain):
         assert _module()._malaclaw_state(CLI, plain) is None  # absent here: the guard has nothing to refuse
         return
     proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--cli", str(CLI), "--work", str(tmp_path / "w")],

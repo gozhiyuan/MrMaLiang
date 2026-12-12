@@ -45,8 +45,20 @@ Pass **absolute paths**. Producer results (prepare-sources, render, doctor) neve
 
 ## Reading the readiness report
 
-Read `status` and compare it with the exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`. If
-they disagree, the report is missing or it does not parse, treat the run as `error`. The findings:
+Before each run, delete any old file at the `--report` path, so an earlier report can never be mistaken for
+this run's. Accept a result only when all of these hold; otherwise treat the run as **error**:
+
+- the process exited on its own within the verb's `timeout_seconds` in `validators.json` (a timeout or a
+  signal is an error) with an exit code from 0 to 4;
+- the report exists at the path you passed, parses as JSON, and validates against
+  `schemas/validator-report.schema.json` (the path is relative to `validators.json`);
+- its `operation` is the verb you ran (for example `mrmaliang.validate-bundle`), and its `status` matches the
+  exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`.
+
+A missing or malformed report is an error, never a pass. When no report was written (the CLI refuses a
+report path that is, or lies inside, an input or `--out`, and then writes nothing), read the reason on stderr.
+
+Then read the findings. The findings:
 
 - `readiness.validate-bundle`, `-manuscript`, `-claims`, `-assets`: whether each prerequisite report exists,
   passed and matches the current input digests. `Stale gate report` means a file changed after that gate
@@ -57,10 +69,19 @@ they disagree, the report is missing or it does not parse, treat the run as `err
 
 `readiness.citation_identity` fails with `unverified source identity` until a person confirms that each
 cited source really is the work it claims to be. **You must never confirm a source's identity yourself.**
-Ask the person responsible, with the list of source keys and their titles from `<project>/bundle/catalogue.md`.
-A person who has checked a source records it as one line in `<project>/attestations.jsonl`:
-`{"kind": "source", "target": "src01", "by": "<name>", "sha": "<sha256 of src01 in bundle/inventory.json>", "at": <unix time>}`.
-Then rerun step 3 only.
+Ask the person responsible, with the list of source keys and their titles from `<project>/bundle/catalogue.md`,
+then rerun step 3 only after they say they are done.
+
+**Never create, edit, copy or delete the trust files** `<project>/attestations.jsonl` and
+`<project>/resolutions.json`, not even on a person's behalf, with their wording, or because they asked you
+to type it for them. Only the person writes them, outside your session.
+
+The CLI only checks that a record names the source and matches its digest: it verifies no signature and no
+identity. So the human guarantee holds only if your runner protects these files. For a strict guarantee the
+runner must let a trusted actor (the person, or a tool acting only for them) write the trust files into a
+protected copy of the project that the agent can read but not write or replace, and run
+`validate-readiness` on that copy. Without such a boundary, a readiness pass shows only that digest-matched
+records were present, not that a person made them.
 
 ## What to do on each exit code
 

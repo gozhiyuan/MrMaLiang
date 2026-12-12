@@ -128,3 +128,25 @@ def test_review_skill_carries_the_rubric():
     assert f'"rubric_id": "{RUBRIC["id"]}"' in body
     for dimension in RUBRIC["dimensions"]:
         assert f"- `{dimension}`: {RUBRIC['descriptors'][dimension]}" in body, dimension
+
+
+def test_review_skill_writes_only_obligations_the_gate_emits():
+    _, body = _skill("research-review")
+    obligations = body[body.index("## Obligations"):body.index("## Ledger rows")]
+    assert not re.search(r"^- `asset:", obligations, re.M), "asset obligations are not ledger rows here"
+    assert "only** for obligations this gate emits" in obligations and "advisory `review/report.md`" in obligations
+
+
+def test_readiness_skill_forbids_agents_from_writing_trust_files():
+    _, body = _skill("research-readiness")
+    assert "Never create, edit, copy or delete the trust files" in body
+    assert "attestations.jsonl" in body and "resolutions.json" in body
+    assert "verifies no signature" in body and "protected copy of the project" in body
+    assert '{"kind": "source"' not in body, "the skill must not hand agents the record format"
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_skills_treat_untrusted_reports_as_errors(name):
+    _, body = _skill(name)
+    assert "validator-report.schema.json" in body and "`operation`" in body and "timeout_seconds" in body
+    assert "A missing or malformed report is an error, never a pass." in body
