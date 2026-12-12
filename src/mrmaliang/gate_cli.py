@@ -214,7 +214,9 @@ def _locations(target: Path, root: Path) -> list[Path]:
     """Where `target` lies inside `root`, relative to `root` (`.` for `root` itself): for the path as given and
     for where it leads if it is a symlink. This is the one report-path test. It compares filesystem identity,
     so a symlink, a case variant on a case-insensitive filesystem or another alias of `root` counts; only a
-    `root` that does not exist (yet) is compared by spelling."""
+    `root` that does not exist (yet) is compared by spelling. Every matching ancestor counts, not just the
+    nearest: under a bind mount of `root` inside itself, `root/a/b/x` is both `x` and `a/b/x`, and a caller
+    must see the reserved one."""
     root_ident = _identity(root)
     root = root.resolve()
     found = []
@@ -222,7 +224,6 @@ def _locations(target: Path, root: Path) -> list[Path]:
         for path in (candidate, *candidate.parents):
             if (_identity(path) == root_ident) if root_ident is not None else (path == root):
                 found.append(candidate.relative_to(path))
-                break
     return found
 
 

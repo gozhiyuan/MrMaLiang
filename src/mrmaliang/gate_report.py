@@ -126,7 +126,10 @@ def write_at(dir_fd: int, name: str, text: str) -> None:
             continue
         break
     try:
+        # The umask applies to O_CREAT's mode (0200 under umask 0400, 0000 under 0777): set 0600 exactly on
+        # the descriptor before the rename publishes it.
         with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
             stream.write(data)
         os.replace(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     finally:
