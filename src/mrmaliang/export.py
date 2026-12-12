@@ -165,7 +165,13 @@ def render_document(home: StatePaths, out_dir: Path, bundle: Bundle, checks_dir:
     """
     src_md = (out_dir / "manuscript.md").read_text(errors="replace")
     idx = _copy_assets(out_dir, checks_dir, dest, bundle, home, review_supported)
-    pandoc = tools.probe_pandoc(home)
+    return expand_document(src_md, idx, tools.probe_pandoc(home), dest)
+
+
+def expand_document(src_md: str, idx: AssetIndex, pandoc: tools.Pandoc, dest: Path
+                    ) -> tuple[str, list[str], list[str]]:
+    """Expand `src_md` against the rendered assets in `idx` and apply the content policy, with `dest` as the
+    root that images must stay inside. Returns the body, its problems and its cross-reference problems."""
     problems: list[str] = []
     body, xprobs = rewrite(src_md, idx)
     found = markdown_problems(body, pandoc, root=dest)
@@ -195,23 +201,28 @@ def _title(vdir: Path) -> str:
         return "Manuscript"
 
 
-def _render_format(home: StatePaths, vdir: Path, fmt: str, pandoc: "tools.Pandoc | str | None") -> str:
+def _render_format(home: StatePaths | None, vdir: Path, fmt: str, pandoc: "tools.Pandoc | str | None", *,
+                   engine: tuple[str, str] | None = None, citeproc: bool = True, env: dict | None = None,
+                   offline: bool = False) -> str:
+    """Render `vdir/manuscript.md` to `fmt`. Standalone callers pass an already probed PDF `engine`, may skip
+    citeproc when they have no bibliography, may add to the TeX environment, and may keep the engine offline
+    (Tectonic reads only its local cache); the defaults are native."""
     pandoc = tools.as_pandoc(pandoc)
     if not pandoc.ok:
         return f"error: {pandoc.blocked}"
-    base = ["manuscript.md", "--citeproc", "--bibliography", "references.json", "-s",
+    base = ["manuscript.md", *(["--citeproc", "--bibliography", "references.json"] if citeproc else []), "-s",
             "--metadata", f"pagetitle={_title(vdir)}"]
     if fmt == "html":
         r = pandoc.run(base + [pandoc.mathml_arg, "-o", "manuscript.html"], cwd=vdir, timeout=120)
     elif fmt == "pdf":
-        engine = tools.pdf_engine(home)
+        engine = engine or tools.pdf_engine(home)
         if not engine:
             return "error: no frozen PDF engine (install xelatex or tectonic, run `maliang doctor`)"
         # Captions already carry the host's "Table n:"/"Figure n:" numbering (needed for HTML);
         # stop LaTeX from adding its own label a second time.
         (vdir / ".pdf-header.tex").write_text("\\usepackage{caption}\n\\captionsetup{labelformat=empty}\n")
-        r = pandoc.run(base + tools.pdf_args(engine) + ["--include-in-header=.pdf-header.tex", "-o", "manuscript.pdf"],
-                       cwd=vdir, timeout=300, env=tools.TEX_ENV)
+        r = pandoc.run(base + tools.pdf_args(engine, offline) + ["--include-in-header=.pdf-header.tex", "-o", "manuscript.pdf"],
+                       cwd=vdir, timeout=300, env={**tools.TEX_ENV, **(env or {})})
     else:
         return f"error: unknown format {fmt}"
     if r is None:

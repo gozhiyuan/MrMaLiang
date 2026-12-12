@@ -123,5 +123,9 @@ if [ -n "$PANDOC" ]; then
   fi
 fi
 
+step "standalone render stays offline (real Pandoc and Tectonic, loopback proxies)"
+"$PY" "$PROJECT/scripts/offline_render_check.py" "$TMP/bin/mrmaliang" | tee "$TMP/offline.txt"
+grep -qE "^offline: (ok|skipped)" "$TMP/offline.txt" || fail "offline render check failed"
+
 [ ! -e "$TMP/REAL_CLAUDE_INVOKED" ] || fail "the real claude CLI was invoked"
 echo "INSTALL TEST PASSED"

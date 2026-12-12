@@ -25,7 +25,8 @@ GATES = [verb for verb, entry in ENTRIES.items() if entry["gate"]]
 
 def _argv(verb, project, target):
     paths = {"project": project, "bundle": project / "bundle", "manuscript": project / "manuscript.md",
-             "claims": project / "claims.jsonl", "assets": project / "assets", "report": target}
+             "claims": project / "claims.jsonl", "assets": project / "assets", "sources": project / "sources",
+             "out_dir": target.with_name(target.stem + "-out"), "report": target}
     return [str(paths[arg[1:-1]]) if arg.startswith("{") else arg for arg in ENTRIES[verb]["command"][1:]]
 
 
@@ -37,10 +38,15 @@ def _assert_report(verb, target, code, status):
     assert report["check_ids"] and report["findings"]
     assert {finding["id"] for finding in report["findings"]} == set(report["check_ids"])
     assert set(DECLARED[verb]["required_tools"]) <= set(report["tools"])
-    assert report["outputs"] == []
+    writes = "{out_dir}" in DECLARED[verb]["command"]
+    # Producers publish outputs only on a pass; gates and doctor never write any.
+    assert bool(report["outputs"]) == (writes and status == "pass")
     assert ("delivery" in report) == (not DECLARED[verb]["gate"])
     if not DECLARED[verb]["gate"]:
-        assert report["delivery"] == ("complete" if status == "pass" else "partial")
+        if status != "pass":
+            assert report["delivery"] == "partial"
+        elif not writes:
+            assert report["delivery"] == "complete"
     return report
 
 
@@ -54,8 +60,11 @@ def pandoc_stub(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     path = bin_dir / "pandoc"
+    # Writes a placeholder for `-o FILE` (render) and an empty AST otherwise (content policy checks).
     path.write_text("#!/bin/sh\ncase \"$1\" in\n  --version) printf 'pandoc 3.14\\nhttps://pandoc.org\\n' ;;\n"
-                    "  *) printf '{\"blocks\":[],\"meta\":{},\"pandoc-api-version\":[1,23]}\\n' ;;\nesac\n")
+                    "  *) out=; prev=; for a in \"$@\"; do [ \"$prev\" = -o ] && out=$a; prev=$a; done\n"
+                    "     if [ -n \"$out\" ]; then printf 'rendered %s\\n' \"$out\" > \"$out\"; else\n"
+                    "     printf '{\"blocks\":[],\"meta\":{},\"pandoc-api-version\":[1,23]}\\n'; fi ;;\nesac\n")
     path.chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.delenv("MRMALIANG_HOME", raising=False)
@@ -78,6 +87,8 @@ def project(tmp_path, pandoc_stub):
              "explanation": "Verified citation", "evidence": evidence}]
     (root / "claims.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
     (root / "assets").mkdir()
+    (root / "sources").mkdir()
+    shutil.copy(source, root / "sources" / "paper.md")
     for verb in GATES[:-1]:
         _run(verb, root, root / "reports" / f"{verb}.json", "pass")
     return root
@@ -96,6 +107,10 @@ def test_each_verb_passes_and_writes_deterministic_reports(verb, project, tmp_pa
                 "manuscript": "manuscript.md", "claims": "claims.jsonl",
             }.get(row["name"], row["name"])
             assert row["sha256"] == hashlib.sha256((root / row["path"]).read_bytes()).hexdigest()
+        out = target.with_name(target.stem + "-out")
+        for row in report["outputs"]:
+            assert row["name"] == "out_dir"
+            assert row["sha256"] == hashlib.sha256((out / row["path"]).read_bytes()).hexdigest()
     assert first.read_bytes() == second.read_bytes()
 
 
@@ -130,13 +145,20 @@ def test_declared_unimplemented_verb_reports_invalid(verb, tmp_path, capsys):
     assert f"{verb} is declared in validators.json but not implemented" in capsys.readouterr().err
     assert not out.exists()
 
+    # A report inside the output directory is never written, not even for an unimplemented verb.
+    assert gate_cli.main(args) == 2
+    assert f"{verb} is declared in validators.json but not implemented" in capsys.readouterr().err
+    assert not out.exists()
+
+    target = tmp_path / "report.json"
+    args[args.index("--report") + 1] = str(target)
     report = _assert_report(verb, target, gate_cli.main(args), "invalid")
     assert report["check_ids"] == ["input.unimplemented"]
     assert report["inputs"] == [] and report["directory_digests"] == []
     message = f"{verb} is declared in validators.json but not implemented in {report['version']}"
     assert report["findings"][0]["message"] == message
     assert message in capsys.readouterr().err
-    assert list(out.iterdir()) == [target]
+    assert not out.exists()
 
 
 @pytest.mark.parametrize("equals", [False, True])
@@ -192,6 +214,7 @@ def test_startup_failure_can_report_inside_the_readiness_project(project, tmp_pa
 @pytest.mark.parametrize(("verb", "rel"), [
     ("validate-bundle", "bundle"), ("validate-manuscript", "manuscript.md"),
     ("validate-claims", "claims.jsonl"), ("validate-assets", "assets"), ("validate-readiness", "."),
+    ("prepare-sources", "sources"), ("render", "manuscript.md"), ("render", "assets"),
 ])
 def test_missing_input_is_invalid(verb, rel, project, tmp_path):
     path = project / rel
@@ -377,3 +400,13 @@ def test_gate_refuses_a_pass_when_inputs_change_during_a_check(project, tmp_path
     monkeypatch.setitem(gate_cli.VERBS, "validate-manuscript", mutate)
     report = _run("validate-manuscript", project, tmp_path / "report.json", "invalid")
     assert report["findings"][-1]["message"] == "The manuscript input changed during validation"
+
+
+def test_readiness_report_may_use_a_producer_name_in_the_project_reports(project):
+    """Only the four gate reports readiness reads are reserved; producers did not widen that set."""
+    _run("validate-readiness", project, project / "reports" / "render.json", "pass")
+
+
+def test_readiness_reserves_exact_report_filenames(project):
+    """Only reports/validate-*.json are read by readiness; other names, even with the same stem, are free."""
+    _run("validate-readiness", project, project / "reports" / "validate-bundle.txt", "pass")

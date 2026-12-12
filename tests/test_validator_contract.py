@@ -138,7 +138,10 @@ def test_manifest_lists_planned_gates_and_producers(contract):
     assert len(contract.entries) == len(contract.manifest["validators"]), "duplicate names"
     assert set(contract.entries) == GATES | PRODUCERS
     assert {n for n, v in contract.entries.items() if v["gate"]} == GATES
-    assert {n for n, v in contract.entries.items() if v["implemented"]} == GATES | {"mrmaliang.doctor"}
+    assert {n for n, v in contract.entries.items() if v["implemented"]} == GATES | {
+        "mrmaliang.doctor", "mrmaliang.prepare-sources", "mrmaliang.render"}
+    # package is entangled with MalaClaw Home paths and stays declared for a later phase.
+    assert contract.entries["mrmaliang.package"]["implemented"] is False
     assert all(v["network"] is False for v in contract.entries.values())
 
 
@@ -177,7 +180,7 @@ def test_implemented_manifest_and_cli_verbs_match(contract):
     entries = {v["command"][1]: v for v in contract.entries.values() if v["implemented"]}
     assert set(entries) == set(cli.VERBS)
     assert cli.STARTUP_TOOLS == {
-        **{verb: tuple(entry["required_tools"]) for verb, entry in entries.items() if entry["gate"]},
+        **{verb: tuple(entry["required_tools"]) for verb, entry in entries.items() if verb != "doctor"},
         "doctor": tuple(sorted({tool for entry in entries.values() for tool in entry["required_tools"]})),
     }
     parser = cli._parser(entries)
@@ -186,7 +189,10 @@ def test_implemented_manifest_and_cli_verbs_match(contract):
         assert args.verb == verb and args.report == Path("/report")
         for item in entry["inputs"]:
             assert getattr(args, item["name"]) == Path("/", item["name"])
+        if "{out_dir}" in entry["command"]:
+            assert args.out_dir == Path("/out_dir") and verb in cli.PRODUCERS
         assert callable(cli.VERBS[verb])
+    assert {verb for verb, entry in entries.items() if not entry["gate"]} == cli.NOT_GATES
 
 
 def test_manifest_schema_rejects_a_bad_exit_code_table(contract):

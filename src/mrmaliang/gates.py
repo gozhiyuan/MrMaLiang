@@ -20,6 +20,10 @@ from .paths import LocalPaths
 from .sources import MANIFEST, Bundle, load_bundle
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
+# The gate reports validate-readiness reads from <project>/reports/, with the inputs each one covers.
+READINESS_PREREQUISITES = {"validate-bundle": ("bundle",), "validate-manuscript": ("manuscript", "bundle"),
+                           "validate-claims": ("manuscript", "claims", "bundle"),
+                           "validate-assets": ("manuscript", "assets")}
 SOURCE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -227,9 +231,6 @@ def validate_readiness(report: Report, inputs: dict[str, Path], pandoc: tools.Pa
     project = inputs["project"]
     paths = {"manuscript": project / "manuscript.md", "bundle": project / "bundle",
              "claims": project / "claims.jsonl", "assets": project / "assets"}
-    prerequisites = {"validate-bundle": ("bundle",), "validate-manuscript": ("manuscript", "bundle"),
-                     "validate-claims": ("manuscript", "claims", "bundle"),
-                     "validate-assets": ("manuscript", "assets")}
     schema = Draft202012Validator(_json_object(report_schema_path()))
     validator_version = version("mrmaliang")
     schema_major = report.schema_version.partition(".")[0]
@@ -237,7 +238,7 @@ def validate_readiness(report: Report, inputs: dict[str, Path], pandoc: tools.Pa
     for name, path in paths.items():
         kind = "directory" if name in {"bundle", "assets"} else "file"
         current[name] = input_files(path, kind)
-    for verb, names in prerequisites.items():
+    for verb, names in READINESS_PREREQUISITES.items():
         check = f"readiness.{verb}"
         path = project / "reports" / f"{verb}.json"
         if not path.exists():
