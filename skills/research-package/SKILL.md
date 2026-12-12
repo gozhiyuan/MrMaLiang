@@ -30,12 +30,12 @@ is out of date: say so and stop.
 
 ## Procedure: render a preview
 
-1. Choose a new output directory outside the project, for example `<runs>/render-1`. It must not exist yet
-   (or must be empty) and must not sit inside the manuscript or the assets directory.
+1. Create a new run directory `<run>` (see Reading a report). The output directory `<run>/render` must not
+   exist yet; it is outside the project and not inside the manuscript or the assets directory.
 2. Render:
 
    ```bash
-   mrmaliang render --manuscript <project>/manuscript.md --assets <project>/assets --out <runs>/render-1 --report <runs>/render-1.json
+   mrmaliang render --manuscript <project>/manuscript.md --assets <project>/assets --out <run>/render --report <run>/render.json
    ```
 
 3. Read `status` and `delivery` from the report:
@@ -50,8 +50,11 @@ is out of date: say so and stop.
 
 ## Reading a report
 
-Before each run, delete any old file at the `--report` path, so an earlier report can never be mistaken for
-this run's. Accept a result only when all of these hold; otherwise treat the run as **error**:
+Give every run a fresh report path that does not exist yet: create a new run directory `<run>` under
+`<runs>/` for each CLI run (for example `<runs>/0007/`) and never reuse one. **Never delete, move or overwrite
+anything at a report path before a run**: the CLI checks the path against its inputs and outputs and refuses
+a collision itself (exit 2, nothing written). Accept a result only when all of these hold; otherwise treat the
+run as **error**:
 
 - the process exited on its own within the verb's `timeout_seconds` in `validators.json` (a timeout or a
   signal is an error) with an exit code from 0 to 4;

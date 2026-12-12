@@ -30,8 +30,8 @@ Keep one project directory per manuscript. Later skills rely on this layout:
 <project>/completion.json    title, sections, gaps, central_claims (research-draft)
 <project>/assets/            figures/<id>/ and tables/<id>/ (create it empty if there are none)
 <project>/claims.jsonl       the review ledger (research-review)
-<project>/reports/<verb>.json  the latest gate report for each gate
-<runs>/                      scratch reports and producer outputs, outside the project
+<project>/reports/<verb>.json  accepted gate passes, promoted there by research-readiness
+<runs>/<run>/                one new directory per CLI run, for its report (and render output), outside the project
 ```
 
 Keep the user's raw source files outside `<project>/bundle/`.
@@ -41,7 +41,7 @@ Keep the user's raw source files outside `<project>/bundle/`.
 1. Check the environment:
 
    ```bash
-   mrmaliang doctor --report <runs>/doctor.json
+   mrmaliang doctor --report <run>/doctor.json
    ```
 
    Exit 3 means a required tool (Pandoc, pypdf or matplotlib) is missing. Stop and report it (see Blocked).
@@ -49,7 +49,7 @@ Keep the user's raw source files outside `<project>/bundle/`.
    sources directory:
 
    ```bash
-   mrmaliang prepare-sources --sources <sources> --out <project>/bundle --report <runs>/prepare-sources.json
+   mrmaliang prepare-sources --sources <sources> --out <project>/bundle --report <run>/prepare-sources.json
    ```
 
    It reads every `.md`, `.markdown`, `.txt` and `.pdf` file recursively and keys them `src01`, `src02`, ...
@@ -61,7 +61,7 @@ Keep the user's raw source files outside `<project>/bundle/`.
 3. Check the bundle with the gate:
 
    ```bash
-   mrmaliang validate-bundle --bundle <project>/bundle --report <project>/reports/validate-bundle.json
+   mrmaliang validate-bundle --bundle <project>/bundle --report <run>/validate-bundle.json
    ```
 
 4. Hand the drafting step the bundle path. `<project>/bundle/catalogue.md` lists each source key with its
@@ -71,8 +71,11 @@ Keep the user's raw source files outside `<project>/bundle/`.
 
 ## Reading a report
 
-Before each run, delete any old file at the `--report` path, so an earlier report can never be mistaken for
-this run's. Accept a result only when all of these hold; otherwise treat the run as **error**:
+Give every run a fresh report path that does not exist yet: create a new run directory `<run>` under
+`<runs>/` for each CLI run (for example `<runs>/0007/`) and never reuse one. **Never delete, move or overwrite
+anything at a report path before a run**: the CLI checks the path against its inputs and outputs and refuses
+a collision itself (exit 2, nothing written). Accept a result only when all of these hold; otherwise treat the
+run as **error**:
 
 - the process exited on its own within the verb's `timeout_seconds` in `validators.json` (a timeout or a
   signal is an error) with an exit code from 0 to 4;

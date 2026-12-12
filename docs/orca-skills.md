@@ -37,7 +37,8 @@ command in the skill uses the manifest's flags.
    (sentences and citations); its checks of figures, tables and equations go in the advisory report, and
    `validate-assets` stays the technical gate for assets.
 4. If a gate fails, the author follows `research-revise`. A revised manuscript needs a fresh review.
-5. `research-readiness` reruns the four gates into `<project>/reports/` and runs `validate-readiness`. Until
+5. `research-readiness` reruns the four gates, promotes each accepted pass into `<project>/reports/`, and runs
+   `validate-readiness`. Until
    a person attests each cited source's identity, readiness fails on `readiness.citation_identity`. Agents
    never create or edit the trust files (`attestations.jsonl`, `resolutions.json`), not even for a person.
 6. `research-package` renders an HTML (and, with a PDF engine, PDF) preview. It reports a partial delivery
@@ -45,9 +46,11 @@ command in the skill uses the manifest's flags.
 
 ## Reading outcomes
 
-Every normal run writes one JSON report. An agent trusts it only if the run ended within the verb's
-`timeout_seconds`, the report is new, validates against the report schema, names the verb that ran in
-`operation`, and its `status` matches the exit code. Anything else, including a missing report, is `error`.
+Every normal run writes one JSON report. Each run gets a new run directory for its report; an agent never
+deletes or overwrites anything at a report path before a run, and leaves collisions to the CLI's own checks.
+An agent trusts a report only if the run ended within the verb's `timeout_seconds`, the report validates
+against the report schema, names the verb that ran in `operation`, and its `status` matches the exit code.
+Anything else, including a missing report, is `error`.
 
 | Exit | Status | What the agent does |
 |---|---|---|
@@ -76,10 +79,11 @@ protected copy of the project that the agent can read but cannot write or replac
 author and reviewer outputs come from `tests/fixtures/rehearsal/`, and the script invokes only the
 `mrmaliang` CLI. A seeded bad draft fails `validate-manuscript` and `validate-claims`. After the revision both
 pass. Readiness fails until a sandboxed, digest-bound record is added (a test input standing in for the
-person), then passes. `render` runs with Pandoc and no PDF engine on its `PATH`, so it is always an HTML-only
-pass with `delivery: partial`. Running `validate-manuscript` without Pandoc on `PATH` is blocked (exit 3).
-Every report is checked against the report schema, and every expected failure must carry its exact expected
-findings.
+person), then passes. `render` runs with a tool record (`MRMALIANG_HOME`) whose `pdf_engine` is null, so it is
+always an HTML-only pass with `delivery: partial`. Running `validate-manuscript` without Pandoc on `PATH` is blocked (exit 3).
+Every report goes to a fresh run directory and is checked against the report schema. The seeded draft, the
+first review, the first readiness run and the blocked run must carry exactly their expected error findings;
+the obligation-discovery runs are checked by the set of obligations they list.
 
 ```bash
 python -I scripts/offline_skill_rehearsal.py --cli "$(command -v mrmaliang)" --transcript rehearsal.json

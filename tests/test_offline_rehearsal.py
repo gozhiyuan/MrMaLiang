@@ -82,6 +82,33 @@ def test_producers_are_never_counted_as_gates(transcript):
     assert all(step["verb"] in gates for step in transcript["gate_steps"])
 
 
+def test_every_run_reports_into_its_own_fresh_directory(transcript):
+    reports = [Path(s["report"]) for s in transcript["steps"] if "verb" in s]
+    assert len({r.parent for r in reports}) == len(reports)
+    assert all(r.parent.parent.name == "runs" for r in reports)
+
+
+def test_render_pdf_engine_is_isolated_by_the_tool_record(transcript):
+    render = next(s for s in transcript["steps"] if s.get("verb") == "mrmaliang.render")
+    assert render["tools"].get("pandoc") and not render["tools"].get("xelatex") and not render["tools"].get("tectonic")
+
+
+def test_pandoc_wrapper_with_an_env_shebang_still_renders(tmp_path):
+    """A Pandoc wrapper that needs `sh` from PATH works: render keeps PATH and isolates only the PDF engine."""
+    pandoc = shutil.which("pandoc")
+    if pandoc is None:  # CI has Pandoc and fails on any skip
+        pytest.skip("pandoc not available")
+    wrapper = tmp_path / "wrapper-bin"
+    wrapper.mkdir()
+    (wrapper / "pandoc").write_text(f'#!/usr/bin/env sh\nexec "{pandoc}" "$@"\n')
+    (wrapper / "pandoc").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "MRMALIANG_HOME"}
+    env["PATH"] = f"{wrapper}{os.pathsep}{env['PATH']}"
+    proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--cli", str(CLI), "--block-malaclaw",
+                           "--work", str(tmp_path / "work")], capture_output=True, text=True, timeout=600, env=env)
+    assert proc.returncode == 0 and "rehearsal: ok" in proc.stdout, proc.stdout + proc.stderr
+
+
 def test_missing_tool_is_blocked_not_failed(transcript):
     blocked = _statuses(transcript["steps"], "blocked")
     assert blocked == [("mrmaliang.validate-manuscript", "blocked")]

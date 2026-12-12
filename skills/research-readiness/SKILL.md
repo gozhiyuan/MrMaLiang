@@ -25,28 +25,35 @@ Pass **absolute paths**. Producer results (prepare-sources, render, doctor) neve
 
 1. Confirm the layout: `<project>/manuscript.md`, `<project>/claims.jsonl`, `<project>/bundle/` and
    `<project>/assets/` (an empty directory is fine).
-2. Rerun the four prerequisite gates so their reports describe the current files. The readiness gate reads
-   exactly these four report paths:
+2. Rerun the four prerequisite gates so their reports describe the current files. Run each command in its
+   own new run directory `<run>` (see Reading a report):
 
    ```bash
-   mrmaliang validate-bundle --bundle <project>/bundle --report <project>/reports/validate-bundle.json
-   mrmaliang validate-manuscript --manuscript <project>/manuscript.md --bundle <project>/bundle --report <project>/reports/validate-manuscript.json
-   mrmaliang validate-claims --manuscript <project>/manuscript.md --claims <project>/claims.jsonl --bundle <project>/bundle --report <project>/reports/validate-claims.json
-   mrmaliang validate-assets --manuscript <project>/manuscript.md --assets <project>/assets --report <project>/reports/validate-assets.json
+   mrmaliang validate-bundle --bundle <project>/bundle --report <run>/validate-bundle.json
+   mrmaliang validate-manuscript --manuscript <project>/manuscript.md --bundle <project>/bundle --report <run>/validate-manuscript.json
+   mrmaliang validate-claims --manuscript <project>/manuscript.md --claims <project>/claims.jsonl --bundle <project>/bundle --report <run>/validate-claims.json
+   mrmaliang validate-assets --manuscript <project>/manuscript.md --assets <project>/assets --report <run>/validate-assets.json
    ```
 
-   If any of them does not pass, stop and route it: manuscript and asset failures to research-revise, claims
+   Check each report as described under Reading a report. Then **promote** each accepted `pass`: copy
+   `<run>/<verb>.json` to `<project>/reports/<verb>.json`, the exact paths the readiness gate reads
+   (`validate-bundle.json`, `validate-manuscript.json`, `validate-claims.json`, `validate-assets.json`).
+   `<project>/reports/` must be a plain directory you created, not a symlink. Never promote a report that
+   did not pass or did not check out. If any of them does not pass, stop and route it: manuscript and asset failures to research-revise, claims
    failures to research-review (coverage) or research-revise (verdicts), blocked runs to the environment.
 3. Run the readiness gate:
 
    ```bash
-   mrmaliang validate-readiness --project <project> --report <project>/reports/validate-readiness.json
+   mrmaliang validate-readiness --project <project> --report <run>/validate-readiness.json
    ```
 
 ## Reading the readiness report
 
-Before each run, delete any old file at the `--report` path, so an earlier report can never be mistaken for
-this run's. Accept a result only when all of these hold; otherwise treat the run as **error**:
+Give every run a fresh report path that does not exist yet: create a new run directory `<run>` under
+`<runs>/` for each CLI run (for example `<runs>/0007/`) and never reuse one. **Never delete, move or overwrite
+anything at a report path before a run**: the CLI checks the path against its inputs and outputs and refuses
+a collision itself (exit 2, nothing written). Accept a result only when all of these hold; otherwise treat the
+run as **error**:
 
 - the process exited on its own within the verb's `timeout_seconds` in `validators.json` (a timeout or a
   signal is an error) with an exit code from 0 to 4;

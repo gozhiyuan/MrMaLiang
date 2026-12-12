@@ -18,11 +18,11 @@ Pass **absolute paths**. The gate never edits the ledger or the manuscript.
 
 ## Procedure
 
-1. **Discover the obligations.** Create an empty file `<runs>/empty.jsonl` (outside the project) and run the
+1. **Discover the obligations.** Create a new run directory `<run>` and an empty file `<run>/empty.jsonl` in it, and run the
    gate against it:
 
    ```bash
-   mrmaliang validate-claims --manuscript <project>/manuscript.md --claims <runs>/empty.jsonl --bundle <project>/bundle --report <runs>/obligations.json
+   mrmaliang validate-claims --manuscript <project>/manuscript.md --claims <run>/empty.jsonl --bundle <project>/bundle --report <run>/obligations.json
    ```
 
    It exits 1. Every `error` finding with id `claims.coverage` carries one obligation key in `claim_ref`
@@ -34,7 +34,7 @@ Pass **absolute paths**. The gate never edits the ledger or the manuscript.
 3. **Check the ledger** with the gate on the real ledger:
 
    ```bash
-   mrmaliang validate-claims --manuscript <project>/manuscript.md --claims <project>/claims.jsonl --bundle <project>/bundle --report <project>/reports/validate-claims.json
+   mrmaliang validate-claims --manuscript <project>/manuscript.md --claims <project>/claims.jsonl --bundle <project>/bundle --report <run>/validate-claims.json
    ```
 
    A classification can add obligations. If any `claims.coverage` error remains, assess those obligations
@@ -101,8 +101,11 @@ concrete suggested change; then what you could not assess.
 
 ## Reading a report
 
-Before each run, delete any old file at the `--report` path, so an earlier report can never be mistaken for
-this run's. Accept a result only when all of these hold; otherwise treat the run as **error**:
+Give every run a fresh report path that does not exist yet: create a new run directory `<run>` under
+`<runs>/` for each CLI run (for example `<runs>/0007/`) and never reuse one. **Never delete, move or overwrite
+anything at a report path before a run**: the CLI checks the path against its inputs and outputs and refuses
+a collision itself (exit 2, nothing written). Accept a result only when all of these hold; otherwise treat the
+run as **error**:
 
 - the process exited on its own within the verb's `timeout_seconds` in `validators.json` (a timeout or a
   signal is an error) with an exit code from 0 to 4;

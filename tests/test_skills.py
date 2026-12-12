@@ -150,3 +150,13 @@ def test_skills_treat_untrusted_reports_as_errors(name):
     _, body = _skill(name)
     assert "validator-report.schema.json" in body and "`operation`" in body and "timeout_seconds" in body
     assert "A missing or malformed report is an error, never a pass." in body
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_reports_go_to_a_fresh_run_directory_and_nothing_is_deleted_first(name):
+    _, body = _skill(name)
+    assert "Never delete, move or overwrite" in body and "delete any old file" not in body
+    for block in FENCE.findall(body):
+        for match in COMMAND.finditer(block):
+            report = match.group(2).split("--report ")[1].split()[0]
+            assert report.startswith("<run>/"), (name, match.group(0))

@@ -20,7 +20,8 @@ Pass **absolute paths**.
 
 ## Inputs
 
-- The latest reports in `<project>/reports/`: every `error` finding of a `fail` report is a requested change.
+- The latest accepted report of each gate (in its run directory): every `error` finding of a `fail` report is a
+  requested change.
 - `<project>/claims.jsonl` and `<project>/review/report.md` from research-review, when present. Rows whose
   verdict is not `supported`, or whose severity is `critical` or `major`, are the reviewer's findings.
 - The user's revision request, when there is one.
@@ -38,8 +39,8 @@ Pass **absolute paths**.
 6. Rerun both gates:
 
    ```bash
-   mrmaliang validate-manuscript --manuscript <project>/manuscript.md --bundle <project>/bundle --report <project>/reports/validate-manuscript.json
-   mrmaliang validate-assets --manuscript <project>/manuscript.md --assets <project>/assets --report <project>/reports/validate-assets.json
+   mrmaliang validate-manuscript --manuscript <project>/manuscript.md --bundle <project>/bundle --report <run>/validate-manuscript.json
+   mrmaliang validate-assets --manuscript <project>/manuscript.md --assets <project>/assets --report <run>/validate-assets.json
    ```
 
 7. The old ledger no longer matches the revised manuscript. Send the manuscript back to research-review
@@ -49,8 +50,11 @@ Never delete the manuscript, and never invent sources, numbers or results.
 
 ## Reading a report
 
-Before each run, delete any old file at the `--report` path, so an earlier report can never be mistaken for
-this run's. Accept a result only when all of these hold; otherwise treat the run as **error**:
+Give every run a fresh report path that does not exist yet: create a new run directory `<run>` under
+`<runs>/` for each CLI run (for example `<runs>/0007/`) and never reuse one. **Never delete, move or overwrite
+anything at a report path before a run**: the CLI checks the path against its inputs and outputs and refuses
+a collision itself (exit 2, nothing written). Accept a result only when all of these hold; otherwise treat the
+run as **error**:
 
 - the process exited on its own within the verb's `timeout_seconds` in `validators.json` (a timeout or a
   signal is an error) with an exit code from 0 to 4;

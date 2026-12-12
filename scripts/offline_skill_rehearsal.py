@@ -9,17 +9,18 @@ A deterministic fake model plays the author and the reviewer: it copies canned o
               exactly those; validate-claims fails on the reviewer's findings
     revise    fake author fixes the draft; validate-manuscript passes
     review    fresh review of the revision; validate-claims passes
-    readiness the four gates rerun into reports/; validate-readiness fails on unverified source identity,
-              a synthetic person attests the sources, validate-readiness passes
-    package   render, with Pandoc and no PDF engine on its PATH, is an HTML-only producer pass with delivery
+    readiness the four gates rerun, each pass promoted into reports/; validate-readiness fails on unverified source identity,
+              a sandboxed digest-bound test record is added, validate-readiness passes
+    package   render, with a tool record whose pdf_engine is null, is an HTML-only producer pass with delivery
               partial (never counted as a pass); package is declared but not implemented, so it is not run
     blocked   validate-manuscript with no Pandoc on PATH is blocked (exit 3)
 
 It must run where MalaClaw is not installed (CI's standalone job). With --block-malaclaw it shadows the
 `malaclaw` package for every CLI run, for environments where it is installed. MalaClaw is looked for with
 `importlib.util.find_spec` in the CLI's interpreter, which runs none of its code. Every report is checked
-against the report schema, its operation and the exit code, and each expected failure must have its exact
-expected findings. Validation needs Pandoc on
+against the report schema, its operation and the exit code. Every report goes to a fresh run directory;
+nothing is deleted before a run. The seeded draft, first review, first readiness and blocked runs must carry
+exactly their expected error findings; the obligation-discovery runs are checked by the obligations they list. Validation needs Pandoc on
 PATH. Nothing here opens a network connection, and every CLI run gets dead proxy settings.
 
 Exit codes: 0 every step matched the expected outcome, 1 a step did not, 2 MalaClaw is importable or the
@@ -96,19 +97,31 @@ class Rehearsal:
         self.runs = work / "runs"
         self.steps: list[dict] = []
         self.mismatches: list[str] = []
+        self.run_count = 0
 
     def note(self, label: str, text: str) -> None:
         self.steps.append({"label": label, "note": text})
         print(f"     {label}: {text}")
 
+    def new_run_dir(self, label: str, verb: str) -> Path:
+        """A fresh directory for one CLI run. Report paths are never reused and nothing is deleted before a
+        run: the CLI's own containment checks handle any collision."""
+        self.run_count += 1
+        run_dir = self.runs / f"{self.run_count:02d}-{label.replace(' ', '-')}-{verb}"
+        run_dir.mkdir(parents=True)  # fails if it exists: a run directory is never reused
+        return run_dir
+
     def run(self, label: str, verb: str, expect: str, env: dict[str, str] | None = None, **paths: Path) -> dict:
         entry = self.entries[verb]
         if not entry["implemented"]:  # the skills never run an unimplemented entry
             raise AssertionError(f"{verb} is not implemented; the rehearsal must not run it")
+        run_dir = self.new_run_dir(label, verb)
+        paths["report"] = run_dir / f"{verb}.json"
+        if "{out_dir}" in entry["command"]:
+            paths.setdefault("out_dir", run_dir / "out")
         argv = [str(self.cli)]
         for arg in entry["command"][1:]:
             argv.append(str(paths[arg[1:-1]]) if arg.startswith("{") else arg)
-        paths["report"].unlink(missing_ok=True)  # an earlier report must never stand in for this run's
         try:
             proc = subprocess.run(argv, env=env or self.env, capture_output=True, text=True,
                                   timeout=entry["timeout_seconds"])
@@ -141,7 +154,16 @@ class Rehearsal:
         for error in step["errors"]:
             print(f"       error {error}")
         step["findings"] = findings
+        step["tools"] = (report or {}).get("tools", {})
         return step
+
+    def promote(self, step: dict, verb: str) -> None:
+        """research-readiness: copy an accepted gate pass to the canonical path validate-readiness reads.
+        `reports/` is a plain directory the rehearsal created; only a validated pass report is copied."""
+        if step["status"] != "pass" or step["verb"] != f"mrmaliang.{verb}":
+            self.mismatches.append(f"{step['label']}: refusing to promote a {step['status']} {step['verb']} report")
+            return
+        shutil.copyfile(step["report"], self.project / "reports" / f"{verb}.json")
 
     def read_report(self, path: Path, verb: str, status: str) -> tuple[dict | None, str | None]:
         """The report, and why it cannot be trusted (None if it can): it must exist, parse, validate against
@@ -172,20 +194,20 @@ class Rehearsal:
         for f in unmatched:
             self.mismatches.append(f"{step['label']}: {step['verb']} has an unexpected error {f['id']}: {f['message']}")
 
-    def gate_paths(self, verb: str, report: Path | None = None) -> dict[str, Path]:
+    def gate_paths(self, verb: str) -> dict[str, Path]:
         p = self.project
         base = {"validate-bundle": {"bundle": p / "bundle"},
                 "validate-manuscript": {"manuscript": p / "manuscript.md", "bundle": p / "bundle"},
                 "validate-claims": {"manuscript": p / "manuscript.md", "claims": p / "claims.jsonl",
                                     "bundle": p / "bundle"},
                 "validate-assets": {"manuscript": p / "manuscript.md", "assets": p / "assets"}}[verb]
-        return {**base, "report": report or p / "reports" / f"{verb}.json"}
+        return base
 
     def discover_obligations(self, label: str) -> set[str]:
         """research-review step 1: validate-claims on an empty ledger lists every obligation."""
         empty = self.runs / f"{label}-empty.jsonl"
         empty.write_text("")
-        paths = {**self.gate_paths("validate-claims", self.runs / f"{label}-obligations.json"), "claims": empty}
+        paths = {**self.gate_paths("validate-claims"), "claims": empty}
         step = self.run(f"{label} obligations", "validate-claims", "fail", **paths)
         return {f["claim_ref"] for f in step["findings"]
                 if f.get("id") == "claims.coverage" and f.get("severity") == "error" and f.get("claim_ref")}
@@ -225,11 +247,11 @@ def rehearse(r: Rehearsal, model: FakeModel) -> int:
         shutil.copyfile(FIXTURES / name, sources / name)
 
     print("== research-evidence")
-    if r.run("evidence", "doctor", "pass", report=runs / "doctor.json")["status"] == "blocked":
+    doctor = r.run("evidence", "doctor", "pass")
+    if doctor["status"] == "blocked":
         print("blocked: a required tool is missing (see doctor above); the rehearsal needs Pandoc on PATH")
         return 3
-    prep = r.run("evidence", "prepare-sources", "pass", sources=sources, out_dir=project / "bundle",
-                 report=runs / "prepare-sources.json")
+    prep = r.run("evidence", "prepare-sources", "pass", sources=sources, out_dir=project / "bundle")
     if prep["delivery"] != "complete":
         r.mismatches.append(f"evidence: prepare-sources delivery was {prep['delivery']}, expected complete")
     r.run("evidence", "validate-bundle", "pass", **r.gate_paths("validate-bundle"))
@@ -266,8 +288,8 @@ def rehearse(r: Rehearsal, model: FakeModel) -> int:
 
     print("== research-readiness")
     for verb in ("validate-bundle", "validate-manuscript", "validate-claims", "validate-assets"):
-        r.run("readiness", verb, "pass", **r.gate_paths(verb))
-    readiness = {"project": project, "report": project / "reports" / "validate-readiness.json"}
+        r.promote(r.run("readiness", verb, "pass", **r.gate_paths(verb)), verb)
+    readiness = {"project": project}
     first = r.run("readiness", "validate-readiness", "fail", **readiness)
     r.expect_errors(first, [("readiness.citation_identity", "unverified source identity: src01, src02")])
     # Test input only: a sandboxed, digest-bound record shows how attestation affects readiness. The skills
@@ -281,19 +303,22 @@ def rehearse(r: Rehearsal, model: FakeModel) -> int:
     r.run("readiness", "validate-readiness", "pass", **readiness)
 
     print("== research-package")
-    # A controlled tool path: Pandoc only, no PDF engine and no Tectonic cache, so the outcome does not depend on
-    # this machine (HTML only, delivery partial) and no PDF engine or cache is touched.
-    render_bin = r.work / "render-bin"
-    render_bin.mkdir()
+    # The PDF engine is isolated with a tool record whose pdf_engine is null, so render is HTML only with
+    # delivery partial on any machine and no PDF engine or cache is touched. PATH stays as it is, so a Pandoc
+    # wrapper keeps its shell. The record freezes the Pandoc doctor just probed (path, file hash, version).
     pandoc = shutil.which("pandoc", path=r.env.get("PATH"))
-    if pandoc is None:
-        r.mismatches.append("package: no pandoc on PATH for render")
+    render_env = dict(r.env)
+    if pandoc is None or not doctor["tools"].get("pandoc"):
+        r.mismatches.append("package: no Pandoc found for the render tool record")
     else:
-        (render_bin / "pandoc").symlink_to(Path(pandoc).resolve())
-    render_env = {k: v for k, v in r.env.items() if k != "TECTONIC_CACHE_DIR"}
-    render_env["PATH"] = str(render_bin)
+        home = r.work / "render-home"
+        home.mkdir()
+        record = {"pandoc": {"path": str(Path(pandoc).absolute()), "sha256": _sha(Path(pandoc).resolve()),
+                             "version": doctor["tools"]["pandoc"]}, "pdf_engine": None}
+        (home / "tools.json").write_text(json.dumps(record, indent=1))
+        render_env["MRMALIANG_HOME"] = str(home)
     rendered = r.run("package", "render", "pass", env=render_env, manuscript=project / "manuscript.md",
-                     assets=project / "assets", out_dir=runs / "render-1", report=runs / "render-1.json")
+                     assets=project / "assets")
     if rendered["delivery"] != "partial" or "manuscript.html" not in rendered["outputs"] or not any(
             w.startswith("render.pdf: No PDF engine found") for w in rendered["warnings"]):
         r.mismatches.append(f"package: expected an HTML-only partial render, got delivery {rendered['delivery']}, "
@@ -307,7 +332,7 @@ def rehearse(r: Rehearsal, model: FakeModel) -> int:
     empty_bin = r.work / "empty-bin"
     empty_bin.mkdir()
     blocked = r.run("blocked", "validate-manuscript", "blocked", env={**r.env, "PATH": str(empty_bin)},
-                    **r.gate_paths("validate-manuscript", runs / "blocked-validate-manuscript.json"))
+                    **r.gate_paths("validate-manuscript"))
     r.expect_errors(blocked, [("env.pandoc", "Pandoc executable was not found on PATH")])
     r.note("blocked", "environment problem, not a verdict on the manuscript: nothing is revised"
            if blocked["status"] == "blocked" else "expected blocked")
