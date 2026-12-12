@@ -35,6 +35,7 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -178,7 +179,16 @@ class Rehearsal:
         if step["status"] != "pass" or step["verb"] != f"mrmaliang.{verb}":
             self.mismatches.append(f"{step['label']}: refusing to promote a {step['status']} {step['verb']} report")
             return None
-        canonical = self.project / "reports" / f"{verb}.json"
+        reports = self.project / "reports"
+        try:
+            plain = stat.S_ISDIR(os.lstat(reports).st_mode)  # lstat: a symlink is never followed
+        except OSError:
+            plain = False
+        if not plain:
+            self.mismatches.append(f"{step['label']}: {reports} is not a plain directory (a symlink or missing); "
+                                   "not promoted")
+            return None
+        canonical = reports / f"{verb}.json"
         rerun = self.run(f"{step['label']} promote", verb, "pass", report=canonical,
                          **{name: Path(path) for name, path in step["paths"].items()})
         if rerun["status"] != "pass":

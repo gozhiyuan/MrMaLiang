@@ -50,6 +50,10 @@ Pass **absolute paths**. Producer results (prepare-sources, render, doctor) neve
    mrmaliang validate-assets --manuscript <project>/manuscript.md --assets <project>/assets --report <project>/reports/validate-assets.json
    ```
 
+   Before these reruns, check that `<project>/reports/` is a plain directory, never a symlink (inspect it
+   without following links, for example `test -d <project>/reports && test ! -L <project>/reports`). If it is
+   a symlink or anything else, report that and stop without promoting.
+
    Check each rerun like any report, and check that it has the same `status`, findings and `inputs` digests as
    the accepted run in step 2 (the gates are deterministic). If a rerun differs, or the CLI refuses the path
    (exit 2 and no report, with the reason on stderr), report that and stop. Do not fall back to copying.

@@ -204,3 +204,19 @@ def test_promotion_never_writes_through_an_aliased_canonical_path(tmp_path, alia
     assert ledger.read_bytes() == before
     assert canonical.is_symlink() if alias == "symlink" else os.stat(canonical).st_ino == os.stat(ledger).st_ino
     assert any("did not write" in m and "never copied" in m for m in r.mismatches)
+
+
+def test_promotion_refuses_a_symlinked_reports_directory(tmp_path):
+    r, accepted = _promotion_setup(tmp_path)
+    elsewhere = tmp_path / "other-project-reports"
+    elsewhere.mkdir()
+    victim = elsewhere / "validate-claims.json"
+    victim.write_text("synthetic report of another project\n")
+    reports = r.project / "reports"
+    reports.rmdir()
+    reports.symlink_to(elsewhere, target_is_directory=True)
+    runs_before = len([s for s in r.steps if "verb" in s])
+    assert r.promote(accepted, "validate-claims") is None
+    assert victim.read_text() == "synthetic report of another project\n"
+    assert len([s for s in r.steps if "verb" in s]) == runs_before  # the CLI was never invoked
+    assert any("not a plain directory" in m for m in r.mismatches)
