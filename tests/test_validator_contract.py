@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
 import shutil
 import tomllib
@@ -243,6 +244,7 @@ def test_report_paths_are_relative_to_their_named_argument(name, contract):
 
 @pytest.mark.parametrize("inside_out_dir", [False, True], ids=["external-report", "nested-report"])
 def test_golden_directory_digest_matches_fixture(contract, tmp_path, inside_out_dir):
+    from mrmaliang.digests import directory_files
     from mrmaliang.gate_report import Report
 
     expected = _example("directory-digest.json")
@@ -252,7 +254,13 @@ def test_golden_directory_digest_matches_fixture(contract, tmp_path, inside_out_
     target.write_text("{}\n", encoding="utf-8")
 
     report = Report(contract.entries[expected["operation"]], expected["schema_version"], tools=expected["tools"])
-    report.write(target, out_dir=out_dir)
+    # The report path is excluded from the out_dir digest (the contract's directory digest rule).
+    out_files = directory_files(out_dir, exclude=target)
+    fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        report.write(fd, target.name, out_files=out_files)
+    finally:
+        os.close(fd)
 
     actual = _load(target)
     contract.report_schema.validate(actual)

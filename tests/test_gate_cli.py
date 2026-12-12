@@ -410,3 +410,54 @@ def test_readiness_report_may_use_a_producer_name_in_the_project_reports(project
 def test_readiness_reserves_exact_report_filenames(project):
     """Only reports/validate-*.json are read by readiness; other names, even with the same stem, are free."""
     _run("validate-readiness", project, project / "reports" / "validate-bundle.txt", "pass")
+
+
+def _case_insensitive(root: Path) -> bool:
+    probe = root / "case-probe"
+    probe.mkdir()
+    try:
+        return (root / "CASE-PROBE").exists()
+    finally:
+        probe.rmdir()
+
+
+@pytest.mark.parametrize("alias", ["REPORTS/validate-readiness.json", "reports/VALIDATE-READINESS.json",
+                                   "../PROJECT/reports/validate-readiness.json"])
+def test_readiness_report_under_a_case_alias_excludes_itself(project, alias):
+    """On a case-insensitive filesystem a case variant names the same report; rerunning must not digest it."""
+    if not _case_insensitive(project.parent):
+        pytest.skip("the filesystem is case-sensitive, so a case variant is a different path")
+    path = project / alias
+    _run("validate-readiness", project, path, "pass")
+    first = path.read_bytes()
+    report = _run("validate-readiness", project, path, "pass")
+    assert path.read_bytes() == first
+    assert not [row for row in report["inputs"] if "readiness" in row["path"].casefold()]
+
+
+@pytest.mark.parametrize("alias", ["REPORTS/validate-bundle.json", "reports/VALIDATE-BUNDLE.json", "Manuscript.md",
+                                   "../PROJECT/reports/validate-claims.json", "../PROJECT/BUNDLE/report.json"])
+def test_readiness_reserved_entries_are_refused_under_a_case_alias(project, alias, capsys):
+    """The exact predecessor reports (and other reserved project entries) stay reserved when spelled in
+    another case: nothing is written and the reason goes to stderr."""
+    if not _case_insensitive(project.parent):
+        pytest.skip("the filesystem is case-sensitive, so a case variant is a different path")
+    before = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
+    assert gate_cli.main(_argv("validate-readiness", project, project / alias)) == 2
+    assert "overlaps a supplied input" in capsys.readouterr().err
+    assert {path: path.read_bytes() for path in project.rglob("*") if path.is_file()} == before
+
+
+def test_directory_digest_excludes_the_report_by_identity(tmp_path):
+    """Portable half of the case-alias fix: the excluded report is matched by inode, not by spelling."""
+    from mrmaliang.digests import directory_files
+
+    root = tmp_path / "project"
+    (root / "reports").mkdir(parents=True)
+    (root / "reports" / "readiness.json").write_text("{}\n")
+    (root / "kept.md").write_text("kept\n")
+    alias = tmp_path / "alias"
+    alias.symlink_to(root / "reports")
+    assert list(directory_files(root, exclude=alias / "readiness.json")) == ["kept.md"]
+    assert list(directory_files(root, exclude=root / "reports" / "readiness.json")) == ["kept.md"]
+    assert list(directory_files(root, exclude=tmp_path / "absent.json")) == ["kept.md", "reports/readiness.json"]
