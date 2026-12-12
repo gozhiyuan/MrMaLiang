@@ -95,11 +95,13 @@ def figure_spec_problems(spec: dict, rows: list[dict]) -> list[str]:
     return problems
 
 
-def _figure_main(fig_dir: str, out_dir: str | None = None) -> None:
-    """Runs in a bounded subprocess."""
+def _figure_main(fig_dir: str, out_dir: str | None = None, reproducible: str = "") -> None:
+    """Runs in a bounded subprocess. A nonempty `reproducible` fixes the SVG ids and drops its date."""
     import matplotlib
 
     matplotlib.use("Agg")
+    if reproducible:
+        matplotlib.rcParams["svg.hashsalt"] = "mrmaliang"
     import matplotlib.pyplot as plt
 
     fd = Path(fig_dir)
@@ -143,7 +145,7 @@ def _figure_main(fig_dir: str, out_dir: str | None = None) -> None:
         fig.canvas.draw()
     else:
         od = Path(out_dir)
-        fig.savefig(od / "figure.svg")
+        fig.savefig(od / "figure.svg", **({"metadata": {"Date": None}} if reproducible else {}))
         fig.savefig(od / "figure.png", dpi=150)
     plt.close(fig)
 
@@ -161,7 +163,8 @@ def figure_draw_problem(fig_dir: Path) -> str | None:
     return None
 
 
-def render_figure(fig_dir: Path, out_dir: Path | None = None) -> dict:
+def render_figure(fig_dir: Path, out_dir: Path | None = None, *, reproducible: bool = False) -> dict:
+    """Render a figure into `out_dir`. `reproducible` makes repeated renders byte-identical (standalone)."""
     import matplotlib
 
     fig_dir = Path(fig_dir)
@@ -199,7 +202,8 @@ def render_figure(fig_dir: Path, out_dir: Path | None = None) -> dict:
         return {"ok": False, "problems": problems, "png": None, "svg": None, "render": {}}
     try:
         r = bounded.run([sys.executable, "-c", "import sys; from mrmaliang.render import _figure_main; "
-                         "_figure_main(sys.argv[1], sys.argv[2])", str(fig_dir), str(out_dir)],
+                         "_figure_main(*sys.argv[1:])", str(fig_dir), str(out_dir),
+                         *(["reproducible"] if reproducible else [])],
                         cwd=out_dir, timeout=RENDER_TIMEOUT)
     except bounded.BoundedTimeout as e:
         return {"ok": False, "problems": problems + [str(e)], "png": None, "svg": None, "render": {}}

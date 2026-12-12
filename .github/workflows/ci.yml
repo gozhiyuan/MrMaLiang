@@ -141,7 +141,7 @@ jobs:
             exit 1
           fi
 
-      - name: Run deterministic modules and the six installed validator verbs
+      - name: Run deterministic modules and the eight installed verbs (gates, doctor, prepare-sources, render)
         working-directory: mrmaliang-checkout
         run: |
           "$RUNNER_TEMP/standalone/bin/python" -I scripts/standalone_check.py --cli "$RUNNER_TEMP/standalone/bin/mrmaliang"

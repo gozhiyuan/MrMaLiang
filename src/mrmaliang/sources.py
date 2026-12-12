@@ -177,7 +177,7 @@ def _title(text: str, fallback: str) -> str:
     return fallback
 
 
-def _document(path: Path, key: str, bdir: Path) -> SourceEntry:
+def _document(path: Path, key: str, bdir: Path, relative_to: Path | None = None) -> SourceEntry:
     if not path.is_file():
         (bdir / "text" / f"{key}.txt").write_text("")
         return SourceEntry(key=key, kind="document", title=path.name, original_path=str(path), sha256="",
@@ -185,8 +185,9 @@ def _document(path: Path, key: str, bdir: Path) -> SourceEntry:
     ext = path.suffix.lower()
     dest = bdir / "files" / f"{key}{ext}"
     shutil.copy2(path, dest)
-    e = SourceEntry(key=key, kind="document", title=path.stem, original_path=str(path.resolve()),
-                    sha256=_sha(path), extraction="ok")
+    original = path.resolve()
+    e = SourceEntry(key=key, kind="document", title=path.stem, sha256=_sha(path), extraction="ok",
+                    original_path=original.relative_to(relative_to).as_posix() if relative_to else str(original))
     text = ""
     if ext in TEXT_EXT:
         text = path.read_text(errors="replace")
@@ -275,11 +276,15 @@ def parse_bibtex(text: str) -> dict[str, dict]:
 
 
 def prepare_bundle(paths: list[Path], out_dir: Path, repo: RepoSpec | None = None, bib: Path | None = None,
-                   results: list[tuple[Path, Path]] = (), bib_map: dict[str, str] | None = None) -> Bundle:
+                   results: list[tuple[Path, Path]] = (), bib_map: dict[str, str] | None = None,
+                   relative_to: Path | None = None) -> Bundle:
+    """Freeze `paths` into `out_dir`. With `relative_to`, documents record `original_path` relative to that
+    directory instead of as an absolute path, so the bundle bytes do not depend on where the sources live."""
     out_dir = Path(out_dir)
+    relative_to = Path(relative_to).resolve() if relative_to is not None else None
     for sub in ("files", "text"):
         (out_dir / sub).mkdir(parents=True, exist_ok=True)
-    entries = [_document(p, f"src{i:02d}", out_dir) for i, p in enumerate(_expand(paths), 1)]
+    entries = [_document(p, f"src{i:02d}", out_dir, relative_to) for i, p in enumerate(_expand(paths), 1)]
     if repo is not None:
         entries.append(_repo(repo, out_dir))
     entries += [_results(Path(c), Path(m), f"data{i:02d}", out_dir) for i, (c, m) in enumerate(results, 1)]

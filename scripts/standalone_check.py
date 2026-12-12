@@ -21,7 +21,7 @@ from pathlib import Path
 DETERMINISTIC = ["sources", "items", "brief", "assets", "render", "xref", "sanitize", "safe_eval", "bounded",
                  "locators", "results", "paths", "validate", "provenance", "tools", "checks", "review",
                  "calibrate", "readiness", "export", "contract", "launcher", "digests", "gate_report", "gates",
-                 "gate_cli"]
+                 "producers", "gate_cli"]
 # Native job path: these keep their MalaClaw imports and need `mrmaliang[native]`.
 NATIVE = ["app", "research", "reviews", "cli", "assessment", "package"]
 FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
@@ -84,8 +84,11 @@ def _cli_flow(binary: Path, work: Path) -> None:
                 for obligation in ("support:s:1", "cite:1"))
     (project / "claims.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
     (project / "assets").mkdir()
+    sources = work / "sources"
+    sources.mkdir()
+    (sources / "paper.md").write_bytes((FIXTURES / "paper.md").read_bytes())
     paths = {"project": project, "bundle": project / "bundle", "manuscript": project / "manuscript.md",
-             "claims": project / "claims.jsonl", "assets": project / "assets"}
+             "claims": project / "claims.jsonl", "assets": project / "assets", "sources": sources}
     manifest = json.loads(manifest_path().read_text())
     schema = Draft202012Validator(json.loads(report_schema_path().read_text()))
     passed = []
@@ -94,15 +97,20 @@ def _cli_flow(binary: Path, work: Path) -> None:
             continue
         verb = entry["command"][1]
         paths["report"] = project / "reports" / f"{verb}.json"
+        paths["out_dir"] = work / "out" / verb  # producers only; outside every input
         args = [str(paths[arg[1:-1]]) if arg.startswith("{") else arg for arg in entry["command"][1:]]
         result = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, (args, result.stderr, paths["report"].read_text() if paths["report"].exists() else "")
         report = json.loads(paths["report"].read_text())
         schema.validate(report)
         assert report["status"] == "pass" and report["operation"] == entry["name"], report
-        print(f"ok   mrmaliang {verb}")
+        delivery = ""
+        if "{out_dir}" in entry["command"]:
+            assert report["outputs"] and report["delivery"] in {"complete", "partial"}, report
+            delivery = f" (delivery {report['delivery']}, {len(report['outputs'])} outputs)"
+        print(f"ok   mrmaliang {verb}{delivery}")
         passed.append(verb)
-    assert len(passed) == 6, passed
+    assert len(passed) == 8, passed
     print(f"ok   {len(passed)} installed standalone CLI verbs")
 
 

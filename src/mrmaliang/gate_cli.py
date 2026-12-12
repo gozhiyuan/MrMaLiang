@@ -6,13 +6,16 @@ import argparse
 import importlib
 import json
 import os
+import shutil
 import sys
+import tempfile
 from collections.abc import Iterator
 from importlib.metadata import version
 from pathlib import Path
 
-from . import gates, tools
+from . import gates, producers, tools
 from .contract import manifest_path
+from .digests import directory_files
 from .gate_report import InvalidInput, Report, Status, input_files
 from .paths import LocalPaths
 
@@ -28,7 +31,12 @@ VERBS = {
     "validate-assets": gates.validate_assets,
     "validate-readiness": gates.validate_readiness,
     "doctor": doctor,
+    "prepare-sources": producers.prepare_sources,
+    "render": producers.render_manuscript,
 }
+# Producers that write files take a staging directory inside {out_dir} and the probed PDF engine.
+PRODUCERS = {"prepare-sources", "render"}
+PDF_VERBS = {"render"}
 
 # Startup diagnostics must work even if the manifest cannot be read.
 STARTUP_TOOLS = {
@@ -38,7 +46,10 @@ STARTUP_TOOLS = {
     "validate-assets": ("matplotlib",),
     "validate-readiness": ("pypdf", "pandoc"),
     "doctor": ("matplotlib", "pandoc", "pypdf"),
+    "prepare-sources": ("pypdf",),
+    "render": ("pandoc", "matplotlib"),
 }
+NOT_GATES = {"doctor", *PRODUCERS}
 
 
 class Parser(argparse.ArgumentParser):
@@ -104,11 +115,56 @@ def _recover_report_target(args: list[str], verb: str | None, *, output_flag: st
         return None
 
 
-def _pandoc() -> tools.Pandoc:
+def _state() -> LocalPaths | None:
     state = os.environ.get("MRMALIANG_HOME")
+    return LocalPaths(Path(state)) if state is not None else None
+
+
+def _pandoc() -> tools.Pandoc:
+    state = _state()
     if state is not None:
-        return tools.probe_pandoc(LocalPaths(Path(state)))
+        return tools.probe_pandoc(state)
     return tools.probe(tools.find_pandoc())
+
+
+def _probe_pdf_engine(report: Report) -> tools.PdfEngine:
+    """An absent engine is recorded as probed and found nothing; a probe error blocks the run."""
+    engine = tools.probe_pdf_engine(_state())
+    if engine.ok:
+        report.tools[engine.name] = engine.version
+        report.finding("env.pdf_engine", f"{engine.name} {engine.version} is available.")
+    elif engine.blocked:
+        if engine.name:
+            report.tools[engine.name] = None
+        report.finding("env.pdf_engine", engine.blocked, Status.BLOCKED)
+    else:
+        report.tools.update(dict.fromkeys(tools.PDF_ENGINES))
+    return engine
+
+
+def _out_dir(out: Path, inputs: dict[str, Path], target: Path) -> Path:
+    """The output directory, refused when it overlaps an input or the report, or already holds files."""
+    out = out.resolve()
+    if out == target or out == target.resolve():
+        raise InvalidInput(f"Output directory {out} is the report path")
+    for name, root in inputs.items():
+        if out == root or out.is_relative_to(root) or root.is_relative_to(out):
+            raise InvalidInput(f"Output directory {out} overlaps the {name} input")
+    if out.exists() or out.is_symlink():
+        if not out.is_dir():
+            raise InvalidInput(f"Output directory {out} is not a directory")
+        try:
+            existing = directory_files(out, exclude=target)
+        except (OSError, ValueError) as exc:
+            raise InvalidInput(f"Cannot read output directory {out}: {exc}") from exc
+        if existing:
+            raise InvalidInput(f"Output directory {out} already holds files; give an empty or new directory")
+    return out
+
+
+def _publish(staging: Path, out: Path) -> None:
+    for child in sorted(staging.iterdir()):
+        os.replace(child, out / child.name)
 
 
 def _probe_required(report: Report) -> tools.Pandoc | None:
@@ -180,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         if verb not in STARTUP_TOOLS:
             print(f"mrmaliang: {message}", file=sys.stderr)
             return int(Status.ERROR)
-        report = Report({"name": f"mrmaliang.{verb}", "gate": verb != "doctor"}, "1.1",
+        report = Report({"name": f"mrmaliang.{verb}", "gate": verb not in NOT_GATES}, "1.1",
                         tools=dict.fromkeys(STARTUP_TOOLS[verb]))
         report.finding("run.startup", message, Status.ERROR)
         return _finish(report, _recover_report_target(args[1:], verb))
@@ -191,11 +247,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"mrmaliang: {exc}", file=sys.stderr)
             return int(Status.INVALID)
 
-    target = out_dir = None
+    target = out_dir = staging = None
+    command = entry["command"]
+    output_flag = command[command.index("{out_dir}") - 1] if "{out_dir}" in command else None
     try:
         if not entry["implemented"]:
-            command = entry["command"]
-            output_flag = command[command.index("{out_dir}") - 1] if "{out_dir}" in command else None
             target = _recover_report_target(args[1:], verb, output_flag=output_flag)
             message = f"{verb} is declared in validators.json but not implemented in {version('mrmaliang')}"
             report.finding("input.unimplemented", message, Status.INVALID)
@@ -205,25 +261,38 @@ def main(argv: list[str] | None = None) -> int:
         try:
             parsed = parser.parse_args(args)
         except InvalidInput:
-            target = _recover_report_target(args[1:], verb)
+            target = _recover_report_target(args[1:], verb, output_flag=output_flag)
             raise
         paths = {item["name"]: getattr(parsed, item["name"]).resolve() for item in entry["inputs"]}
         target = _report_target(parsed.report, entry["inputs"], paths)
-        out_dir = getattr(parsed, "out_dir", None)
+        out = _out_dir(parsed.out_dir, paths, target) if verb in PRODUCERS else None
         for name, kind, files in _digest_inputs(report, paths, target):
             report.add_input(name, kind, files)
         pandoc = _probe_required(report)
+        engine = _probe_pdf_engine(report) if verb in PDF_VERBS and report.status == Status.PASS else None
         if report.status == Status.PASS:
-            VERBS[parsed.verb](report, paths, pandoc)
+            if out is None:
+                VERBS[parsed.verb](report, paths, pandoc)
+            else:
+                out.mkdir(parents=True, exist_ok=True)
+                staging = Path(tempfile.mkdtemp(prefix=".mrmaliang-staging-", dir=out))
+                VERBS[parsed.verb](report, paths, pandoc, staging, engine)
             if report.status == Status.PASS:
                 for name, _, files in _digest_inputs(report, paths, target):
                     before = {row["path"]: row["sha256"] for row in report.inputs if row["name"] == name}
                     if files != before:
                         raise InvalidInput(f"The {name} input changed during validation")
+            if report.status == Status.PASS and staging is not None:
+                # Outputs are published only on a pass: any other status means the artifact was not produced.
+                _publish(staging, out)
+                out_dir = out
     except InvalidInput as exc:
         report.finding("input.invalid", str(exc), Status.INVALID)
     except Exception as exc:
         report.finding("run.error", f"{type(exc).__name__}: {exc}", Status.ERROR)
+    finally:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
 
     return _finish(report, target, out_dir)
 

@@ -96,14 +96,17 @@ def equation_symbols(tex: str) -> set[str]:
     return syms
 
 
-def asset_index(out_dir: Path, render_root: Path, suffix=lambda label: "") -> AssetIndex:
+def asset_index(out_dir: Path | None, render_root: Path, suffix=lambda label: "", *,
+                assets_dir: Path | None = None) -> AssetIndex:
     """Index of renderable assets. Only host-rendered outputs are referenced; anything that failed to
-    load or render becomes an explicit unavailable placeholder (the original stays as evidence)."""
+    load or render becomes an explicit unavailable placeholder (the original stays as evidence).
+    Assets are read from `assets_dir` when given, otherwise from `out_dir/assets`."""
     from .assets import load_figure, load_table
     from .sanitize import escape_text
 
     idx = AssetIndex()
-    froot = out_dir / "assets" / "figures"
+    assets_root = Path(assets_dir) if assets_dir is not None else out_dir / "assets"
+    froot = assets_root / "figures"
     for d in sorted(p for p in froot.glob("*") if p.is_dir()) if froot.exists() else []:
         a = load_figure(d)
         rendered = render_root / f"fig-{d.name}"
@@ -115,7 +118,7 @@ def asset_index(out_dir: Path, render_root: Path, suffix=lambda label: "") -> As
         else:
             entry["unavailable"] = "; ".join(a.problems) or "figure could not be rendered"
         idx.figures[d.name] = entry
-    troot = out_dir / "assets" / "tables"
+    troot = assets_root / "tables"
     for d in sorted(p for p in troot.glob("*") if p.is_dir()) if troot.exists() else []:
         a = load_table(d)
         r = render.render_table(d)

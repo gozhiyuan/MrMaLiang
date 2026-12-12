@@ -49,6 +49,7 @@ class Report:
     directory_digests: list[dict] = field(default_factory=list)
     findings: list[dict] = field(default_factory=list)
     check_ids: list[str] = field(default_factory=list)
+    partial: bool = False  # a producer published only some of its planned outputs
 
     def add_input(self, name: str, kind: str, files: dict[str, str]) -> None:
         self.inputs.extend(digest_rows(name, files))
@@ -63,6 +64,15 @@ class Report:
         self.findings.append({"id": check, "severity": "info" if status == Status.PASS else "error",
                               "message": message, "claim_ref": claim_ref, "source_ref": source_ref})
 
+    def warn(self, check: str, message: str, *, partial: bool = False,
+             claim_ref: str | None = None, source_ref: str | None = None) -> None:
+        """Record a warning that leaves the status alone. `partial` marks a producer's delivery partial."""
+        if check not in self.check_ids:
+            self.check_ids.append(check)
+        self.partial = self.partial or partial
+        self.findings.append({"id": check, "severity": "warning", "message": message,
+                              "claim_ref": claim_ref, "source_ref": source_ref})
+
     def check(self, check: str, problems: list[str], success: str) -> None:
         if problems:
             for problem in problems:
@@ -73,7 +83,7 @@ class Report:
     def write(self, path: Path, *, out_dir: Path | None = None) -> None:
         outputs = []
         directories = self.directory_digests.copy()
-        if out_dir is not None:
+        if out_dir is not None and out_dir.is_dir():
             # A previous report at the destination is excluded just like the report being written.
             files = directory_files(out_dir.resolve(), exclude=path.parent.resolve() / path.name)
             outputs = digest_rows("out_dir", files)
@@ -83,7 +93,7 @@ class Report:
                 "inputs": self.inputs, "directory_digests": directories,
                 "findings": self.findings, "check_ids": self.check_ids, "outputs": outputs}
         if not self.entry["gate"]:
-            data["delivery"] = "complete" if self.status == Status.PASS else "partial"
+            data["delivery"] = "complete" if self.status == Status.PASS and not self.partial else "partial"
         path.parent.mkdir(parents=True, exist_ok=True)
         stream = NamedTemporaryFile(dir=path.parent, prefix=".mrmaliang-", delete=False, mode="w", encoding="utf-8")
         temp = Path(stream.name)

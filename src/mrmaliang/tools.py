@@ -224,6 +224,76 @@ def pdf_engine(home: StatePaths) -> tuple[str, str] | None:
     return (rec["name"], path) if path else None
 
 
+PDF_ENGINES = ("xelatex", "tectonic")  # the order `maliang doctor` tries them
+
+
+@dataclass(frozen=True)
+class PdfEngine:
+    """A PDF engine probed at use time. No `path` and no `blocked` means none is installed (or none was
+    frozen): a PDF cannot be made, but that is an absence, not a probe error."""
+    name: str | None = None
+    path: str | None = None
+    version: str | None = None
+    blocked: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.blocked is None and self.path is not None
+
+
+def probe_pdf_engine(home: StatePaths | None, timeout: float | None = None) -> PdfEngine:
+    """Probe the PDF engine now; never cache the result. With `home`, use the engine frozen in its tool record
+    by `maliang doctor`; without, look on PATH as doctor would. Any probe error (unreadable or malformed
+    record, missing or non-executable file, removed wrapper target, changed hash, failed or timed-out
+    `--version`, changed version) is blocked with a diagnostic naming the path."""
+    frozen_version = sha256 = None
+    if home is None:
+        found = next(((n, shutil.which(n)) for n in PDF_ENGINES if shutil.which(n)), None)
+        if found is None:
+            # Keep the path of an unusable executable so the probe can explain the failure.
+            stale = next(((n, str(p)) for n in PDF_ENGINES for root in os.get_exec_path()
+                          if os.path.lexists(p := Path(root) / n)), None)
+            if stale is None:
+                return PdfEngine()
+            found = stale
+        name, path = found[0], os.path.abspath(found[1])
+    else:
+        record = _load_record(home)
+        if record.blocked:
+            return PdfEngine(blocked=record.blocked)
+        rec = record.data.get("pdf_engine")
+        if rec is None:
+            return PdfEngine()
+        if (not isinstance(rec, dict) or rec.get("name") not in PDF_ENGINES
+                or not all(isinstance(rec.get(k), str) and rec[k] for k in ("path", "sha256"))
+                or not isinstance(rec.get("version"), str)):
+            return PdfEngine(blocked=f"Invalid PDF engine entry in {home.tools_path}. Run `maliang doctor`.")
+        name, path, sha256, frozen_version = rec["name"], rec["path"], rec["sha256"], rec["version"]
+
+    def blocked(why: str) -> PdfEngine:
+        return PdfEngine(name=name, path=path,
+                         blocked=f"PDF engine {name} at {path} is unusable: {why}. Run `maliang doctor`.")
+
+    try:
+        target = os.path.realpath(path)
+        if not os.path.isfile(target):
+            return blocked(f"its target {target} does not exist")
+        if not (os.access(path, os.X_OK) and os.access(target, os.X_OK)):
+            return blocked("it is not executable")
+        if sha256 and sha_file(target) != sha256:
+            return blocked("its hash differs from the one frozen by `maliang doctor`")
+        r = bounded.run([path, "--version"], cwd=Path("."), timeout=timeout or PROBE_TIMEOUT)
+        if r.returncode != 0:
+            return blocked(f"`--version` exited with status {r.returncode}")
+        m = re.search(r"(\d+(?:\.\d+)+)", r.stdout.decode(errors="replace"))
+        version = m.group(1) if m else ""
+        if frozen_version and version != frozen_version:
+            return blocked(f"it reports version {version or 'none'}, not the frozen {frozen_version}")
+        return PdfEngine(name=name, path=path, version=version or "unknown")
+    except Exception as exc:  # OSError, BoundedTimeout, ...: all mean "blocked"
+        return blocked(repr(exc) if not isinstance(exc, bounded.BoundedTimeout) else str(exc))
+
+
 def pdf_args(engine: tuple[str, str]) -> list[str]:
     name, path = engine
     args = [f"--pdf-engine={path}"]
