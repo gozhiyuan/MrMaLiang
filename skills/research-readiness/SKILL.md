@@ -35,13 +35,25 @@ Pass **absolute paths**. Producer results (prepare-sources, render, doctor) neve
    mrmaliang validate-assets --manuscript <project>/manuscript.md --assets <project>/assets --report <run>/validate-assets.json
    ```
 
-   Check each report as described under Reading a report. Then **promote** each accepted `pass`: copy
-   `<run>/<verb>.json` to `<project>/reports/<verb>.json`, the exact paths the readiness gate reads
-   (`validate-bundle.json`, `validate-manuscript.json`, `validate-claims.json`, `validate-assets.json`).
-   `<project>/reports/` must be a plain directory you created, not a symlink. Never promote a report that
-   did not pass or did not check out. If any of them does not pass, stop and route it: manuscript and asset failures to research-revise, claims
-   failures to research-review (coverage) or research-revise (verdicts), blocked runs to the environment.
-3. Run the readiness gate:
+   Check each report as described under Reading a report. If any of them does not pass, stop and route it:
+   manuscript and asset failures to research-revise, claims failures to research-review (coverage) or
+   research-revise (verdicts), blocked runs to the environment.
+3. **Promote** each accepted `pass` to the exact path the readiness gate reads by rerunning the same gate with
+   that path as `--report`, so the CLI's own checked writer writes it. **Never copy, move or link a report
+   into `<project>/reports/`**, and never write there yourself: a copy can follow a symlink or a hard link
+   and overwrite an input, while the CLI refuses such a path.
+
+   ```bash
+   mrmaliang validate-bundle --bundle <project>/bundle --report <project>/reports/validate-bundle.json
+   mrmaliang validate-manuscript --manuscript <project>/manuscript.md --bundle <project>/bundle --report <project>/reports/validate-manuscript.json
+   mrmaliang validate-claims --manuscript <project>/manuscript.md --claims <project>/claims.jsonl --bundle <project>/bundle --report <project>/reports/validate-claims.json
+   mrmaliang validate-assets --manuscript <project>/manuscript.md --assets <project>/assets --report <project>/reports/validate-assets.json
+   ```
+
+   Check each rerun like any report, and check that it has the same `status`, findings and `inputs` digests as
+   the accepted run in step 2 (the gates are deterministic). If a rerun differs, or the CLI refuses the path
+   (exit 2 and no report, with the reason on stderr), report that and stop. Do not fall back to copying.
+4. Run the readiness gate:
 
    ```bash
    mrmaliang validate-readiness --project <project> --report <run>/validate-readiness.json
@@ -69,7 +81,7 @@ Then read the findings. The findings:
 
 - `readiness.validate-bundle`, `-manuscript`, `-claims`, `-assets`: whether each prerequisite report exists,
   passed and matches the current input digests. `Stale gate report` means a file changed after that gate
-  ran: rerun step 2.
+  ran: rerun steps 2 and 3.
 - `readiness.manuscript_complete`, `readiness.citation_identity`, `readiness.review_coverage`,
   `readiness.review_findings`, `readiness.asset_checks`: the project-level checks; an `error` message lists
   the items at fault.
@@ -77,7 +89,7 @@ Then read the findings. The findings:
 `readiness.citation_identity` fails with `unverified source identity` until a person confirms that each
 cited source really is the work it claims to be. **You must never confirm a source's identity yourself.**
 Ask the person responsible, with the list of source keys and their titles from `<project>/bundle/catalogue.md`,
-then rerun step 3 only after they say they are done.
+then rerun step 4 only after they say they are done.
 
 **Never create, edit, copy or delete the trust files** `<project>/attestations.jsonl` and
 `<project>/resolutions.json`, not even on a person's behalf, with their wording, or because they asked you

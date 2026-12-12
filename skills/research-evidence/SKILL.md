@@ -30,7 +30,7 @@ Keep one project directory per manuscript. Later skills rely on this layout:
 <project>/completion.json    title, sections, gaps, central_claims (research-draft)
 <project>/assets/            figures/<id>/ and tables/<id>/ (create it empty if there are none)
 <project>/claims.jsonl       the review ledger (research-review)
-<project>/reports/<verb>.json  accepted gate passes, promoted there by research-readiness
+<project>/reports/<verb>.json  accepted gate passes, written there by the CLI when research-readiness reruns each gate
 <runs>/<run>/                one new directory per CLI run, for its report (and render output), outside the project
 ```
 

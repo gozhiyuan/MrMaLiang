@@ -9,7 +9,7 @@ A deterministic fake model plays the author and the reviewer: it copies canned o
               exactly those; validate-claims fails on the reviewer's findings
     revise    fake author fixes the draft; validate-manuscript passes
     review    fresh review of the revision; validate-claims passes
-    readiness the four gates rerun, each pass promoted into reports/; validate-readiness fails on unverified source identity,
+    readiness the four gates rerun, each pass rerun with its canonical reports/ path; validate-readiness fails on unverified source identity,
               a sandboxed digest-bound test record is added, validate-readiness passes
     package   render, with a tool record whose pdf_engine is null, is an HTML-only producer pass with delivery
               partial (never counted as a pass); package is declared but not implemented, so it is not run
@@ -55,6 +55,12 @@ SHADOW = 'raise ModuleNotFoundError("No module named \'malaclaw\'", name="malacl
 
 def _no_network(*_args, **_kwargs):
     raise OSError("the offline rehearsal opens no network connections")
+
+
+def _comparable(step: dict) -> tuple:
+    """What an accepted run and its promotion rerun must share: status, findings and input digests."""
+    findings = sorted(json.dumps(f, sort_keys=True) for f in step["findings"])
+    return step["status"], findings, sorted(step["inputs"].items())
 
 
 def _sha(path: Path) -> str:
@@ -111,14 +117,20 @@ class Rehearsal:
         run_dir.mkdir(parents=True)  # fails if it exists: a run directory is never reused
         return run_dir
 
-    def run(self, label: str, verb: str, expect: str, env: dict[str, str] | None = None, **paths: Path) -> dict:
+    def run(self, label: str, verb: str, expect: str, env: dict[str, str] | None = None,
+            report: Path | None = None, **paths: Path) -> dict:
+        """Run one verb. The report goes to a fresh run directory, or to `report` when promoting a gate pass to
+        its canonical path (the CLI's own checked writer does that write; nothing else touches the path)."""
         entry = self.entries[verb]
         if not entry["implemented"]:  # the skills never run an unimplemented entry
             raise AssertionError(f"{verb} is not implemented; the rehearsal must not run it")
-        run_dir = self.new_run_dir(label, verb)
-        paths["report"] = run_dir / f"{verb}.json"
-        if "{out_dir}" in entry["command"]:
-            paths.setdefault("out_dir", run_dir / "out")
+        inputs = dict(paths)
+        if report is None:
+            run_dir = self.new_run_dir(label, verb)
+            report = run_dir / f"{verb}.json"
+            if "{out_dir}" in entry["command"]:
+                paths.setdefault("out_dir", run_dir / "out")
+        paths["report"] = report
         argv = [str(self.cli)]
         for arg in entry["command"][1:]:
             argv.append(str(paths[arg[1:-1]]) if arg.startswith("{") else arg)
@@ -155,15 +167,26 @@ class Rehearsal:
             print(f"       error {error}")
         step["findings"] = findings
         step["tools"] = (report or {}).get("tools", {})
+        step["paths"] = {name: str(path) for name, path in inputs.items()}
         return step
 
-    def promote(self, step: dict, verb: str) -> None:
-        """research-readiness: copy an accepted gate pass to the canonical path validate-readiness reads.
-        `reports/` is a plain directory the rehearsal created; only a validated pass report is copied."""
+    def promote(self, step: dict, verb: str) -> dict | None:
+        """research-readiness: put an accepted gate pass at the canonical path validate-readiness reads by
+        rerunning the same deterministic gate with `--report <project>/reports/<verb>.json`. The CLI's checked
+        writer does the write (it refuses a path that aliases an input). Nothing is ever copied. The rerun must
+        give the same status, findings and input digests as the accepted run; if the CLI refuses, stop."""
         if step["status"] != "pass" or step["verb"] != f"mrmaliang.{verb}":
             self.mismatches.append(f"{step['label']}: refusing to promote a {step['status']} {step['verb']} report")
-            return
-        shutil.copyfile(step["report"], self.project / "reports" / f"{verb}.json")
+            return None
+        canonical = self.project / "reports" / f"{verb}.json"
+        rerun = self.run(f"{step['label']} promote", verb, "pass", report=canonical,
+                         **{name: Path(path) for name, path in step["paths"].items()})
+        if rerun["status"] != "pass":
+            self.mismatches.append(f"{step['label']}: the CLI did not write {canonical} ({rerun['status']}); "
+                                   "not promoted, and never copied")
+        elif _comparable(rerun) != _comparable(step):
+            self.mismatches.append(f"{step['label']}: the rerun at {canonical} differs from the accepted run")
+        return rerun
 
     def read_report(self, path: Path, verb: str, status: str) -> tuple[dict | None, str | None]:
         """The report, and why it cannot be trusted (None if it can): it must exist, parse, validate against

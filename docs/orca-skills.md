@@ -37,7 +37,8 @@ command in the skill uses the manifest's flags.
    (sentences and citations); its checks of figures, tables and equations go in the advisory report, and
    `validate-assets` stays the technical gate for assets.
 4. If a gate fails, the author follows `research-revise`. A revised manuscript needs a fresh review.
-5. `research-readiness` reruns the four gates, promotes each accepted pass into `<project>/reports/`, and runs
+5. `research-readiness` reruns the four gates, reruns each accepted pass with its `<project>/reports/` path as `--report` (the
+   CLI writes it; nothing is copied), and runs
    `validate-readiness`. Until
    a person attests each cited source's identity, readiness fails on `readiness.citation_identity`. Agents
    never create or edit the trust files (`attestations.jsonl`, `resolutions.json`), not even for a person.

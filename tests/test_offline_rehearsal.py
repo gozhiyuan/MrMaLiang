@@ -83,9 +83,14 @@ def test_producers_are_never_counted_as_gates(transcript):
 
 
 def test_every_run_reports_into_its_own_fresh_directory(transcript):
-    reports = [Path(s["report"]) for s in transcript["steps"] if "verb" in s]
+    runs = [s for s in transcript["steps"] if "verb" in s]
+    reports = [Path(s["report"]) for s in runs if not s["label"].endswith(" promote")]
     assert len({r.parent for r in reports}) == len(reports)
     assert all(r.parent.parent.name == "runs" for r in reports)
+    # Promotion reruns the gate with its canonical path as --report: the CLI writes it, nothing is copied.
+    promoted = {Path(s["report"]).name: s["status"] for s in runs if s["label"].endswith(" promote")}
+    assert promoted == {f"{v}.json": "pass" for v in ("validate-bundle", "validate-manuscript", "validate-claims",
+                                                      "validate-assets")}
 
 
 def test_render_pdf_engine_is_isolated_by_the_tool_record(transcript):
@@ -155,3 +160,47 @@ def test_never_runs_an_unimplemented_verb(tmp_path):
     with pytest.raises(AssertionError, match="not implemented"):
         rehearsal.run("package", "package", "invalid", project=tmp_path, out_dir=tmp_path / "o",
                       report=tmp_path / "r.json")
+
+
+def _promotion_setup(tmp_path):
+    """A project whose validate-claims passes, built with the CLI only (needs pypdf, not Pandoc)."""
+    module = _module()
+    env = {k: v for k, v in os.environ.items() if k != "MRMALIANG_HOME"}
+    r = module.Rehearsal(CLI, tmp_path / "work", env)
+    sources = tmp_path / "work" / "sources"
+    for path in (r.project / "reports", r.runs, sources):
+        path.mkdir(parents=True)
+    for name in module.SOURCES:
+        shutil.copyfile(module.FIXTURES / name, sources / name)
+    r.run("setup", "prepare-sources", "pass", sources=sources, out_dir=r.project / "bundle")
+    model = module.FakeModel(module.CANNED)
+    model.act("author", "revise", r.project)
+    model.act("reviewer", "review-2", r.project)
+    accepted = r.run("setup", "validate-claims", "pass", **r.gate_paths("validate-claims"))
+    assert accepted["status"] == "pass", accepted
+    return r, accepted
+
+
+def test_promotion_reruns_the_gate_at_the_canonical_path(tmp_path):
+    r, accepted = _promotion_setup(tmp_path)
+    rerun = r.promote(accepted, "validate-claims")
+    assert rerun["status"] == "pass" and r.mismatches == []
+    canonical = r.project / "reports" / "validate-claims.json"
+    assert rerun["report"] == str(canonical) and json.loads(canonical.read_text())["status"] == "pass"
+
+
+@pytest.mark.parametrize("alias", ["symlink", "hardlink"])
+def test_promotion_never_writes_through_an_aliased_canonical_path(tmp_path, alias):
+    r, accepted = _promotion_setup(tmp_path)
+    ledger = r.project / "claims.jsonl"
+    before = ledger.read_bytes()
+    canonical = r.project / "reports" / "validate-claims.json"
+    if alias == "symlink":
+        canonical.symlink_to(ledger)
+    else:
+        os.link(ledger, canonical)
+    rerun = r.promote(accepted, "validate-claims")
+    assert rerun["status"] == "error" and rerun["exit"] == 2  # invalid, and no report was written
+    assert ledger.read_bytes() == before
+    assert canonical.is_symlink() if alias == "symlink" else os.stat(canonical).st_ino == os.stat(ledger).st_ino
+    assert any("did not write" in m and "never copied" in m for m in r.mismatches)

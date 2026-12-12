@@ -159,4 +159,14 @@ def test_reports_go_to_a_fresh_run_directory_and_nothing_is_deleted_first(name):
     for block in FENCE.findall(body):
         for match in COMMAND.finditer(block):
             report = match.group(2).split("--report ")[1].split()[0]
-            assert report.startswith("<run>/"), (name, match.group(0))
+            # Only research-readiness writes canonical reports, by rerunning the gate (the CLI does the write).
+            canonical = name == "research-readiness" and report == f"<project>/reports/{match.group(1)}.json"
+            assert report.startswith("<run>/") or canonical, (name, match.group(0))
+
+
+def test_readiness_promotes_by_rerunning_the_gate_never_by_copying():
+    _, body = _skill("research-readiness")
+    assert "Never copy, move or link a report" in body and "Do not fall back to copying" in body
+    canonical = [m.group(1) for block in FENCE.findall(body) for m in COMMAND.finditer(block)
+                 if "--report <project>/reports/" in m.group(0)]
+    assert sorted(canonical) == ["validate-assets", "validate-bundle", "validate-claims", "validate-manuscript"]
