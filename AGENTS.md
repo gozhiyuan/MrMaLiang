@@ -42,6 +42,8 @@ The project has no configured linter. `git diff --check HEAD` checks whitespace.
 - `sources.py` and `brief.py` prepare inputs. `validate.py`, `checks.py`,
   `provenance.py`, `assessment.py`, and `readiness.py` validate outputs and evidence.
 - `export.py`, `render.py`, and `package.py` produce manuscript exports and packages.
+- The top-level `skills/` holds the research role skills that drive the standalone `mrmaliang` CLI.
+  `scripts/offline_skill_rehearsal.py` rehearses them with a fake model; see `tests/test_skills.py`.
 - `tests/` contains unit and CLI journey tests, with test data in `tests/fixtures/`
   and the fake Claude CLI in `tests/fakes/`.
 

@@ -1,0 +1,76 @@
+# Research skills for Orca agents
+
+MrMaLiang ships six role skills in `skills/`. An Orca agent loads them to write and check a source-grounded
+manuscript through the standalone `mrmaliang` CLI. The skills need only the base package
+(installed without the `native` extra) and Pandoc on `PATH`. They do not need
+MalaClaw, the native `maliang` command or any job store.
+
+## Who does what
+
+MrMaLiang provides deterministic tools: the CLI verbs, their JSON reports, and the templates and rubric the
+skills carry. It makes no model calls. Orca provides everything around them: the author and reviewer
+sessions, retries, resumption, memory and scheduling. A skill tells its agent which verb to run, with which
+paths, and what each outcome means. The agent decides nothing about readiness itself.
+
+## The skills
+
+| Skill | Role | Verbs it runs |
+|---|---|---|
+| `research-evidence` | any | `doctor`, `prepare-sources` (producers), `validate-bundle` (gate) |
+| `research-draft` | author | `validate-manuscript`, `validate-assets` (gates) |
+| `research-review` | reviewer | `validate-claims` (gate) |
+| `research-revise` | author | `validate-manuscript`, `validate-assets` (gates) |
+| `research-readiness` | any | the four gates above, then `validate-readiness` (gate) |
+| `research-package` | any | `render` (producer); `package` is declared but not implemented, so the skill stops |
+
+Each skill lists its verbs in a table that `tests/test_skills.py` checks against
+`src/mrmaliang/contract/validators.json`: every verb exists, its gate and implemented flags match, and every
+command in the skill uses the manifest's flags.
+
+## A typical run
+
+1. `research-evidence` freezes the user's files into `<project>/bundle/` and checks it.
+2. An author session follows `research-draft` and writes `<project>/manuscript.md`.
+3. A separate reviewer session follows `research-review`. It lists the obligations by running
+   `validate-claims` on an empty ledger, writes one ledger row per obligation in `<project>/claims.jsonl`, and
+   reruns the gate until every obligation is covered.
+4. If a gate fails, the author follows `research-revise`. A revised manuscript needs a fresh review.
+5. `research-readiness` reruns the four gates into `<project>/reports/` and runs `validate-readiness`. Until
+   a person attests each cited source's identity, readiness fails on `readiness.citation_identity`. Agents
+   never write that attestation themselves.
+6. `research-package` renders an HTML (and, with a PDF engine, PDF) preview. It reports a partial delivery
+   as partial. It does not package, because `package` is not implemented.
+
+## Reading outcomes
+
+Every verb writes one JSON report; its `status` matches the exit code.
+
+| Exit | Status | What the agent does |
+|---|---|---|
+| 0 | `pass` | Continue. A pass holds only for the input digests in the report. |
+| 1 | `fail` | A verdict on the manuscript: route the `error` findings to the author or reviewer. |
+| 2 | `invalid` | Fix the invocation or input and rerun. Not a verdict. |
+| 3 | `blocked` | The environment lacks a tool. Change nothing; report the tool. Not a verdict. |
+| 4 | `error` | Operational failure. Do not reuse that output directory; retry once with new paths. |
+
+Only gates (`gate: true` in the manifest) can pass a deliverable. Producer success (`prepare-sources`,
+`render`, `doctor`) is never a validation pass, and `delivery: partial` is reported as partial. The CLI's
+`network: false` means MrMaLiang makes no network calls itself; it is not a sandbox, so the agent's
+execution environment should enforce egress if it matters.
+
+## Offline rehearsal
+
+`scripts/offline_skill_rehearsal.py` walks the whole flow above with a deterministic fake model. Canned
+author and reviewer outputs come from `tests/fixtures/rehearsal/`, and the script invokes only the
+`mrmaliang` CLI. A seeded bad draft fails `validate-manuscript` and `validate-claims`. After the revision both
+pass. Readiness fails until a synthetic person attests the sources, then passes. `render` reports its
+delivery. Running `validate-manuscript` without Pandoc on `PATH` is blocked (exit 3).
+
+```bash
+python -I scripts/offline_skill_rehearsal.py --cli "$(command -v mrmaliang)" --transcript rehearsal.json
+```
+
+Run it with the Python of the environment the CLI is installed in. It refuses to run where MalaClaw is
+importable unless `--block-malaclaw` is given, which hides MalaClaw from every CLI run. CI runs it in the
+`standalone` job, which installs MrMaLiang without MalaClaw. The test suite runs it with
+`--block-malaclaw` (`tests/test_offline_rehearsal.py`).
