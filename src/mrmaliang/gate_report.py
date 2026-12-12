@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import secrets
 from dataclasses import dataclass, field
 from enum import IntEnum
 from importlib.metadata import version
@@ -49,6 +51,7 @@ class Report:
     directory_digests: list[dict] = field(default_factory=list)
     findings: list[dict] = field(default_factory=list)
     check_ids: list[str] = field(default_factory=list)
+    partial: bool = False  # a producer published only some of its planned outputs
 
     def add_input(self, name: str, kind: str, files: dict[str, str]) -> None:
         self.inputs.extend(digest_rows(name, files))
@@ -63,6 +66,15 @@ class Report:
         self.findings.append({"id": check, "severity": "info" if status == Status.PASS else "error",
                               "message": message, "claim_ref": claim_ref, "source_ref": source_ref})
 
+    def warn(self, check: str, message: str, *, partial: bool = False,
+             claim_ref: str | None = None, source_ref: str | None = None) -> None:
+        """Record a warning that leaves the status alone. `partial` marks a producer's delivery partial."""
+        if check not in self.check_ids:
+            self.check_ids.append(check)
+        self.partial = self.partial or partial
+        self.findings.append({"id": check, "severity": "warning", "message": message,
+                              "claim_ref": claim_ref, "source_ref": source_ref})
+
     def check(self, check: str, problems: list[str], success: str) -> None:
         if problems:
             for problem in problems:
@@ -70,27 +82,70 @@ class Report:
         else:
             self.finding(check, success)
 
-    def write(self, path: Path, *, out_dir: Path | None = None) -> None:
+    def serialize(self, out_files: dict[str, str] | None = None) -> str:
+        """The report JSON. `out_files` are the published outputs (relative path to sha256), if any."""
         outputs = []
         directories = self.directory_digests.copy()
-        if out_dir is not None:
-            # A previous report at the destination is excluded just like the report being written.
-            files = directory_files(out_dir.resolve(), exclude=path.parent.resolve() / path.name)
-            outputs = digest_rows("out_dir", files)
-            directories.extend(digest_rows("out_dir", {".": directory_sha256(files)}))
+        if out_files is not None:
+            outputs = digest_rows("out_dir", out_files)
+            directories.extend(digest_rows("out_dir", {".": directory_sha256(out_files)}))
         data = {"schema_version": self.schema_version, "validator": "mrmaliang", "version": version("mrmaliang"),
                 "operation": self.entry["name"], "status": self.status.name.lower(), "tools": self.tools,
                 "inputs": self.inputs, "directory_digests": directories,
                 "findings": self.findings, "check_ids": self.check_ids, "outputs": outputs}
         if not self.entry["gate"]:
-            data["delivery"] = "complete" if self.status == Status.PASS else "partial"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        stream = NamedTemporaryFile(dir=path.parent, prefix=".mrmaliang-", delete=False, mode="w", encoding="utf-8")
-        temp = Path(stream.name)
+            data["delivery"] = "complete" if self.status == Status.PASS and not self.partial else "partial"
+        return json.dumps(data, indent=2, sort_keys=True) + "\n"
+
+    def write(self, path: Path, *, out_files: dict[str, str] | None = None, out_dir: Path | None = None,
+              dir_fd: int | None = None) -> None:
+        """Atomically replace `path` (temp file in its directory, mode 0600, then rename): a previous report
+        there is either kept or replaced, never deleted. Outputs are `out_files`, or the files under `out_dir`
+        with this report excluded (the contract's directory digest rule). With `dir_fd` (the already opened
+        parent of `path`) the temp file and the rename go through that descriptor, not the parent's path."""
+        if out_files is None and out_dir is not None and out_dir.is_dir():
+            out_files = directory_files(out_dir.resolve(), exclude=path.parent.resolve() / path.name)
+        if dir_fd is not None:
+            write_at(dir_fd, path.name, self.serialize(out_files))
+            return
+        temp = write_temp(path.parent, self.serialize(out_files))
         try:
-            with stream:
-                json.dump(data, stream, indent=2, sort_keys=True)
-                stream.write("\n")
             temp.replace(path)
         finally:
             temp.unlink(missing_ok=True)
+
+
+def write_at(dir_fd: int, name: str, text: str) -> None:
+    """Atomically replace `name` in the open directory `dir_fd` with `text` (mode 0600), never following a
+    path: the temp file is created and renamed relative to the descriptor."""
+    data = text.encode("utf-8")
+    while True:
+        temp = f".mrmaliang-{secrets.token_hex(8)}"
+        try:
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
+        except FileExistsError:
+            continue
+        break
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+        os.replace(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    finally:
+        try:
+            os.unlink(temp, dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
+
+
+def write_temp(directory: Path, text: str) -> Path:
+    """Write `text` to a new hidden file in `directory`, ready to be renamed into place."""
+    directory.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(dir=directory, prefix=".mrmaliang-", delete=False, mode="w", encoding="utf-8")
+    temp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(text)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+    return temp
