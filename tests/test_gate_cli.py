@@ -430,15 +430,16 @@ def _case_alias(project: Path, link: tuple[str, str] | None) -> bool:
 
 
 @pytest.mark.parametrize(("alias", "link"), [
-    ("REPORTS/validate-readiness.json", ("REPORTS", "reports")),
+    ("REPORTS/validate-readiness.json", None),
     ("reports/VALIDATE-READINESS.json", None),
     ("../PROJECT/reports/validate-readiness.json", ("../PROJECT", "project")),
 ])
 def test_readiness_report_under_a_case_alias_excludes_itself(project, alias, link):
     """A case variant of the report path names the same report; rerunning through it must not digest the
     report already there. The report is seeded under the canonical spelling first, so the rerun meets an
-    existing entry by another name. A case-sensitive filesystem has no stand-in for a basename variant (a
-    final symlink is its own entry and is replaced by the write), so there that case reruns canonically."""
+    existing entry by another name. A case-sensitive filesystem has no stand-in for an alias inside the
+    project (a symlink there makes the project invalid, and a final symlink is its own entry, replaced by the
+    write), so there the first two cases rerun canonically; the third uses a symlink stand-in outside it."""
     canonical = project / "reports" / "validate-readiness.json"
     _run("validate-readiness", project, canonical, "pass")
     first = canonical.read_bytes()
