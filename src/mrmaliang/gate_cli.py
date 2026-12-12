@@ -117,9 +117,30 @@ def _recover_report_target(args: list[str], verb: str | None) -> Path | None:
     try:
         # Every supplied path, the output directory included, protects everything beneath it.
         entries = [{"name": name, "kind": "directory"} for name in supplied]
-        return _report_target(target, entries, supplied)
+        return _report_target(target, entries, supplied), entries, supplied
     except (InvalidInput, OSError, RuntimeError, ValueError):
         return None
+
+
+def _recover_report_dir(args: list[str], verb: str | None) -> ReportDir | None:
+    """For error reports (startup failure, malformed arguments, unimplemented verb): the same identity
+    containment as a normal run, against every supplied path and the planned out_dir (made to exist for the
+    check, as in a normal run). If the check fails or cannot run, None: nothing is written."""
+    recovered = _recover_report_target(args, verb)
+    if recovered is None:
+        return None
+    target, entries, supplied = recovered
+    out = claimed = None
+    try:
+        out = supplied["--out"].resolve() if "--out" in supplied else None
+        claimed = _claim_out_dir(out) if out is not None else []
+        return _open_report_dir(target, entries, supplied, out)
+    except Exception:
+        _remove_dirs(claimed or [])
+        claimed = None
+        return None
+    finally:
+        _remove_dirs([path for path in claimed or [] if path == out])
 
 
 def _state() -> LocalPaths | None:
@@ -299,13 +320,16 @@ class ReportDir:
     through this descriptor, so replacing the parent path (say, with a symlink) later cannot redirect it."""
 
     def __init__(self, target: Path):
-        self.fd = None
-        created = _make_dirs(target.parent)
+        """A parent that cannot be created or opened as a directory (say, mode 0300) makes the report path
+        unusable: refused, so nothing is written. There is no path-based fallback."""
+        self.target, self.fd, created = target, None, []
         try:
+            created = _make_dirs(target.parent)
             self.fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
-        except OSError:
+        except OSError as exc:
             _remove_dirs(created)
-            return  # the report write fails later and says why
+            raise ReportRefused(f"Cannot open the report directory {target.parent} ({exc.strerror or exc}); "
+                                "no report was written") from exc
         self.created = created
         st = os.fstat(self.fd)
         self.identity = st.st_dev, st.st_ino
@@ -438,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
         report = Report({"name": f"mrmaliang.{verb}", "gate": verb not in NOT_GATES}, "1.1",
                         tools=dict.fromkeys(STARTUP_TOOLS[verb]))
         report.finding("run.startup", message, Status.ERROR)
-        return _finish(report, _recover_report_target(args[1:], verb))
+        return _finish(report, _recover_report_dir(args[1:], verb))
     if entry is None:
         try:
             parser.parse_args(args)
@@ -449,31 +473,40 @@ def main(argv: list[str] | None = None) -> int:
     target = staging = published = report_dir = None
     try:
         if not entry["implemented"]:
-            target = _recover_report_target(args[1:], verb)
+            report_dir = _recover_report_dir(args[1:], verb)
             message = f"{verb} is declared in validators.json but not implemented in {version('mrmaliang')}"
             report.finding("input.unimplemented", message, Status.INVALID)
-            if target is not None:
+            if report_dir is not None:
                 print(f"mrmaliang: {message}", file=sys.stderr)
-            return _finish(report, target)
+            return _finish(report, report_dir)
         try:
             parsed = parser.parse_args(args)
         except InvalidInput:
-            target = _recover_report_target(args[1:], verb)
+            report_dir = _recover_report_dir(args[1:], verb)
             raise
         paths = {item["name"]: getattr(parsed, item["name"]).resolve() for item in entry["inputs"]}
         target = _report_target(parsed.report, entry["inputs"], paths)
-        claimed = []
+        claimed, out, out_error = [], None, None
         try:
-            out = _out_dir(parsed.out_dir, paths, target) if verb in PRODUCERS else None
-            if out is not None:
-                claimed = _claim_out_dir(out)
-            report_dir = _open_report_dir(target, entry["inputs"], paths, out)
+            # The report directory is opened before any report can be written, rejections included.
+            if verb in PRODUCERS:
+                try:
+                    out = _out_dir(parsed.out_dir, paths, target)
+                except ReportRefused:
+                    raise
+                except InvalidInput as exc:  # an invalid out_dir: reported, but out_dir is never touched
+                    out_error = exc
+                if out is not None:
+                    claimed = _claim_out_dir(out)
+            planned = out if out is not None or verb not in PRODUCERS else parsed.out_dir.resolve()
+            report_dir = _open_report_dir(target, entry["inputs"], paths, planned)
         except ReportRefused:
             _remove_dirs(claimed)
-            target = None  # write nothing at all: the message goes to stderr
             raise
         finally:
             _remove_dirs([path for path in claimed if path == out])  # the placeholder: publishing creates out
+        if out_error is not None:
+            raise out_error
         for name, kind, files in _digest_inputs(report, paths, target):
             report.add_input(name, kind, files)
         if out is None:
@@ -503,11 +536,7 @@ def main(argv: list[str] | None = None) -> int:
             shutil.rmtree(staging, ignore_errors=True)
 
     # The report is written only now that the publish result is known.
-    try:
-        return _finish(report, target, published, report_dir)
-    finally:
-        if report_dir is not None:
-            report_dir.close()
+    return _finish(report, report_dir, published)
 
 
 def _open_report_dir(target: Path, entries: list[dict], inputs: dict[str, Path], out: Path | None) -> ReportDir:
@@ -517,8 +546,6 @@ def _open_report_dir(target: Path, entries: list[dict], inputs: dict[str, Path],
     if out is not None:
         _check_report_output(target, out)
     report_dir = ReportDir(target)
-    if report_dir.fd is None:
-        return report_dir
     try:
         if report_dir.identity != _identity(target.parent):
             raise ReportRefused(f"Report directory {target.parent} changed while it was being opened")
@@ -545,21 +572,25 @@ def _run(report: Report, paths: dict[str, Path], target: Path, operation) -> Non
                 raise InvalidInput(f"The {name} input changed during validation")
 
 
-def _finish(report: Report, target: Path | None, out_files: dict[str, str] | None = None,
-            report_dir: ReportDir | None = None) -> int:
-    if target is None:
+def _finish(report: Report, report_dir: ReportDir | None, out_files: dict[str, str] | None = None) -> int:
+    """Write the report through its opened directory, or, with none (a refused or unusable report path), write
+    nothing and print the reason on stderr. Every report write goes through that descriptor."""
+    if report_dir is None:
         print(f"mrmaliang: {report.findings[-1]['message']}", file=sys.stderr)
-    else:
-        dir_fd = report_dir.fd if report_dir is not None else None
+        return int(report.status)
+    target = report_dir.target
+    try:
         try:
-            report.write(target, out_files=out_files, dir_fd=dir_fd)
+            report.write(target, out_files=out_files, dir_fd=report_dir.fd)
         except Exception as exc:
             message = f"cannot write report {target}: {exc}"
             report.finding("run.report", message, Status.ERROR)
             try:
-                report.write(target, dir_fd=dir_fd)
+                report.write(target, dir_fd=report_dir.fd)
             except Exception:
                 print(f"mrmaliang: {message}", file=sys.stderr)
+    finally:
+        report_dir.close()
     return int(report.status)
 
 

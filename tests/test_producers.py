@@ -542,6 +542,97 @@ def test_case_alias_report_cannot_overwrite_an_input(tmp_path, capsys, monkeypat
     assert not (tmp_path / "out").exists()
 
 
+def test_unopenable_report_parent_writes_nothing(tmp_path, capsys):
+    """Close review, finding 1: a report parent that cannot be opened as a directory fd (mode 0300 gives
+    EACCES) makes the report path unusable. No path-based fallback: exit 2, nothing written, stderr only."""
+    _sources(tmp_path / "sources")
+    parent = tmp_path / "reports"
+    parent.mkdir(mode=0o300)
+    parent.chmod(0o300)
+    paths = {"sources": tmp_path / "sources", "out_dir": tmp_path / "bundle", "report": parent / "report.json"}
+    try:
+        code = gate_cli.main(_args("prepare-sources", **paths))
+    finally:
+        parent.chmod(0o700)
+    assert code == 2
+    assert "Cannot open the report directory" in capsys.readouterr().err
+    assert list(parent.iterdir()) == [] and not (tmp_path / "bundle").exists()
+
+
+def test_early_rejection_report_goes_through_the_opened_parent(tmp_path, monkeypatch):
+    """Close review, finding 1: a nonempty out_dir is rejected after the report parent is opened, so swapping
+    that parent for a symlink into the existing bundle cannot turn the invalid report into its manifest."""
+    _sources(tmp_path / "sources")
+    _, paths = _prepare(tmp_path)
+    out, parent = paths["out_dir"], tmp_path / "reports"
+    parent.mkdir()
+    before = {p: p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    serialize = gate_cli.Report.serialize
+
+    def swap_then_serialize(self, *args, **kwargs):
+        if not parent.is_symlink():
+            parent.rename(tmp_path / "reports-moved")
+            parent.symlink_to(out, target_is_directory=True)
+        return serialize(self, *args, **kwargs)
+
+    monkeypatch.setattr(gate_cli.Report, "serialize", swap_then_serialize)
+    assert gate_cli.main(_args("prepare-sources", **{**paths, "report": parent / "manifest.json"})) == 2
+    monkeypatch.undo()
+    assert {p: p.read_bytes() for p in out.rglob("*") if p.is_file()} == before
+    report = json.loads((tmp_path / "reports-moved" / "manifest.json").read_text())
+    assert report["status"] == "invalid" and "is not empty" in report["findings"][-1]["message"]
+    assert _validate_bundle(out, tmp_path / "validate.json") == 0
+
+
+def _planned_alias(tmp_path: Path) -> None:
+    """`plannedbundle` aliases the planned (absent) out_dir `PlannedBundle`: by case on a case-insensitive
+    filesystem, else through a dangling symlink."""
+    if not _case_insensitive(tmp_path):
+        (tmp_path / "plannedbundle").symlink_to("PlannedBundle", target_is_directory=True)
+
+
+def test_malformed_arguments_never_write_into_the_planned_out_dir(tmp_path, capsys, monkeypatch):
+    """Close review, finding 2: an unknown flag still runs the identity check against the planned out_dir
+    before writing an error report; an aliased report path gets nothing written and stderr only."""
+    monkeypatch.chdir(tmp_path)
+    _sources(tmp_path / "sources")
+    _planned_alias(tmp_path)
+    argv = ["prepare-sources", "--sources", "sources", "--out", "PlannedBundle",
+            "--report", "plannedbundle/error.json", "--bogus"]
+    assert gate_cli.main(argv) == 2
+    assert capsys.readouterr().err
+    assert not (tmp_path / "PlannedBundle").exists()
+    assert sorted(p.name for p in tmp_path.iterdir() if not p.is_symlink()) == ["sources"]
+
+
+def test_startup_failure_never_writes_into_the_planned_out_dir(tmp_path, capsys, monkeypatch):
+    """Close review, finding 2: with the command manifest missing, the startup error report gets the same
+    identity check; an aliased report path gets nothing written and stderr only."""
+    monkeypatch.chdir(tmp_path)
+    _sources(tmp_path / "sources")
+    _planned_alias(tmp_path)
+    monkeypatch.setattr(gate_cli, "manifest_path", lambda: tmp_path / "missing" / "validators.json")
+    argv = ["prepare-sources", "--sources", "sources", "--out", "PlannedBundle",
+            "--report", "plannedbundle/error.json"]
+    assert gate_cli.main(argv) == 4
+    assert "CLI startup failed" in capsys.readouterr().err
+    assert not (tmp_path / "PlannedBundle").exists()
+    assert sorted(p.name for p in tmp_path.iterdir() if not p.is_symlink()) == ["sources"]
+
+
+def test_error_reports_still_land_at_a_safe_external_path(tmp_path, monkeypatch):
+    """The checks above refuse only aliased paths: an external error report is still written."""
+    monkeypatch.chdir(tmp_path)
+    _sources(tmp_path / "sources")
+    argv = ["prepare-sources", "--sources", "sources", "--out", "PlannedBundle", "--report", "error.json"]
+    assert gate_cli.main([*argv, "--bogus"]) == 2
+    assert json.loads((tmp_path / "error.json").read_text())["status"] == "invalid"
+    monkeypatch.setattr(gate_cli, "manifest_path", lambda: tmp_path / "missing" / "validators.json")
+    assert gate_cli.main(argv) == 4
+    assert json.loads((tmp_path / "error.json").read_text())["status"] == "error"
+    assert not (tmp_path / "PlannedBundle").exists()
+
+
 def _case_insensitive(root: Path) -> bool:
     probe = root / "case-probe"
     probe.mkdir()
