@@ -825,5 +825,7 @@ def test_default_tectonic_cache_dir_finds_either_spelling(tmp_path, monkeypatch,
     monkeypatch.setattr(tools.sys, "platform", "linux")
     (tmp_path / "xdg" / name).mkdir(parents=True)
     environ = {"HOME": str(tmp_path / "home"), "XDG_CACHE_HOME": str(tmp_path / "xdg")}
-    assert tools.tectonic_cache_dir(environ) == tmp_path / "xdg" / name
+    found = tools.tectonic_cache_dir(environ)
+    # Exact on a case-sensitive filesystem; on a case-insensitive one either spelling names the same directory.
+    assert found.parent == tmp_path / "xdg" and found.is_dir() and found.samefile(tmp_path / "xdg" / name)
     assert tools.tectonic_cache_dir({"HOME": str(tmp_path / "none")}) == tmp_path / "none" / ".cache" / "tectonic"
