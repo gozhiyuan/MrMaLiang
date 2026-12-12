@@ -38,7 +38,8 @@ Pass **absolute paths**. Producer results (prepare-sources, render, doctor) neve
    Check each report as described under Reading a report. If any of them does not pass, stop and route it:
    manuscript and asset failures to research-revise, claims failures to research-review (coverage) or
    research-revise (verdicts), blocked runs to the environment.
-3. **Promote** each accepted `pass` to the exact path the readiness gate reads by rerunning the same gate with
+3. If `<project>/reports/` does not exist yet (a fresh project), create it as a plain directory. **Promote**
+   each accepted `pass` to the exact path the readiness gate reads by rerunning the same gate with
    that path as `--report`, so the CLI's own checked writer writes it. **Never copy, move or link a report
    into `<project>/reports/`**, and never write there yourself: a copy can follow a symlink or a hard link
    and overwrite an input, while the CLI refuses such a path.
@@ -78,6 +79,10 @@ run as **error**:
 - its `operation` is the verb you ran (for example `mrmaliang.validate-bundle`), and its `status` matches the
   exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`.
 
+`validators.json` and `schemas/` ship inside the installed package, in `mrmaliang/contract/` (in a source
+checkout: `src/mrmaliang/contract/validators.json`). Find the directory with the Python that runs the CLI:
+`python -c 'import importlib.resources as r; print(r.files("mrmaliang") / "contract")'`. Read both files as data.
+
 A missing or malformed report is an error, never a pass. When no report was written (the CLI refuses a
 report path that is, or lies inside, an input or `--out`, and then writes nothing), read the reason on stderr.
 
@@ -115,6 +120,6 @@ records were present, not that a person made them.
 - **2 invalid**: a prerequisite report is malformed or the project layout is wrong. Rerun the gate that
   wrote that report, or fix the layout, then rerun. It is not a verdict on the manuscript.
 - **3 blocked**: a required tool (pypdf or Pandoc) is missing, or a prerequisite gate was blocked. Not a
-  verdict: report the tool named in the `error` finding and rerun after the environment is fixed.
-- **4 error**: an operational failure. Retry once with a new `--report` path. If it fails again, stop and
-  report the `error` findings.
+  verdict: report the tool named in the `error` finding and stop.
+- **4 error**: an operational failure. Report the `error` findings and stop; the runner decides
+  whether to run it again, with a new run directory.

@@ -36,7 +36,9 @@ command in the skill uses the manifest's flags.
    reruns the gate until every obligation is covered. It writes rows only for obligations the gate emits
    (sentences and citations); its checks of figures, tables and equations go in the advisory report, and
    `validate-assets` stays the technical gate for assets.
-4. If a gate fails, the author follows `research-revise`. A revised manuscript needs a fresh review.
+4. If a gate fails, the author follows `research-revise`. A revised manuscript needs a fresh review. The
+   loop ends when the gates pass, or stops and goes to a person when a gate fails again with none of its
+   findings fixed. There is no fixed number of rounds; retries belong to the runner.
 5. `research-readiness` reruns the four gates, reruns each accepted pass with its `<project>/reports/` path as `--report` (the
    CLI writes it; nothing is copied), and runs
    `validate-readiness`. Until
@@ -59,7 +61,7 @@ Anything else, including a missing report, is `error`.
 | 1 | `fail` | A verdict on the manuscript: route the `error` findings to the author or reviewer. |
 | 2 | `invalid` | Fix the invocation or input and rerun. Not a verdict. |
 | 3 | `blocked` | The environment lacks a tool. Change nothing; report the tool. Not a verdict. |
-| 4 | `error` | Operational failure. Do not use that output directory, even if a publish left files there; retry once with new paths. |
+| 4 | `error` | Operational failure. Do not use that output directory, even if a publish left files there. Report and stop; the runner decides whether to run again with a new run directory. |
 
 Only gates (`gate: true` in the manifest) can pass a deliverable. Producer success (`prepare-sources`,
 `render`, `doctor`) is never a validation pass, and `delivery: partial` is reported as partial. The CLI's

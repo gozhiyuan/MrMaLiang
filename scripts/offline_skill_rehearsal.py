@@ -237,11 +237,15 @@ class Rehearsal:
         return base
 
     def discover_obligations(self, label: str) -> set[str]:
-        """research-review step 1: validate-claims on an empty ledger lists every obligation."""
-        empty = self.runs / f"{label}-empty.jsonl"
+        """research-review step 1: validate-claims on an empty ledger lists every obligation. As in the skill,
+        the empty ledger and the report live in the same new run directory (<run>/empty.jsonl,
+        <run>/obligations.json)."""
+        run_dir = self.new_run_dir(f"{label} obligations", "validate-claims")
+        empty = run_dir / "empty.jsonl"
         empty.write_text("")
         paths = {**self.gate_paths("validate-claims"), "claims": empty}
-        step = self.run(f"{label} obligations", "validate-claims", "fail", **paths)
+        step = self.run(f"{label} obligations", "validate-claims", "fail", report=run_dir / "obligations.json",
+                        **paths)
         return {f["claim_ref"] for f in step["findings"]
                 if f.get("id") == "claims.coverage" and f.get("severity") == "error" and f.get("claim_ref")}
 

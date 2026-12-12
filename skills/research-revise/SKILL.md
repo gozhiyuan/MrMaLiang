@@ -63,6 +63,10 @@ run as **error**:
 - its `operation` is the verb you ran (for example `mrmaliang.validate-bundle`), and its `status` matches the
   exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`.
 
+`validators.json` and `schemas/` ship inside the installed package, in `mrmaliang/contract/` (in a source
+checkout: `src/mrmaliang/contract/validators.json`). Find the directory with the Python that runs the CLI:
+`python -c 'import importlib.resources as r; print(r.files("mrmaliang") / "contract")'`. Read both files as data.
+
 A missing or malformed report is an error, never a pass. When no report was written (the CLI refuses a
 report path that is, or lies inside, an input or `--out`, and then writes nothing), read the reason on stderr.
 
@@ -71,11 +75,13 @@ Then read the findings. Each `error` finding's `message` says what to fix.
 ## What to do on each exit code
 
 - **0 pass**: hand the manuscript to research-review.
-- **1 fail**: revise again for the remaining `error` findings. After two revision rounds that fail on the
-  same finding, stop and report it with the evidence instead of looping.
+- **1 fail**: revise again for the remaining `error` findings. The loop ends when the gates pass. If a
+  gate fails again and your revision fixed none of its `error` findings (the same findings are still there),
+  stop and hand the manuscript to a person with those findings and the evidence. There is no fixed number of
+  rounds.
 - **2 invalid**: an argument or input problem. Fix the input or the invocation and rerun. It is not a verdict
   on the manuscript.
 - **3 blocked**: a required tool is missing. Not a verdict: do not edit the manuscript to get around it.
   Report the tool named in the `error` finding.
-- **4 error**: an operational failure. Retry once with a new `--report` path. If it fails again, stop and
-  report the `error` findings.
+- **4 error**: an operational failure. Report the `error` findings and stop; the runner decides
+  whether to run it again, with a new run directory.

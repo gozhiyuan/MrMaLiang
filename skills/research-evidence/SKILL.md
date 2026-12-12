@@ -84,6 +84,10 @@ run as **error**:
 - its `operation` is the verb you ran (for example `mrmaliang.validate-bundle`), and its `status` matches the
   exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`.
 
+`validators.json` and `schemas/` ship inside the installed package, in `mrmaliang/contract/` (in a source
+checkout: `src/mrmaliang/contract/validators.json`). Find the directory with the Python that runs the CLI:
+`python -c 'import importlib.resources as r; print(r.files("mrmaliang") / "contract")'`. Read both files as data.
+
 A missing or malformed report is an error, never a pass. When no report was written (the CLI refuses a
 report path that is, or lies inside, an input or `--out`, and then writes nothing), read the reason on stderr.
 
@@ -98,13 +102,13 @@ Every non-pass status has at least one `error` finding saying why. Producer repo
 - **1 fail**: `prepare-sources` found no usable text in any source, or `validate-bundle` found a broken or
   tampered bundle. Report the `error` findings to the user; ask for readable sources. Do not draft.
   A bundle that `prepare-sources` already published stays where it is: never edit, overwrite or reuse it.
-  Recover by preparing and validating a **fresh** bundle at a new path, in a new project directory (or, if
-  you keep the project, switch it to the newly validated bundle without touching the old one).
+  Recover only in a **new** project directory: prepare and validate a fresh `<project>/bundle` there. The
+  later skills always read `<project>/bundle`, so a project never switches to another bundle.
 - **2 invalid**: an argument or input problem, such as a missing path, an `--out` that is not empty, a
   report path inside an input, or a directory with no supported files. Fix the invocation and rerun. It is
   not a verdict on the sources.
 - **3 blocked**: the environment is missing a tool. This is not a verdict on the sources. Do not change any
-  input. Report the missing tool named in the `error` finding and retry after the environment is fixed.
+  input. Report the missing tool named in the `error` finding and stop.
 - **4 error**: an operational failure. Do not use that `--out` directory, even if it exists: a report-write
-  failure after publishing leaves a published but unreported output there. Retry once with a new `--out`
-  (a fresh bundle path, in a new project if needed) and a new `--report` path. If it fails again, stop and report the `error` findings.
+  failure after publishing leaves a published but unreported output there. Report the `error` findings and
+  stop; any new attempt by the runner uses a new project directory and a new run directory.

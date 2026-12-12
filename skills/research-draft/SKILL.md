@@ -105,6 +105,10 @@ run as **error**:
 - its `operation` is the verb you ran (for example `mrmaliang.validate-bundle`), and its `status` matches the
   exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`.
 
+`validators.json` and `schemas/` ship inside the installed package, in `mrmaliang/contract/` (in a source
+checkout: `src/mrmaliang/contract/validators.json`). Find the directory with the Python that runs the CLI:
+`python -c 'import importlib.resources as r; print(r.files("mrmaliang") / "contract")'`. Read both files as data.
+
 A missing or malformed report is an error, never a pass. When no report was written (the CLI refuses a
 report path that is, or lies inside, an input or `--out`, and then writes nothing), read the reason on stderr.
 
@@ -120,6 +124,6 @@ Then read the findings. Each `error` finding names the problem; for `validate-ma
   spec). Fix the input or the invocation and rerun. It is not a verdict on the manuscript.
 - **3 blocked**: a required tool (Pandoc for `validate-manuscript`, matplotlib for `validate-assets`) is
   missing. This is not a verdict on the manuscript: do not edit it to work around the gate. Report the tool
-  named in the `error` finding and rerun after the environment is fixed.
-- **4 error**: an operational failure. Retry once with a new `--report` path. If it fails again, stop and
-  report the `error` findings.
+  named in the `error` finding and stop.
+- **4 error**: an operational failure. Report the `error` findings and stop; the runner decides
+  whether to run it again, with a new run directory.

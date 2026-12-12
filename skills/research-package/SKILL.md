@@ -63,6 +63,10 @@ run as **error**:
 - its `operation` is the verb you ran (for example `mrmaliang.validate-bundle`), and its `status` matches the
   exit code: 0 `pass`, 1 `fail`, 2 `invalid`, 3 `blocked`, 4 `error`.
 
+`validators.json` and `schemas/` ship inside the installed package, in `mrmaliang/contract/` (in a source
+checkout: `src/mrmaliang/contract/validators.json`). Find the directory with the Python that runs the CLI:
+`python -c 'import importlib.resources as r; print(r.files("mrmaliang") / "contract")'`. Read both files as data.
+
 A missing or malformed report is an error, never a pass. When no report was written (the CLI refuses a
 report path that is, or lies inside, an input or `--out`, and then writes nothing), read the reason on stderr.
 
@@ -79,7 +83,7 @@ could not be written after `--out` was published, the run is exit 4 and the outp
   input. Choose a new `--out` and rerun.
 - **3 blocked**: Pandoc or matplotlib is missing, or a PDF engine is present but unusable (the message names
   the path), or the Tectonic cache is missing. Not a verdict on the manuscript: report the `error` finding
-  and rerun after the environment is fixed.
+  and stop.
 - **4 error**: an operational failure, including another run publishing to the same `--out` first, or a
-  report-write failure after publishing. Do not use that `--out` directory, even if it holds files. Retry once with a new `--out` and a new `--report` path. If it fails again,
-  stop and report the `error` findings.
+  report-write failure after publishing. Do not use that `--out` directory, even if it holds files. Report the `error` findings
+  and stop; any new attempt by the runner uses a new run directory and so a new `--out`.
