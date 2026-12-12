@@ -21,7 +21,11 @@ The contract is pure data in `src/mrmaliang/contract/`, shipped in the wheel as 
 
 Names are dotted, `mrmaliang.<verb>` (pattern `^mrmaliang\.[a-z][a-z0-9-]*$`). They are stable within a major version; a rename is a major bump.
 
-`command` is an argv template. `command[0]` is the executable and `command[1]` is the verb. A caller replaces each placeholder with a path: `{<input name>}` for each declared input, `{out_dir}` for producers that write files, and `{report}` for the report, which every verb takes. Callers pass **absolute paths**. A `directory` input is read **recursively**. Verbs read only their inputs and write only under `{out_dir}` and to `{report}`.
+`command` is an argv template. `command[0]` is the executable and `command[1]` is the verb. A caller replaces each placeholder with a path: `{<input name>}` for each declared input, `{out_dir}` for producers that write files, and `{report}` for the report, which every verb takes. Callers pass **absolute paths**. A `directory` input is read **recursively**. Verbs read only their inputs. Gates write only `{report}`, creating its missing parent directories. Producers write only in these places:
+
+- `{out_dir}` and `{report}`, with missing parent directories of both created.
+- A private staging directory, `.<out_dir name>.mrmaliang-staging-<random>` with mode 0700, made next to `{out_dir}` in its parent. On a `pass` it is renamed to `{out_dir}`; otherwise it is removed (see the publish rule below).
+- `render` only: Tectonic format files inside the pre-provisioned Tectonic cache (see `render` below).
 
 Every entry is `implemented: false` until the CLI ships that verb, and **consumers must not plan or run an unimplemented entry**. `mrmaliang` is installed with the base package and accepts the five validation verbs, `doctor` and the producers `prepare-sources` and `render`. `package` stays declared but not implemented: it reports `invalid` (exit 2) saying so. The native `maliang` command uses the `native` extra.
 
