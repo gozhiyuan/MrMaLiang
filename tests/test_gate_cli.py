@@ -17,7 +17,8 @@ from mrmaliang.provenance import attest
 from mrmaliang.sources import load_bundle, prepare_bundle
 
 MANIFEST = json.loads(manifest_path().read_text())
-ENTRIES = {entry["command"][1]: entry for entry in MANIFEST["validators"] if entry["implemented"]}
+DECLARED = {entry["command"][1]: entry for entry in MANIFEST["validators"]}
+ENTRIES = {verb: entry for verb, entry in DECLARED.items() if entry["implemented"]}
 SCHEMA = Draft202012Validator(json.loads(report_schema_path().read_text()))
 GATES = [verb for verb, entry in ENTRIES.items() if entry["gate"]]
 
@@ -35,10 +36,10 @@ def _assert_report(verb, target, code, status):
     assert report["operation"] == f"mrmaliang.{verb}" and report["status"] == status
     assert report["check_ids"] and report["findings"]
     assert {finding["id"] for finding in report["findings"]} == set(report["check_ids"])
-    assert set(ENTRIES[verb]["required_tools"]) <= set(report["tools"])
+    assert set(DECLARED[verb]["required_tools"]) <= set(report["tools"])
     assert report["outputs"] == []
-    assert ("delivery" in report) == (verb == "doctor")
-    if verb == "doctor":
+    assert ("delivery" in report) == (not DECLARED[verb]["gate"])
+    if not DECLARED[verb]["gate"]:
         assert report["delivery"] == ("complete" if status == "pass" else "partial")
     return report
 
@@ -114,6 +115,28 @@ def test_gate_failures(verb, rel, text, check, project, tmp_path):
 @pytest.mark.parametrize("verb", ENTRIES)
 def test_bad_arguments_write_invalid_report(verb, project, tmp_path):
     _run(verb, project, tmp_path / "report.json", "invalid", extra=["--unknown"])
+
+
+@pytest.mark.parametrize("verb", sorted(set(DECLARED) - set(ENTRIES)))
+def test_declared_unimplemented_verb_reports_invalid(verb, tmp_path, capsys):
+    entry = DECLARED[verb]
+    out = tmp_path / "out"
+    target = out / "report.json"
+    paths = {item["name"]: tmp_path / item["name"] for item in entry["inputs"]}
+    paths.update(out_dir=out, report=target)
+    args = [str(paths[arg[1:-1]]) if arg.startswith("{") else arg for arg in entry["command"][1:]]
+
+    assert gate_cli.main([verb]) == 2
+    assert f"{verb} is declared in validators.json but not implemented" in capsys.readouterr().err
+    assert not out.exists()
+
+    report = _assert_report(verb, target, gate_cli.main(args), "invalid")
+    assert report["check_ids"] == ["input.unimplemented"]
+    assert report["inputs"] == [] and report["directory_digests"] == []
+    message = f"{verb} is declared in validators.json but not implemented in {report['version']}"
+    assert report["findings"][0]["message"] == message
+    assert message in capsys.readouterr().err
+    assert list(out.iterdir()) == [target]
 
 
 @pytest.mark.parametrize("equals", [False, True])
@@ -291,6 +314,29 @@ def test_readiness_probes_pandoc_after_a_prior_manuscript_pass(project, tmp_path
     blocked = _run("validate-readiness", project, tmp_path / "after.json", "blocked")
     assert blocked["tools"]["pandoc"] is None
     assert any(f["id"] == "env.pandoc" and str(pandoc_stub) in f["message"] for f in blocked["findings"])
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"version": "0.0.1"}, "mrmaliang version"),
+    ({"schema_version": "2.0"}, "schema major"),
+    ({"tools": {"pandoc": "1.0"}}, "Pandoc version"),
+    ({"tools": {}}, "Pandoc version"),
+])
+def test_readiness_rejects_prior_pass_with_incompatible_versions(project, tmp_path, change, reason):
+    prior = project / "reports" / "validate-manuscript.json"
+    previous = json.loads(prior.read_bytes())
+    prior.write_text(json.dumps(previous | change))
+
+    report = _run("validate-readiness", project, tmp_path / "readiness.json", "fail")
+    assert any(f["id"] == "readiness.validate-manuscript" and "Stale gate report" in f["message"]
+               and reason in f["message"] for f in report["findings"])
+
+
+def test_readiness_accepts_other_minor_versions_of_the_current_schema(project, tmp_path):
+    prior = project / "reports" / "validate-manuscript.json"
+    previous = json.loads(prior.read_bytes())
+    prior.write_text(json.dumps(previous | {"schema_version": "1.99", "extra": True}))
+    _run("validate-readiness", project, tmp_path / "readiness.json", "pass")
 
 
 def test_asset_gate_draws_figures_and_checks_recorded_content(project, tmp_path):

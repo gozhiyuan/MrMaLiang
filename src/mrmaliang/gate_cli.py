@@ -8,6 +8,7 @@ import json
 import os
 import sys
 from collections.abc import Iterator
+from importlib.metadata import version
 from pathlib import Path
 
 from . import gates, tools
@@ -56,15 +57,16 @@ def _parser(entries: dict[str, dict]) -> Parser:
     parser = Parser(prog="mrmaliang", allow_abbrev=False, description=__doc__)
     verbs = parser.add_subparsers(dest="verb", required=True)
     for verb, entry in entries.items():
-        command = verbs.add_parser(verb, help=entry["description"], allow_abbrev=False)
+        description = entry["description"] if entry["implemented"] else "Declared for a future release."
+        command = verbs.add_parser(verb, help=description, allow_abbrev=False)
         template = entry["command"][2:]
         for flag, placeholder in zip(template[::2], template[1::2], strict=True):
             command.add_argument(flag, dest=placeholder[1:-1], type=Path, action=UniquePath, required=True)
     return parser
 
 
-def _recover_report_target(args: list[str], verb: str | None) -> Path | None:
-    """Recover a single destination and treat every other value as a possible input path."""
+def _recover_report_target(args: list[str], verb: str | None, *, output_flag: str | None = None) -> Path | None:
+    """Recover a single destination while protecting possible input paths."""
     seen = set()
     supplied = {}
     target = None
@@ -96,7 +98,7 @@ def _recover_report_target(args: list[str], verb: str | None) -> Path | None:
     if target is None:
         return None
     try:
-        entries = [{"name": name, "kind": "directory"} for name in supplied]
+        entries = [{"name": name, "kind": "file" if name == output_flag else "directory"} for name in supplied]
         return _report_target(target, entries, supplied)
     except (InvalidInput, OSError, RuntimeError, ValueError):
         return None
@@ -165,13 +167,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         manifest = json.loads(manifest_path().read_text(encoding="utf-8"))
         schema_version = manifest["schema_version"]
-        entries = {entry["command"][1]: entry for entry in manifest["validators"] if entry["implemented"]}
+        entries = {entry["command"][1]: entry for entry in manifest["validators"]}
         parser = _parser(entries)
         entry = entries.get(verb)
         if entry is not None:
             report = Report(entry, schema_version)
-            required = entry["required_tools"] if entry["gate"] else sorted({
-                tool for item in entries.values() for tool in item["required_tools"]})
+            required = sorted({tool for item in entries.values() if item["implemented"]
+                               for tool in item["required_tools"]}) if verb == "doctor" else entry["required_tools"]
             report.tools = dict.fromkeys(required)
     except Exception as exc:
         message = f"CLI startup failed ({type(exc).__name__}): {exc}"
@@ -191,6 +193,15 @@ def main(argv: list[str] | None = None) -> int:
 
     target = out_dir = None
     try:
+        if not entry["implemented"]:
+            command = entry["command"]
+            output_flag = command[command.index("{out_dir}") - 1] if "{out_dir}" in command else None
+            target = _recover_report_target(args[1:], verb, output_flag=output_flag)
+            message = f"{verb} is declared in validators.json but not implemented in {version('mrmaliang')}"
+            report.finding("input.unimplemented", message, Status.INVALID)
+            if target is not None:
+                print(f"mrmaliang: {message}", file=sys.stderr)
+            return _finish(report, target)
         try:
             parsed = parser.parse_args(args)
         except InvalidInput:

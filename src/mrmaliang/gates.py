@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from importlib.metadata import version
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -230,6 +231,8 @@ def validate_readiness(report: Report, inputs: dict[str, Path], pandoc: tools.Pa
                      "validate-claims": ("manuscript", "claims", "bundle"),
                      "validate-assets": ("manuscript", "assets")}
     schema = Draft202012Validator(_json_object(report_schema_path()))
+    validator_version = version("mrmaliang")
+    schema_major = report.schema_version.partition(".")[0]
     current = {}
     for name, path in paths.items():
         kind = "directory" if name in {"bundle", "assets"} else "file"
@@ -241,8 +244,26 @@ def validate_readiness(report: Report, inputs: dict[str, Path], pandoc: tools.Pa
             report.finding(check, f"Missing gate report reports/{path.name}", Status.FAIL)
             continue
         previous = _json_object(path)
-        if not schema.is_valid(previous) or previous["operation"] != f"mrmaliang.{verb}":
+        if previous.get("validator") != "mrmaliang" or previous.get("operation") != f"mrmaliang.{verb}":
             raise InvalidInput(f"Invalid gate report reports/{path.name}")
+        previous_schema = previous.get("schema_version")
+        # The schema only accepts its own major. Recognize other majors as stale evidence before validation.
+        if (isinstance(previous_schema, str) and re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", previous_schema)
+                and previous_schema.partition(".")[0] != schema_major):
+            report.finding(check, f"Stale gate report reports/{path.name}: incompatible schema major "
+                           f"({previous_schema}; expected {schema_major}.x)", Status.FAIL)
+            continue
+        if not schema.is_valid(previous):
+            raise InvalidInput(f"Invalid gate report reports/{path.name}")
+        if previous["status"] == "pass":
+            if previous["version"] != validator_version:
+                report.finding(check, f"Stale gate report reports/{path.name}: mrmaliang version "
+                               f"{previous['version']} differs from {validator_version}", Status.FAIL)
+                continue
+            if verb == "validate-manuscript" and previous["tools"].get("pandoc") != report.tools["pandoc"]:
+                report.finding(check, f"Stale gate report reports/{path.name}: recorded Pandoc version "
+                               f"{previous['tools'].get('pandoc')!r} differs from {report.tools['pandoc']}", Status.FAIL)
+                continue
         expected = [row for name in names for row in digest_rows(name, current[name])]
         expected_dirs = [row for name in names if name in {"bundle", "assets"}
                          for row in digest_rows(name, {".": directory_sha256(current[name])})]
