@@ -3,7 +3,7 @@ name = "mrmaliang"
 version = "2.0.0a1"
 description = "Source-grounded scientific manuscript drafting on the MalaClaw execution core"
 requires-python = ">=3.12"
-dependencies = ["pypdf>=4", "matplotlib>=3.8"]
+dependencies = ["pypdf>=4", "matplotlib>=3.8", "jsonschema>=4.18"]
 
 [project.optional-dependencies]
 # The native job path (`maliang`, app, research, reviews, cli). Deterministic modules never import MalaClaw.
@@ -11,11 +11,11 @@ native = ["malaclaw"]
 
 [project.scripts]
 maliang = "mrmaliang.launcher:main"
+mrmaliang = "mrmaliang.gate_cli:main"
 
 [dependency-groups]
 dev = [
     "mrmaliang[native]",
-    "jsonschema>=4.18",
     "pytest>=8",
 ]
 

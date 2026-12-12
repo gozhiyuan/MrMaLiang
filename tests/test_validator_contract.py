@@ -1,12 +1,13 @@
 """Contract tests for the validator manifest and report schema.
 
 Offline and model-free. The contract is read as plain data from a directory,
-the way a consumer such as MalaClaw reads it, without importing mrmaliang;
-only test_accessor_finds_the_shipped_contract imports the package.
+the way a consumer such as MalaClaw reads it. CLI and digest integration tests
+also exercise the package that ships the contract.
 """
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import shutil
@@ -26,6 +27,7 @@ GATES = {f"mrmaliang.{v}" for v in
 PRODUCERS = {f"mrmaliang.{v}" for v in ("prepare-sources", "render", "package", "doctor")}
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 EXAMPLES = {
+    "directory-digest.json": "pass",
     "pass.json": "pass",
     "fail.json": "fail",
     "blocked.json": "blocked",
@@ -136,7 +138,7 @@ def test_manifest_lists_planned_gates_and_producers(contract):
     assert len(contract.entries) == len(contract.manifest["validators"]), "duplicate names"
     assert set(contract.entries) == GATES | PRODUCERS
     assert {n for n, v in contract.entries.items() if v["gate"]} == GATES
-    assert all(v["implemented"] is False for v in contract.entries.values())
+    assert {n for n, v in contract.entries.items() if v["implemented"]} == GATES | {"mrmaliang.doctor"}
     assert all(v["network"] is False for v in contract.entries.values())
 
 
@@ -165,10 +167,26 @@ def test_implemented_entries_name_an_installed_script(contract):
             assert v["command"][0] in scripts, f"{name}: {v['command'][0]} is not a [project.scripts] entry"
 
 
-def test_implemented_check_catches_a_missing_script(contract):
+def test_implemented_manifest_and_cli_verbs_match(contract):
+    from importlib import import_module
+
     scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
-    # The planned executable does not exist yet; flipping an entry would fail the check above.
-    assert "mrmaliang" not in scripts
+    module, function = scripts["mrmaliang"].split(":")
+    cli = import_module(module)
+    assert callable(getattr(cli, function))
+    entries = {v["command"][1]: v for v in contract.entries.values() if v["implemented"]}
+    assert set(entries) == set(cli.VERBS)
+    assert cli.STARTUP_TOOLS == {
+        **{verb: tuple(entry["required_tools"]) for verb, entry in entries.items() if entry["gate"]},
+        "doctor": tuple(sorted({tool for entry in entries.values() for tool in entry["required_tools"]})),
+    }
+    parser = cli._parser(entries)
+    for verb, entry in entries.items():
+        args = parser.parse_args([part.replace("{", "/").replace("}", "") for part in entry["command"][1:]])
+        assert args.verb == verb and args.report == Path("/report")
+        for item in entry["inputs"]:
+            assert getattr(args, item["name"]) == Path("/", item["name"])
+        assert callable(cli.VERBS[verb])
 
 
 def test_manifest_schema_rejects_a_bad_exit_code_table(contract):
@@ -212,6 +230,38 @@ def test_report_paths_are_relative_to_their_named_argument(name, contract):
     writes = any("{out_dir}" in a for a in entry["command"])
     for item in report["outputs"]:
         assert writes and item["name"] == "out_dir" and item["path"] != ".", item
+    for item in report.get("directory_digests", []):
+        assert item["path"] == ".", item
+        assert kinds.get(item["name"]) == "directory" or (writes and item["name"] == "out_dir"), item
+
+
+@pytest.mark.parametrize("inside_out_dir", [False, True], ids=["external-report", "nested-report"])
+def test_golden_directory_digest_matches_fixture(contract, tmp_path, inside_out_dir):
+    from mrmaliang.gate_report import Report
+
+    expected = _example("directory-digest.json")
+    out_dir = tmp_path / "out_dir"
+    shutil.copytree(CONTRACT / "examples" / "fixtures" / "directory-digest" / "out_dir", out_dir)
+    target = (out_dir if inside_out_dir else tmp_path) / "report.json"
+    target.write_text("{}\n", encoding="utf-8")
+
+    report = Report(contract.entries[expected["operation"]], expected["schema_version"], tools=expected["tools"])
+    report.write(target, out_dir=out_dir)
+
+    actual = _load(target)
+    contract.report_schema.validate(actual)
+    assert actual["outputs"] == expected["outputs"]
+    assert actual["directory_digests"] == expected["directory_digests"]
+
+
+def test_directory_digest_frames_the_utf8_path_bytes():
+    from mrmaliang.digests import directory_sha256
+
+    nested = bytes.fromhex("12" * 32)
+    root = bytes.fromhex("34" * 32)
+    expected = hashlib.sha256(b"\0\0\0\0\0\0\0\x05a.txt" + root
+                              + b"\0\0\0\0\0\0\0\x09\xc3\xa9/\xce\xb2.txt" + nested).hexdigest()
+    assert directory_sha256({"é/β.txt": nested.hex(), "a.txt": root.hex()}) == expected
 
 
 def test_examples_cover_a_producer_partial():

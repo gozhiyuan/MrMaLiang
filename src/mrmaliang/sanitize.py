@@ -58,7 +58,12 @@ def clean_svg(text: str) -> str:
 
 
 def _ast(md: str, pandoc: "tools.Pandoc | str | None") -> dict | None:
-    return tools.as_pandoc(pandoc).run_json(["-f", "markdown", "-t", "json"], input=md.encode())
+    pandoc = tools.as_pandoc(pandoc)
+    ast = pandoc.run_json(["-f", "markdown", "-t", "json"], input=md.encode())
+    if pandoc.ok and (not isinstance(ast, dict) or not isinstance(ast.get("blocks"), list)):
+        pandoc.blocked = f"Pandoc at {pandoc.path} did not return a document AST. Run `maliang doctor`."
+        return None
+    return ast
 
 
 def _walk(node, fn):

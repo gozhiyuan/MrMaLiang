@@ -27,7 +27,7 @@ def _canon(obj) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def base_obligations(items: Items, out_dir: Path) -> list[str]:
+def base_obligations(items: Items, out_dir: Path | None) -> list[str]:
     """Every obligation the review must discharge. Assets are read through the validated reader; an
     asset whose kind cannot be established keeps a conservative obligation instead of disappearing."""
     from .assets import load
@@ -36,6 +36,8 @@ def base_obligations(items: Items, out_dir: Path) -> list[str]:
     cited = {c.sentence_id for c in items.citations}
     obs += [f"support:{s.id}" for s in items.sentences if s.id in cited]
     obs += [c.id for c in items.citations]
+    if out_dir is None:
+        return obs
     for fid in items.figures:
         a = load(Path(out_dir), f"fig:{fid}")
         if not a.spec or a.quantitative:
@@ -121,7 +123,9 @@ def parse_ledger(path: Path, attempt_id: str, context: str, obligations: set[str
     allowed = set(obligations)
     for _, obj in parsed:
         ob = str(obj.get("obligation", ""))
-        if ob.startswith("classify:") and ob in obligations and obj.get("classification") in NEEDS_SUPPORT:
+        classification = obj.get("classification")
+        if ob.startswith("classify:") and ob in obligations and isinstance(classification, str) \
+                and classification in NEEDS_SUPPORT:
             allowed.add("support:" + ob[len("classify:"):])
     citations = {c.id: c for c in items.citations}
     seen_findings: set[str] = set()
@@ -154,17 +158,18 @@ def _row_problem(obj: dict, ob: str, allowed: set[str], bundle: Bundle,
     if ob not in allowed:
         return f"unknown obligation {ob!r}"
     kind = ob.split(":", 1)[0]
+    classification, verdict, severity = obj.get("classification"), obj.get("verdict"), obj.get("severity", "none")
     if kind == "classify":
         if "verdict" in obj:
             return "classify rows take a classification, not a verdict"
-        if obj.get("classification") not in CLASSIFICATIONS:
+        if not isinstance(classification, str) or classification not in CLASSIFICATIONS:
             return f"invalid classification {obj.get('classification')!r}"
     else:
         if "classification" in obj:
             return f"{kind} rows take a verdict, not a classification"
-        if obj.get("verdict") not in VERDICTS:
+        if not isinstance(verdict, str) or verdict not in VERDICTS:
             return f"invalid verdict {obj.get('verdict')!r}"
-    if obj.get("severity", "none") not in SEVERITIES:
+    if not isinstance(severity, str) or severity not in SEVERITIES:
         return f"invalid severity {obj.get('severity')!r}"
     evidence = obj.get("evidence") or []
     if not isinstance(evidence, list):
@@ -177,7 +182,10 @@ def _row_problem(obj: dict, ob: str, allowed: set[str], bundle: Bundle,
     for ev in evidence:
         if not isinstance(ev, dict):
             return "evidence entries must be objects"
-        msg = locator_problem(bundle, str(ev.get("source_key")), ev.get("locator"))
+        key = ev.get("source_key")
+        if not isinstance(key, str):
+            return "evidence source_key must be text"
+        msg = locator_problem(bundle, key, ev.get("locator"))
         if msg:
             return f"evidence locator: {msg}"
     if kind == "cite" and obj.get("verdict") in ("supported", "partly_supported"):

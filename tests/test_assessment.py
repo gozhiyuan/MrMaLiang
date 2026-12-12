@@ -1,16 +1,18 @@
 """T08: readiness is recomputed from current dependencies; valid asset review promotes uncheckable data."""
 import errno
+import hashlib
 import json
 from pathlib import Path
 from shlex import quote
 
 import pytest
 
-from malaclaw import jobs
+from malaclaw import artifacts, jobs
 from malaclaw.store import Store
-from mrmaliang import app, assessment, bounded, brief, checks, package, research, tools
+from mrmaliang import app, assessment, bounded, brief, checks, package, research, review, tools
+from mrmaliang.items import inventory
 from mrmaliang.provenance import attest
-from mrmaliang.sources import load_bundle
+from mrmaliang.sources import load_bundle, prepare_bundle
 from conftest import GOOD_DRAFT, fake_writes
 from test_app_research import FULL, drafted, review_files
 
@@ -87,6 +89,75 @@ def test_identity_attestation_refreshes_without_model_call(settings, source_file
     now = assessment.assess(settings, d["run_id"])
     assert now["citation_identity"]["pass"] is True and now["research_ready"] is True
     assert jobs.status(Store(settings.home), settings.home, d["run_id"])["usage"]["invocations"]["value"] == calls
+
+
+@pytest.mark.usefixtures("frozen_pandoc")
+def test_digest_upgrade_recomputes_checks_and_stales_legacy_review(home, source_file, tmp_path, monkeypatch):
+    def no_dispatch(*args, **kwargs):
+        pytest.fail("assessment or stale-review handling dispatched a provider job")
+
+    def legacy_sha(*parts):
+        digest = hashlib.sha256()
+        for part in parts:
+            if not isinstance(part, Path):
+                digest.update(str(part).encode())
+            elif part.is_file():
+                digest.update(part.read_bytes())
+        return digest.hexdigest()
+
+    monkeypatch.setattr(jobs, "submit", no_dispatch)
+    settings = app.Settings(home=home)
+    source = tmp_path / "draft"
+    source.mkdir()
+    md = GOOD_DRAFT["out/manuscript.md"]
+    (source / "manuscript.md").write_text(md)
+    artifact_sha, staged = artifacts.stage(home, source)
+    out = staged.rename(artifacts.artifact_path(home, artifact_sha))
+    bundle = prepare_bundle([source_file], tmp_path / "bundle")
+    attest(home, "source", "src01", "fixture", bundle.entry("src01").sha256)
+    run = "run-upgrade"
+    version_dir = home.exports / run / "v1"
+    review_dir = version_dir / "review"
+    review_dir.mkdir(parents=True)
+    meta = {"version": 1, "artifact_sha": artifact_sha, "bundle_dir": str(bundle.dir),
+            "manuscript_sha": hashlib.sha256(md.encode()).hexdigest()}
+    (version_dir / "export.json").write_text(json.dumps(meta))
+    raw_ledger = tmp_path / "ledger.jsonl"
+    raw_ledger.write_text(review_files(FULL)["out/review/ledger.jsonl"])
+    ledger_path = review_dir / "ledger-merged.json"
+    historical_dir = home.root / "checks" / artifact_sha
+
+    with monkeypatch.context() as old:
+        old.setattr(checks, "INPUT_DIGEST_VERSION", 1)
+        old.setattr(checks, "_sha", legacy_sha)
+        legacy = checks.run_checks(out, bundle, tools.probe_pandoc(home), dest=historical_dir)
+        check_digests = {name: result.inputs_sha for name, result in legacy.items()}
+        items = inventory(md, out)
+        obligations = review.base_obligations(items, out)
+        context = research._context(meta, items, bundle, out, obligations, check_digests)
+        ledger = review.parse_ledger(raw_ledger, "old-review", context, set(obligations), items, bundle)
+        ledger_path.write_text(json.dumps(review.ledger_to_json(ledger)))
+        before = assessment.assess(settings, run)
+        assert before["research_ready"] and not before["review_stale"]
+        assert assessment.assess(settings, run) == before
+
+    old_cache = version_dir / "assessments" / f"{before['assessment_id'][:24]}.json"
+    history = [ledger_path, old_cache, *historical_dir.glob("*.json"), *Path(before["checks_dir"]).glob("*.json")]
+    saved = {path: path.read_bytes() for path in history}
+
+    upgraded = assessment.assess(settings, run)
+    assert upgraded["assessment_id"] != before["assessment_id"]
+    assert upgraded["checks_dir"] != before["checks_dir"]
+    current = checks.load_checks(Path(upgraded["checks_dir"]))
+    new_digests = {name: result.inputs_sha for name, result in current.items()}
+    assert new_digests == checks.input_digests(out, bundle) and new_digests != check_digests
+    assert upgraded["review_context"] != before["review_context"]
+    assert upgraded["review_stale"] and not upgraded["research_ready"]
+    assert upgraded["review_coverage"]["reason"] == "stale"
+    assert assessment.assess(settings, run) == upgraded
+    with pytest.raises(RuntimeError, match="nothing to continue"):
+        research.research_review(settings, run, cont=True)
+    assert {path: path.read_bytes() for path in history} == saved
 
 
 def _script(path: Path, body: str) -> None:

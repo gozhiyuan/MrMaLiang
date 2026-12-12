@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import provenance, render, sanitize, tools
+from .digests import directory_files, directory_sha256, file_sha256
 from .items import inventory
 from .safe_eval import EvalRejected, evaluate
 from .sources import Bundle
@@ -21,6 +22,7 @@ GREEK = {"alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta", "et
          "kappa", "lambda", "mu", "nu", "xi", "pi", "rho", "sigma", "tau", "upsilon", "phi", "varphi", "chi", "psi",
          "omega", "Gamma", "Delta", "Theta", "Lambda", "Xi", "Pi", "Sigma", "Phi", "Psi", "Omega"}
 CHECK_EXIT_CODES = {"pass": 0, "fail": 1, "blocked": 3}
+INPUT_DIGEST_VERSION = 2  # Version 1 concatenated unframed paths and file bytes.
 
 
 @dataclass
@@ -56,16 +58,29 @@ class CheckResult:
 def _sha(*parts) -> str:
     h = hashlib.sha256()
     for p in parts:
-        if isinstance(p, Path):
-            if p.is_dir():
-                for f in sorted(x for x in p.rglob("*") if x.is_file()):
-                    h.update(str(f.relative_to(p)).encode())
-                    h.update(f.read_bytes())
-            elif p.exists():
-                h.update(p.read_bytes())
+        if not isinstance(p, Path):
+            value = str(p).encode()
+            h.update(b"V" + len(value).to_bytes(8, "big") + value)
+        elif p.is_dir():
+            h.update(b"D" + bytes.fromhex(directory_sha256(directory_files(p))))
+        elif p.exists():
+            h.update(b"F" + bytes.fromhex(file_sha256(p)))
         else:
-            h.update(str(p).encode())
+            h.update(b"M")
     return h.hexdigest()
+
+
+def input_digests(out_dir: Path, bundle: Bundle) -> dict[str, str]:
+    """Current check identities, independent of when any check report was written."""
+    md = out_dir / "manuscript.md"
+    assets = out_dir / "assets"
+    bundle_sha = bundle.sha()
+    citations = _sha(md, bundle_sha)
+    return {"citations": citations, "codebase": citations,
+            "figures": _sha(md, assets / "figures", bundle_sha),
+            "tables": _sha(md, assets / "tables", bundle_sha),
+            "crossrefs": _sha(md, assets), "content": _sha(md, assets / "figures"),
+            "equations": _sha(md, assets / "symbols.json", assets / "checks")}
 
 
 def equation_tex(md: str) -> dict[str, str]:
@@ -123,8 +138,8 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: "tools.Pandoc | str | None
     md_path = out_dir / "manuscript.md"
     md = md_path.read_text(errors="replace")
     it = inventory(md, out_dir)
-    bsha = bundle.sha()
-    res = {n: CheckResult(n) for n in NAMES}
+    fingerprints = input_digests(out_dir, bundle)
+    res = {n: CheckResult(n, inputs_sha=fingerprints[n]) for n in NAMES}
 
     # citations
     c = res["citations"]
@@ -150,7 +165,6 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: "tools.Pandoc | str | None
                 c.add(f"meta:{e.key}", False, f"missing metadata: {', '.join(missing)}", severity="warning")
         if ":" in e.key:
             c.add(f"source:{e.key}", False, "source key collides with reserved label namespace")
-    c.inputs_sha = cb.inputs_sha = _sha(md_path, bsha)
 
     # figures (rendered first so the asset index can point at PNGs)
     f = res["figures"]
@@ -171,7 +185,6 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: "tools.Pandoc | str | None
             f.add(f"fig:{fid}", ok, f"data_status={st['status']}; " + "; ".join(r["problems"] + st["problems"]))
         except Exception as e:  # an internal error is a failed check, never a pass
             f.add(f"fig:{fid}", False, f"internal error while checking: {e!r}")
-    f.inputs_sha = _sha(md_path, fig_root, bsha)
 
     # tables
     t = res["tables"]
@@ -191,7 +204,6 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: "tools.Pandoc | str | None
                   f"data_status={st['status']}; " + "; ".join(r["problems"] + st["problems"]))
         except Exception as e:
             t.add(f"tbl:{tid}", False, f"internal error while checking: {e!r}")
-    t.inputs_sha = _sha(md_path, tbl_root, bsha)
 
     # crossrefs
     x = res["crossrefs"]
@@ -199,7 +211,6 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: "tools.Pandoc | str | None
     for p in xprobs:
         x.add(p.split(": ", 1)[-1] if p.startswith("unreferenced") else p, False, p,
               severity="warning" if p.startswith("unreferenced") else "error")
-    x.inputs_sha = _sha(md_path, out_dir / "assets")
 
     # content
     ct = res["content"]
@@ -219,7 +230,6 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: "tools.Pandoc | str | None
                 sanitize.clean_svg(svg.read_text())
             except sanitize.SvgRejected as e:
                 ct.add(f"svg:{fid}", False, str(e))
-    ct.inputs_sha = _sha(md_path, fig_root)
 
     # equations
     eqr = res["equations"]
@@ -268,7 +278,6 @@ def run_checks(out_dir: Path, bundle: Bundle, pandoc: "tools.Pandoc | str | None
                 msgs.append("pandoc could not render: " + r.stderr.decode(errors="replace")[:200])
         msgs.append("dimensions not_assessed")
         eqr.add(f"eq:{label}", ok, "; ".join(msgs))
-    eqr.inputs_sha = _sha(md_path, sym_path, out_dir / "assets" / "checks")
 
     dest.mkdir(parents=True, exist_ok=True)
     for name, r in res.items():

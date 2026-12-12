@@ -388,6 +388,7 @@ name = "mrmaliang"
 version = "2.0.0a1"
 source = { editable = "." }
 dependencies = [
+    { name = "jsonschema" },
     { name = "matplotlib" },
     { name = "pypdf" },
 ]
@@ -399,13 +400,13 @@ native = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "jsonschema" },
     { name = "mrmaliang", extra = ["native"] },
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "jsonschema", specifier = ">=4.18" },
     { name = "malaclaw", marker = "extra == 'native'", editable = "../MalaClaw" },
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "pypdf", specifier = ">=4" },
@@ -414,7 +415,6 @@ provides-extras = ["native"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "jsonschema", specifier = ">=4.18" },
     { name = "mrmaliang", extras = ["native"] },
     { name = "pytest", specifier = ">=8" },
 ]

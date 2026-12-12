@@ -50,9 +50,8 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
     if integrity:
         return integrity_failure(meta, integrity)
     items = inventory((out / "manuscript.md").read_text(errors="replace"), out)
-    base_checks = checks_mod.load_checks(s.home.root / "checks" / meta["artifact_sha"])
     base = review.base_obligations(items, out)
-    ctx_now = _context(meta, items, b, out, base, base_checks)
+    ctx_now = _context(meta, items, b, out, base, checks_mod.input_digests(out, b))
     led_path = v / "review" / "ledger-merged.json"
     ledger = review.ledger_from_json(json.loads(led_path.read_text())) if led_path.exists() else None
     stale = ledger is not None and ledger.context_sha != ctx_now
@@ -72,6 +71,7 @@ def assess(s: Settings, run_id: str, version: int | None = None) -> dict:
         "attestations": _file_sha(s.home.root / "attestations.jsonl"),
         "resolutions": _file_sha(s.home.root / "resolutions.json"),
         "ledger": _file_sha(led_path), "context": ctx_now, "policy": POLICY_VERSION,
+        "check_digest_version": checks_mod.INPUT_DIGEST_VERSION,
         "tools": pandoc.record_sha, "rubric": brief.rubric_sha(),
         "supported": sorted(supported),
     }, sort_keys=True).encode()).hexdigest()

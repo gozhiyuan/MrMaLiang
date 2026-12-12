@@ -123,7 +123,7 @@ def _load(d: Path, kind: str) -> Asset:
             a.provenance = prov
     if kind == "figure":
         fk = spec.get("kind")
-        if fk not in FIGURE_KINDS:
+        if not isinstance(fk, str) or fk not in FIGURE_KINDS:
             a.problems.append(f"unknown figure kind {fk!r}")
             return a
         if fk == "conceptual":
@@ -132,7 +132,8 @@ def _load(d: Path, kind: str) -> Asset:
             return a
         a.problems += _axis_problems(spec, "y") + ([] if fk == "histogram" else _axis_problems(spec, "x"))
         ops = spec.get("transformations", [])
-        if not isinstance(ops, list) or not all(isinstance(o, dict) and o.get("op") in TRANSFORMS for o in ops):
+        if not isinstance(ops, list) or not all(isinstance(o, dict) and isinstance(o.get("op"), str)
+                                                and o["op"] in TRANSFORMS for o in ops):
             a.problems.append("spec.transformations must be a list of allowed typed operations")
         a.header, a.rows, probs = read_csv(d / "data.csv")
         a.problems += probs
