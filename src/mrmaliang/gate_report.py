@@ -29,10 +29,22 @@ def digest_rows(name: str, files: dict[str, str]) -> list[dict[str, str]]:
     return [{"name": name, "path": path, "sha256": sha} for path, sha in files.items()]
 
 
+def _utf8_names(files: dict[str, str]) -> dict[str, str]:
+    """Report paths are UTF-8. A name that is not (on Linux it arrives as lone surrogates) cannot be written
+    to the report or reproduced by a consumer, so the input is invalid rather than reported in a lossy form."""
+    for rel in files:
+        try:
+            rel.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(f"File name is not valid UTF-8 and cannot be represented in the report: "
+                             f"{rel.encode('utf-8', 'surrogateescape')!r}") from None
+    return files
+
+
 def input_files(path: Path, kind: str, exclude: Path | None = None) -> dict[str, str]:
     try:
         if kind == "directory" and path.is_dir():
-            return directory_files(path, exclude)
+            return _utf8_names(directory_files(path, exclude))
         if kind == "file" and path.is_file():
             return {".": file_sha256(path)}
     except (OSError, ValueError) as exc:

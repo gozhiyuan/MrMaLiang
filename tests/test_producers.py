@@ -841,6 +841,26 @@ def test_sigkill_leaves_at_most_an_orphaned_staging_dir(tmp_path):
     assert staging.is_dir() and _validate_bundle(out, tmp_path / "validate.json") == 0
 
 
+def test_sigkill_during_the_placeholder_check_leaves_an_empty_out_dir_a_retry_accepts(tmp_path):
+    """An absent out_dir exists as an empty placeholder only while the report path is checked against it. A
+    SIGKILL in that window cannot be trapped: it leaves that empty 0700 directory and nothing else. The
+    publish rule takes an absent or empty out_dir, so a retry with the same out_dir still publishes."""
+    _sources(tmp_path / "sources")
+    out = tmp_path / "bundle"
+    killed = ("import os, signal, sys\nfrom mrmaliang import gate_cli\n"
+              "gate_cli._open_report_dir = lambda *a: os.kill(os.getpid(), signal.SIGKILL)\n"
+              "sys.exit(gate_cli.main(sys.argv[1:]))\n")
+    args = _args("prepare-sources", sources=tmp_path / "sources", out_dir=out, report=tmp_path / "killed.json")
+    proc = subprocess.run([sys.executable, "-c", killed, *args], capture_output=True, timeout=60)
+    assert proc.returncode == -signal.SIGKILL
+    assert out.is_dir() and not any(out.iterdir()) and out.stat().st_mode & 0o777 == 0o700
+    assert not (tmp_path / "killed.json").exists()
+    assert not list(tmp_path.glob(".bundle.mrmaliang-staging-*"))
+    again = {"sources": tmp_path / "sources", "out_dir": out, "report": tmp_path / "again.json"}
+    assert gate_cli.main(_args("prepare-sources", **again)) == 0
+    assert _validate_bundle(out, tmp_path / "validate.json") == 0
+
+
 # Finding 3: no network, and no writes outside the outputs.
 
 LOGGING_PANDOC = PANDOC_STUB.replace(
@@ -881,6 +901,43 @@ def test_native_pdf_args_stay_online():
     assert tools.pdf_args(("tectonic", "/t"), offline=True)[-1] == "--pdf-engine-opt=--only-cached"
 
 
+class _RecordingPandoc(tools.Pandoc):
+    """Records each launch (argv, cwd, timeout, env) and writes the requested output, launching nothing."""
+
+    def __init__(self):
+        super().__init__(path="/stub/pandoc", blocked=None, version=(3, 14))
+        self.calls = []
+
+    def run(self, args, cwd=Path("."), timeout=60, input=None, env=None):
+        self.calls.append((args, cwd, timeout, env))
+        (cwd / args[args.index("-o") + 1]).write_text("rendered\n")
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+
+@pytest.mark.parametrize("engine, engine_args", [
+    ("xelatex", ["--pdf-engine=/e/xelatex", "--pdf-engine-opt=-no-shell-escape", "--pdf-engine-opt=-halt-on-error"]),
+    ("tectonic", ["--pdf-engine=/e/tectonic", "--pdf-engine-opt=--untrusted"]),
+])
+def test_native_render_format_argv_and_environment(tmp_path, monkeypatch, engine, engine_args):
+    """The native defaults of `_render_format` (citeproc, the frozen engine, TEX_ENV only, online Tectonic)
+    are pinned, so the standalone seams cannot drift into the native path."""
+    from mrmaliang import export
+
+    monkeypatch.setattr(tools, "pdf_engine", lambda home: (engine, f"/e/{engine}"))
+    (tmp_path / "manuscript.md").write_text("# Title\n")
+    pandoc = _RecordingPandoc()
+    assert export._render_format(None, tmp_path, "html", pandoc) == "ok"
+    assert export._render_format(None, tmp_path, "pdf", pandoc) == "ok"
+    base = ["manuscript.md", "--citeproc", "--bibliography", "references.json", "-s", "--metadata",
+            "pagetitle=Manuscript"]
+    assert pandoc.calls == [
+        (base + ["--math-method=mathml", "-o", "manuscript.html"], tmp_path, 120, None),
+        (base + engine_args + ["--include-in-header=.pdf-header.tex", "-o", "manuscript.pdf"], tmp_path, 300,
+         tools.TEX_ENV),
+    ]
+    assert tools.TEX_ENV == {"openin_any": "p", "openout_any": "p", "shell_escape": "f"}
+
+
 # Finding 4: missing assets make the delivery partial.
 
 def test_render_with_missing_asset_directories_is_partial(tmp_path, bin_dir):
@@ -893,6 +950,46 @@ def test_render_with_missing_asset_directories_is_partial(tmp_path, bin_dir):
     assets = [f for f in report["findings"] if f["id"] == "render.assets"]
     assert {f["message"] for f in assets} == {"missing figure asset gone", "missing table asset gone"}
     assert {f["severity"] for f in assets} == {"warning"}
+
+
+def test_render_delivery_follows_the_asset_problem_list_not_message_text(tmp_path, bin_dir, monkeypatch):
+    """Rewording an asset problem keeps the delivery partial, and a cross-reference warning that merely reads
+    like a missing asset stays advisory: delivery comes from which list a problem is in."""
+    from mrmaliang import export
+
+    expand = export.expand_document
+
+    def reworded(*args, asset_problems, **kwargs):
+        body, problems, xref_problems = expand(*args, asset_problems=asset_problems, **kwargs)
+        asset_problems[:] = [f"placeholder {n} has no asset" for n in range(len(asset_problems))]
+        return body, problems, [*xref_problems, "missing figure asset decoy"]
+
+    monkeypatch.setattr(export, "expand_document", reworded)
+    _stub(bin_dir / "tectonic", TECTONIC_STUB)
+    root = _manuscript(tmp_path / "paper", figure=False)
+    (root / "manuscript.md").write_text("# Results\n\nSee @fig:gone.\n\n{{figure:gone}}\n")
+    report, _ = _render(root)
+    assert report["delivery"] == "partial"
+    by_id = {}
+    for finding in report["findings"]:
+        by_id.setdefault(finding["id"], []).append(finding["message"])
+    assert by_id["render.assets"] == ["placeholder 0 has no asset"]
+    assert "missing figure asset decoy" in by_id["render.cross-references"]
+
+    (root / "manuscript.md").write_text("# Results\n\nNo assets here.\n")
+    report, _ = _render(root, name="clean")
+    assert report["delivery"] == "complete"
+    assert "missing figure asset decoy" in [f["message"] for f in report["findings"]]
+
+
+def test_native_expansion_keeps_asset_problems_in_its_lists():
+    """Without `asset_problems` (the native default) missing assets stay among the cross-reference problems."""
+    from mrmaliang import xref
+
+    md = "See @fig:gone.\n\n{{figure:gone}}\n"
+    assert xref.rewrite(md, xref.AssetIndex())[1] == ["missing figure asset gone"]
+    sink = []
+    assert xref.rewrite(md, xref.AssetIndex(), asset_problems=sink)[1] == [] and sink == ["missing figure asset gone"]
 
 
 # Finding 5: an engine must identify itself, and a frozen record must state its engine.
@@ -1002,12 +1099,48 @@ class _RecordingProxy:
         self.server.server_close()
 
 
+def _request_through_env_proxy(url="http://mrmaliang-offline.invalid/probe"):
+    """Send one proxy-aware request (urllib reads *_proxy from the environment). The target host is never
+    resolved: an HTTP proxy receives the full URL. Returns the HTTP status, or None if nothing answered."""
+    import urllib.error
+    import urllib.request
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler())
+    try:
+        with opener.open(url, timeout=5) as response:
+            return response.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+    except urllib.error.URLError:
+        return None
+
+
+def test_offline_proxy_guard_intercepts_a_request(tmp_path, monkeypatch):
+    """Positive control for the network guard: inside the sandbox a proxy-aware client sends its request to
+    the offline proxy. Pointing that proxy at a loopback recorder shows the request lands there; with the
+    real dead port nothing answers. No request leaves the machine."""
+    for name in (*gate_cli.PROXY_VARS, *gate_cli.NO_PROXY_VARS):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("NO_PROXY", "*")  # the caller exempted every host; the sandbox must undo that
+    with _RecordingProxy() as offline_proxy, monkeypatch.context() as patch:
+        patch.setattr(tools, "OFFLINE_PROXY", offline_proxy.url)
+        with gate_cli._sandbox(tmp_path / "work"):
+            assert _request_through_env_proxy() == 502
+    assert offline_proxy.requests == [("GET", "http://mrmaliang-offline.invalid/probe")]
+    with gate_cli._sandbox(tmp_path / "work"):
+        assert os.environ["HTTP_PROXY"] == tools.OFFLINE_PROXY
+        assert _request_through_env_proxy() is None  # the dead loopback port refuses the connection
+
+
 def test_real_tectonic_with_an_empty_cache_sends_nothing(tmp_path, real_tectonic, monkeypatch):
     """The reviewer's loopback-proxy repro: the caller's proxy must see no CONNECT from a standalone render."""
     with _RecordingProxy() as caller_proxy:
         for name in gate_cli.PROXY_VARS:
             monkeypatch.setenv(name, caller_proxy.url)
         monkeypatch.delenv("NO_PROXY", raising=False)
+        # Positive control: the recorder does see a request sent through the caller's proxy settings.
+        assert _request_through_env_proxy() == 502 and len(caller_proxy.requests) == 1
+        caller_proxy.requests.clear()
         report, _ = _render(_manuscript(tmp_path / "paper", figure=False), "blocked")
     assert caller_proxy.requests == []
     assert report["findings"][-1]["id"] == "render.pdf"

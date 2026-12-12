@@ -168,12 +168,14 @@ def render_document(home: StatePaths, out_dir: Path, bundle: Bundle, checks_dir:
     return expand_document(src_md, idx, tools.probe_pandoc(home), dest)
 
 
-def expand_document(src_md: str, idx: AssetIndex, pandoc: tools.Pandoc, dest: Path
-                    ) -> tuple[str, list[str], list[str]]:
+def expand_document(src_md: str, idx: AssetIndex, pandoc: tools.Pandoc, dest: Path, *,
+                    asset_problems: list[str] | None = None) -> tuple[str, list[str], list[str]]:
     """Expand `src_md` against the rendered assets in `idx` and apply the content policy, with `dest` as the
-    root that images must stay inside. Returns the body, its problems and its cross-reference problems."""
+    root that images must stay inside. Returns the body, its problems and its cross-reference problems. With
+    `asset_problems`, every referenced figure or table that is missing or unavailable is recorded there
+    instead (standalone render); by default those stay among the other two lists, as natively."""
     problems: list[str] = []
-    body, xprobs = rewrite(src_md, idx)
+    body, xprobs = rewrite(src_md, idx, asset_problems=asset_problems)
     found = markdown_problems(body, pandoc, root=dest)
     if found:
         problems += [f"content removed from rendering: {p}" for p in found]
@@ -190,7 +192,8 @@ def expand_document(src_md: str, idx: AssetIndex, pandoc: tools.Pandoc, dest: Pa
             [(f"tbl:{k}", v) for k, v in idx.tables.items()]:
         if "unavailable" in entry and (("{{figure:" if label.startswith("fig") else "{{table:")
                                        + label.split(":", 1)[1] + "}}") in src_md:
-            problems.append(f"asset {label} unavailable: {entry['unavailable']}")
+            (problems if asset_problems is None else asset_problems).append(
+                f"asset {label} unavailable: {entry['unavailable']}")
     return body, problems, xprobs
 
 

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -412,21 +413,29 @@ def test_readiness_reserves_exact_report_filenames(project):
     _run("validate-readiness", project, project / "reports" / "validate-bundle.txt", "pass")
 
 
-def _case_insensitive(root: Path) -> bool:
-    probe = root / "case-probe"
+def _case_alias(project: Path, link: tuple[str, str] | None) -> None:
+    """On a case-insensitive filesystem (APFS, the macOS default) a case variant already names the same entry.
+    Elsewhere `link` (alias, real) is made a symlink stand-in so the test still runs: CI treats a skip as a
+    failure. The identity exclusion itself is pinned on any filesystem by
+    test_directory_digest_excludes_the_report_by_identity."""
+    probe = project.parent / "case-probe"
     probe.mkdir()
     try:
-        return (root / "CASE-PROBE").exists()
+        insensitive = (project.parent / "CASE-PROBE").exists()
     finally:
         probe.rmdir()
+    if link is not None and not insensitive:
+        (project / link[0]).symlink_to(link[1], target_is_directory=True)
 
 
-@pytest.mark.parametrize("alias", ["REPORTS/validate-readiness.json", "reports/VALIDATE-READINESS.json",
-                                   "../PROJECT/reports/validate-readiness.json"])
-def test_readiness_report_under_a_case_alias_excludes_itself(project, alias):
-    """On a case-insensitive filesystem a case variant names the same report; rerunning must not digest it."""
-    if not _case_insensitive(project.parent):
-        pytest.skip("the filesystem is case-sensitive, so a case variant is a different path")
+@pytest.mark.parametrize(("alias", "link"), [
+    ("REPORTS/validate-readiness.json", None),
+    ("reports/VALIDATE-READINESS.json", None),
+    ("../PROJECT/reports/validate-readiness.json", ("../PROJECT", "project")),
+])
+def test_readiness_report_under_a_case_alias_excludes_itself(project, alias, link):
+    """A case variant of the report path names the same report; rerunning must not digest it."""
+    _case_alias(project, link)
     path = project / alias
     _run("validate-readiness", project, path, "pass")
     first = path.read_bytes()
@@ -435,13 +444,17 @@ def test_readiness_report_under_a_case_alias_excludes_itself(project, alias):
     assert not [row for row in report["inputs"] if "readiness" in row["path"].casefold()]
 
 
-@pytest.mark.parametrize("alias", ["REPORTS/validate-bundle.json", "reports/VALIDATE-BUNDLE.json", "Manuscript.md",
-                                   "../PROJECT/reports/validate-claims.json", "../PROJECT/BUNDLE/report.json"])
-def test_readiness_reserved_entries_are_refused_under_a_case_alias(project, alias, capsys):
+@pytest.mark.parametrize(("alias", "link"), [
+    ("REPORTS/validate-bundle.json", None),
+    ("reports/VALIDATE-BUNDLE.json", None),
+    ("Manuscript.md", None),
+    ("../PROJECT/reports/validate-claims.json", ("../PROJECT", "project")),
+    ("../PROJECT/BUNDLE/report.json", ("../PROJECT", "project")),
+])
+def test_readiness_reserved_entries_are_refused_under_a_case_alias(project, alias, link, capsys):
     """The exact predecessor reports (and other reserved project entries) stay reserved when spelled in
     another case: nothing is written and the reason goes to stderr."""
-    if not _case_insensitive(project.parent):
-        pytest.skip("the filesystem is case-sensitive, so a case variant is a different path")
+    _case_alias(project, link)
     before = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
     assert gate_cli.main(_argv("validate-readiness", project, project / alias)) == 2
     assert "overlaps a supplied input" in capsys.readouterr().err
@@ -461,3 +474,51 @@ def test_directory_digest_excludes_the_report_by_identity(tmp_path):
     assert list(directory_files(root, exclude=alias / "readiness.json")) == ["kept.md"]
     assert list(directory_files(root, exclude=root / "reports" / "readiness.json")) == ["kept.md"]
     assert list(directory_files(root, exclude=tmp_path / "absent.json")) == ["kept.md", "reports/readiness.json"]
+
+
+@pytest.fixture
+def open_umask():
+    previous = os.umask(0)
+    yield
+    os.umask(previous)
+
+
+@pytest.mark.parametrize("verb", ENTRIES)
+def test_reports_are_written_mode_0600(verb, project, tmp_path, open_umask):
+    """Every report is private (0600) whatever the umask: passes and recovered invalid reports alike."""
+    target = tmp_path / "out" / f"{verb}.json"
+    assert gate_cli.main(_argv(verb, project, target)) == 0
+    assert target.stat().st_mode & 0o777 == 0o600
+    invalid = tmp_path / "out" / f"{verb}-invalid.json"
+    assert gate_cli.main([*_argv(verb, project, invalid), "--unknown"]) == 2
+    assert json.loads(invalid.read_text())["status"] == "invalid"
+    assert invalid.stat().st_mode & 0o777 == 0o600
+
+
+def _non_utf8_file(directory: Path) -> None:
+    try:
+        fd = os.open(os.fsencode(directory) + b"/bad-\xff.md", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError as exc:  # APFS and other filesystems that require UTF-8 names refuse it (EILSEQ)
+        pytest.skip(f"this filesystem refuses non-UTF-8 names: {exc}")
+    os.close(fd)
+
+
+@pytest.mark.parametrize(("verb", "rel"), [("validate-bundle", "bundle"), ("validate-readiness", "."),
+                                           ("prepare-sources", "sources")])
+def test_non_utf8_file_names_are_invalid_not_a_crash(verb, rel, project, tmp_path):
+    _non_utf8_file(project / rel)
+    report = _run(verb, project, tmp_path / "report.json", "invalid")
+    assert "not valid UTF-8" in report["findings"][-1]["message"]
+    (tmp_path / "report.json").read_bytes().decode("utf-8")  # the report itself is strict UTF-8
+
+
+def test_non_utf8_names_reach_the_report_only_as_an_invalid_finding(project, tmp_path, monkeypatch):
+    """Portable form of the case above: Linux hands Python a non-UTF-8 name as lone surrogates."""
+    from mrmaliang import gate_report
+
+    files = gate_report.directory_files
+    monkeypatch.setattr(gate_report, "directory_files",
+                        lambda path, exclude=None: {**files(path, exclude), "bad-\udcff.md": "0" * 64})
+    report = _run("validate-bundle", project, tmp_path / "report.json", "invalid")
+    assert report["findings"][-1]["message"].endswith("cannot be represented in the report: b'bad-\\xff.md'")
+    assert "\\udcff" not in (tmp_path / "report.json").read_text()

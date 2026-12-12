@@ -16,7 +16,6 @@ from .sources import PDF_EXT, TEXT_EXT, PreparationError, _expand, prepare_bundl
 
 # Rendered PDFs carry no wall-clock date, so repeated renders can be byte-identical where the engine allows.
 REPRODUCIBLE_TEX_ENV = {"SOURCE_DATE_EPOCH": "0", "FORCE_SOURCE_DATE": "1"}
-MISSING_ASSET = ("missing figure asset", "missing table asset")  # emitted by xref.rewrite
 
 
 def prepare_sources(report: Report, inputs: dict[str, Path], pandoc: tools.Pandoc | None, out: Path,
@@ -102,21 +101,23 @@ def render_manuscript(report: Report, inputs: dict[str, Path], pandoc: tools.Pan
             report.finding("render.provenance", "render takes no source bundle, so data provenance is not audited "
                            "here: data figures and tables are captioned [unaudited data].")
         index = checks.asset_index(None, scratch, suffix, assets_dir=assets_dir)
-        body, problems, xref_problems = export.expand_document(src_md, index, pandoc, out)
+        asset_problems: list[str] = []
+        body, problems, xref_problems = export.expand_document(src_md, index, pandoc, out,
+                                                               asset_problems=asset_problems)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if not pandoc.ok:
         report.finding("render.content", pandoc.blocked, Status.BLOCKED)
         return
-    # Missing and unavailable assets are tracked apart from routine cross-reference warnings: either one
-    # means the rendered manuscript lacks planned content, so the delivery is partial.
+    # Which list a problem is in decides delivery, never its wording. Missing or unavailable assets and
+    # content-policy changes mean the rendered manuscript lacks planned content: partial. Routine
+    # cross-reference warnings are advisory.
     for problem in problems:
-        report.warn("render.assets" if problem.startswith("asset ") else "render.content", problem, partial=True)
+        report.warn("render.content", problem, partial=True)
+    for problem in asset_problems:
+        report.warn("render.assets", problem, partial=True)
     for problem in xref_problems:
-        if problem.startswith(MISSING_ASSET):
-            report.warn("render.assets", problem, partial=True)
-        else:
-            report.warn("render.cross-references", problem)
+        report.warn("render.cross-references", problem)
     report.check("render.content", [], "The expanded manuscript was checked against the content policy.")
     # Citations stay as their keys: render takes no bundle, so there is no bibliography to resolve them with.
     (out / "manuscript.md").write_text(export.UNQUALIFIED + "\n\n" + body)
