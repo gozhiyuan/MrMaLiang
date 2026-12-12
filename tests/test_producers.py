@@ -48,6 +48,9 @@ def bin_dir(tmp_path, monkeypatch):
     _stub(path / "pandoc", PANDOC_STUB)
     monkeypatch.setenv("PATH", str(path))
     monkeypatch.delenv("MRMALIANG_HOME", raising=False)
+    # A warm Tectonic bundle cache: standalone render reads it offline and never downloads.
+    (tmp_path / "tectonic-cache").mkdir()
+    monkeypatch.setenv("TECTONIC_CACHE_DIR", str(tmp_path / "tectonic-cache"))
     return path
 
 
@@ -96,8 +99,8 @@ def _run(verb: str, status: str, **paths: Path) -> dict:
         files = directory_files(paths["out_dir"], exclude=paths["report"])
         assert {row["path"]: row["sha256"] for row in report["outputs"]} == files
         assert {"name": "out_dir", "path": ".", "sha256": directory_sha256(files)} in report["directory_digests"]
-    assert not any(p.name.startswith(".mrmaliang-") for p in paths["out_dir"].parent.rglob("*")
-                   if paths["out_dir"].exists())
+    # No staging root, cache or temp file outlives the run.
+    assert not any(".mrmaliang-" in p.name for p in paths["out_dir"].parent.rglob("*"))
     return report
 
 
@@ -152,7 +155,7 @@ def test_prepare_sources_without_usable_text_fails_and_publishes_nothing(tmp_pat
     _sources(tmp_path / "sources", {"empty.txt": "", "blank.md": "\n\n"})
     report, paths = _prepare(tmp_path, "fail")
     assert any(f["id"] == "sources.extraction" and f["severity"] == "error" for f in report["findings"])
-    assert list(paths["out_dir"].iterdir()) == []
+    assert not paths["out_dir"].exists()
 
 
 @pytest.mark.parametrize("problem", ["no-supported-files", "out-not-empty", "out-inside-input", "out-is-report"])
@@ -197,7 +200,7 @@ def test_prepare_sources_error_discards_partial_outputs(tmp_path, monkeypatch):
     monkeypatch.setitem(gate_cli.VERBS, "prepare-sources", crash)
     report, paths = _prepare(tmp_path, "error")
     assert report["findings"][-1]["message"] == "RuntimeError: injected failure"
-    assert list(paths["out_dir"].iterdir()) == []
+    assert not paths["out_dir"].exists()
 
 
 def test_native_bundle_keeps_absolute_original_paths(tmp_path):
@@ -356,7 +359,7 @@ def test_render_with_an_unrenderable_figure_is_partial(tmp_path, bin_dir):
         "column": "absent", "label": "x", "units": "s"}}))
     report, paths = _render(root)
     assert report["delivery"] == "partial"
-    assert any(f["id"] == "render.content" and f["severity"] == "warning" and "asset fig:data unavailable"
+    assert any(f["id"] == "render.assets" and f["severity"] == "warning" and "asset fig:data unavailable"
                in f["message"] for f in report["findings"])
     assert not (paths["out_dir"] / "assets").exists()
 
@@ -440,3 +443,164 @@ def test_render_drops_a_figure_whose_renderer_fails(tmp_path, bin_dir, monkeypat
     assert {"id": "render.figures", "severity": "warning", "claim_ref": None, "source_ref": None,
             "message": "fig:data: render failed: injected"} in report["findings"]
     assert "figure.svg" not in (paths["out_dir"] / "manuscript.md").read_text()
+
+
+# Review of ebb2017, finding 1: the report must never replace or nest in a produced artifact.
+
+@pytest.mark.parametrize("rel", ["manifest.json", "manifest.json/nested.json", "text"])
+def test_report_path_colliding_with_an_artifact_is_invalid(tmp_path, rel):
+    _sources(tmp_path / "sources")
+    out = tmp_path / "bundle"
+    paths = {"sources": tmp_path / "sources", "out_dir": out, "report": out / rel}
+    code = gate_cli.main(_args("prepare-sources", **paths))
+    report = json.loads(paths["report"].read_bytes())
+    SCHEMA.validate(report)
+    assert (code, report["status"], report["outputs"]) == (2, "invalid", [])
+    assert f"collides with the produced artifact {rel.split('/')[0]}" in report["findings"][-1]["message"]
+    assert [p for p in out.rglob("*") if p.is_file()] == [paths["report"]]
+
+
+def test_report_inside_out_dir_is_published_with_the_tree(tmp_path):
+    _sources(tmp_path / "sources")
+    out = tmp_path / "bundle"
+    paths = {"sources": tmp_path / "sources", "out_dir": out, "report": out / "reports" / "prepare.json"}
+    report = _run("prepare-sources", "pass", **paths)
+    assert "reports/prepare.json" not in {row["path"] for row in report["outputs"]}
+    assert json.loads(paths["report"].read_bytes()) == report
+
+
+# Finding 2: the tree and its report are published together, or not at all.
+
+def test_publish_succeeds_with_a_previous_report_nested_in_out_dir(tmp_path):
+    _sources(tmp_path / "sources")
+    out = tmp_path / "bundle"
+    previous = out / "text" / "report.json"
+    previous.parent.mkdir(parents=True)
+    previous.write_text("{}")
+    paths = {"sources": tmp_path / "sources", "out_dir": out, "report": previous}
+    report = _run("prepare-sources", "pass", **paths)
+    assert all((out / row["path"]).is_file() for row in report["outputs"])
+    assert json.loads(previous.read_bytes()) == report
+
+
+def test_failed_tree_commit_rolls_back_and_keeps_out_dir(tmp_path, monkeypatch):
+    _sources(tmp_path / "sources")
+    out = tmp_path / "bundle"
+    out.mkdir()
+    (out / "empty-subdir").mkdir()
+    rename = os.rename
+
+    def failing(src, dst):
+        if Path(src).name == "tree":
+            raise OSError("injected commit failure")
+        return rename(src, dst)
+
+    monkeypatch.setattr(gate_cli.os, "rename", failing)
+    paths = {"sources": tmp_path / "sources", "out_dir": out, "report": out / "report.json"}
+    report = _run("prepare-sources", "error", **paths)
+    assert report["findings"][-1]["message"] == "OSError: injected commit failure"
+    assert sorted(p.name for p in out.iterdir()) == ["empty-subdir", "report.json"]
+
+
+def test_unwritable_report_rolls_back_the_published_tree(tmp_path, capsys):
+    _sources(tmp_path / "sources")
+    target = tmp_path / "report-is-a-directory"
+    target.mkdir()
+    paths = {"sources": tmp_path / "sources", "out_dir": tmp_path / "bundle", "report": target}
+    assert gate_cli.main(_args("prepare-sources", **paths)) == 4
+    assert "cannot write report" in capsys.readouterr().err
+    assert not paths["out_dir"].exists() and list(target.iterdir()) == []
+    assert not any(".mrmaliang-" in p.name for p in tmp_path.rglob("*"))
+
+
+# Finding 3: no network, and no writes outside the outputs.
+
+LOGGING_PANDOC = PANDOC_STUB.replace(
+    "  *) out=;",
+    "  *) printf '%s\\n' \"$*\" \"TECTONIC_CACHE_DIR=$TECTONIC_CACHE_DIR\" \"TMPDIR=$TMPDIR\" >> \"$0.log\"\n"
+    "     out=;")
+
+
+def test_render_keeps_caches_and_temp_files_inside_staging(tmp_path, bin_dir, monkeypatch):
+    outside = tmp_path / "outside"
+    for name in ("MPLCONFIGDIR", "XDG_CACHE_HOME", "TMPDIR"):
+        monkeypatch.setenv(name, str(outside / name))
+    _stub(bin_dir / "tectonic", TECTONIC_STUB)
+    (bin_dir / "pandoc").write_text(LOGGING_PANDOC)
+    report, _ = _render(_manuscript(tmp_path / "paper"))
+    assert report["delivery"] == "complete"
+    assert not outside.exists()
+    log = (bin_dir / "pandoc.log").read_text().splitlines()
+    pdf = log.index(next(line for line in log if "-o manuscript.pdf" in line))
+    assert "--pdf-engine-opt=--only-cached" in log[pdf]
+    assert log[pdf + 1] == f"TECTONIC_CACHE_DIR={tmp_path / 'tectonic-cache'}"
+    tmpdir = Path(log[pdf + 2].removeprefix("TMPDIR="))
+    assert tmpdir.name == "tmp" and ".mrmaliang-" in tmpdir.parent.parent.name and not tmpdir.exists()
+    assert os.environ["MPLCONFIGDIR"] == str(outside / "MPLCONFIGDIR")
+
+
+def test_render_blocks_when_tectonic_has_no_offline_cache(tmp_path, bin_dir, monkeypatch):
+    _stub(bin_dir / "tectonic", TECTONIC_STUB)
+    missing = tmp_path / "no-cache"
+    monkeypatch.setenv("TECTONIC_CACHE_DIR", str(missing))
+    report, _ = _render(_manuscript(tmp_path / "paper", figure=False), "blocked")
+    assert any(f["id"] == "env.pdf_engine" and str(missing) in f["message"] for f in report["findings"])
+    assert not missing.exists()
+
+
+def test_native_pdf_args_stay_online():
+    assert tools.pdf_args(("tectonic", "/t")) == ["--pdf-engine=/t", "--pdf-engine-opt=--untrusted"]
+    assert tools.pdf_args(("tectonic", "/t"), offline=True)[-1] == "--pdf-engine-opt=--only-cached"
+
+
+# Finding 4: missing assets make the delivery partial.
+
+def test_render_with_missing_asset_directories_is_partial(tmp_path, bin_dir):
+    _stub(bin_dir / "tectonic", TECTONIC_STUB)
+    root = _manuscript(tmp_path / "paper", figure=False)
+    (root / "manuscript.md").write_text("# Results\n\nSee @fig:gone and @tbl:gone.\n\n{{figure:gone}}\n\n"
+                                        "{{table:gone}}\n")
+    report, _ = _render(root)
+    assert report["delivery"] == "partial"
+    assets = [f for f in report["findings"] if f["id"] == "render.assets"]
+    assert {f["message"] for f in assets} == {"missing figure asset gone", "missing table asset gone"}
+    assert {f["severity"] for f in assets} == {"warning"}
+
+
+# Finding 5: an engine must identify itself, and a frozen record must state its engine.
+
+@pytest.mark.parametrize("banner", ["1.2.3", "pdfTeX 3.14159265", ""])
+def test_render_blocks_an_engine_without_its_banner(tmp_path, bin_dir, banner):
+    _stub(bin_dir / "tectonic", f"#!/bin/sh\nprintf '{banner}\\n'\n")
+    report, _ = _render(_manuscript(tmp_path / "paper", figure=False), "blocked")
+    assert any(f["id"] == "env.pdf_engine" and "does not identify tectonic" in f["message"]
+               for f in report["findings"])
+
+
+def test_render_blocks_a_frozen_record_without_a_pdf_engine_entry(tmp_path, bin_dir, monkeypatch):
+    record = _frozen(tmp_path, monkeypatch, bin_dir / "pandoc", None)
+    data = json.loads(record.read_text())
+    del data["pdf_engine"]
+    record.write_text(json.dumps(data))
+    report, _ = _render(_manuscript(tmp_path / "paper", figure=False), "blocked")
+    assert any(f["id"] == "env.pdf_engine" and str(record) in f["message"] and "no pdf_engine entry" in f["message"]
+               for f in report["findings"])
+
+
+# Finding 6: captions follow the asset kind.
+
+def test_render_captions_follow_the_asset_kind(tmp_path, bin_dir):
+    root = _manuscript(tmp_path / "paper")
+    spec = root / "assets" / "figures" / "data" / "spec.json"
+    spec.write_text(json.dumps({**FIGURE_SPEC, "qualitative": True}))
+    table = root / "assets" / "tables" / "notes"
+    table.mkdir(parents=True)
+    (table / "table.csv").write_text("model,verdict\nA,fast\n")
+    (table / "spec.json").write_text(json.dumps({"caption": "Verdicts.", "qualitative": True, "columns": [
+        {"name": "model", "kind": "text"}, {"name": "verdict", "kind": "text"}]}))
+    with (root / "manuscript.md").open("a") as stream:
+        stream.write("\nSee @tbl:notes.\n\n{{table:notes}}\n")
+    _, paths = _render(root)
+    body = (paths["out_dir"] / "manuscript.md").read_text()
+    assert "Measurements [unaudited data]" in body and "Measurements [qualitative]" not in body
+    assert "Verdicts. [qualitative]" in body

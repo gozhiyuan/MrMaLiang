@@ -16,6 +16,7 @@ from .sources import PDF_EXT, TEXT_EXT, PreparationError, _expand, prepare_bundl
 
 # Rendered PDFs carry no wall-clock date, so repeated renders can be byte-identical where the engine allows.
 REPRODUCIBLE_TEX_ENV = {"SOURCE_DATE_EPOCH": "0", "FORCE_SOURCE_DATE": "1"}
+MISSING_ASSET = ("missing figure asset", "missing table asset")  # emitted by xref.rewrite
 
 
 def prepare_sources(report: Report, inputs: dict[str, Path], pandoc: tools.Pandoc | None, out: Path,
@@ -44,14 +45,14 @@ def prepare_sources(report: Report, inputs: dict[str, Path], pandoc: tools.Pando
 
 
 def _caption_suffix(assets_dir: Path):
-    """Without a source bundle, data provenance cannot be audited: data assets are captioned as unaudited."""
+    """Without a source bundle, data provenance cannot be audited: data assets are captioned as unaudited.
+    Classification follows the asset kind: only conceptual figures and qualitative tables carry no data."""
     statuses = {}
     for sub, loader in (("figures", load_figure), ("tables", load_table)):
         for directory in sorted(p for p in (assets_dir / sub).glob("*") if p.is_dir()):
             asset = loader(directory)
-            statuses[asset.label] = ("invalid" if not asset.ok else "conceptual"
-                                     if asset.spec.get("kind") == "conceptual" else "qualitative"
-                                     if asset.spec.get("qualitative") else "unaudited")
+            statuses[asset.label] = ("invalid" if not asset.ok else "unaudited" if asset.quantitative
+                                     else "conceptual" if asset.kind == "figure" else "qualitative")
     return statuses, lambda label: export._suffix(statuses.get(label, "invalid"))
 
 
@@ -107,10 +108,15 @@ def render_manuscript(report: Report, inputs: dict[str, Path], pandoc: tools.Pan
     if not pandoc.ok:
         report.finding("render.content", pandoc.blocked, Status.BLOCKED)
         return
+    # Missing and unavailable assets are tracked apart from routine cross-reference warnings: either one
+    # means the rendered manuscript lacks planned content, so the delivery is partial.
     for problem in problems:
-        report.warn("render.content", problem, partial=True)
+        report.warn("render.assets" if problem.startswith("asset ") else "render.content", problem, partial=True)
     for problem in xref_problems:
-        report.warn("render.cross-references", problem)
+        if problem.startswith(MISSING_ASSET):
+            report.warn("render.assets", problem, partial=True)
+        else:
+            report.warn("render.cross-references", problem)
     report.check("render.content", [], "The expanded manuscript was checked against the content policy.")
     # Citations stay as their keys: render takes no bundle, so there is no bibliography to resolve them with.
     (out / "manuscript.md").write_text(export.UNQUALIFIED + "\n\n" + body)
@@ -121,8 +127,10 @@ def render_manuscript(report: Report, inputs: dict[str, Path], pandoc: tools.Pan
                     "The PDF was not produced.", partial=True)
         return
     try:
+        # Offline: Tectonic reads only the bundle cache it already has, and never downloads.
+        env = {**REPRODUCIBLE_TEX_ENV, **({"TECTONIC_CACHE_DIR": engine.cache} if engine.cache else {})}
         result = export._render_format(None, out, "pdf", pandoc, engine=(engine.name, engine.path),
-                                       citeproc=False, env=REPRODUCIBLE_TEX_ENV)
+                                       citeproc=False, env=env, offline=True)
     finally:
         (out / ".pdf-header.tex").unlink(missing_ok=True)
     _format(report, "render.pdf", pandoc, result)

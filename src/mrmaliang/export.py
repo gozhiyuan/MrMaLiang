@@ -202,9 +202,11 @@ def _title(vdir: Path) -> str:
 
 
 def _render_format(home: StatePaths | None, vdir: Path, fmt: str, pandoc: "tools.Pandoc | str | None", *,
-                   engine: tuple[str, str] | None = None, citeproc: bool = True, env: dict | None = None) -> str:
+                   engine: tuple[str, str] | None = None, citeproc: bool = True, env: dict | None = None,
+                   offline: bool = False) -> str:
     """Render `vdir/manuscript.md` to `fmt`. Standalone callers pass an already probed PDF `engine`, may skip
-    citeproc when they have no bibliography, and may add to the TeX environment; the defaults are native."""
+    citeproc when they have no bibliography, may add to the TeX environment, and may keep the engine offline
+    (Tectonic reads only its local cache); the defaults are native."""
     pandoc = tools.as_pandoc(pandoc)
     if not pandoc.ok:
         return f"error: {pandoc.blocked}"
@@ -219,7 +221,7 @@ def _render_format(home: StatePaths | None, vdir: Path, fmt: str, pandoc: "tools
         # Captions already carry the host's "Table n:"/"Figure n:" numbering (needed for HTML);
         # stop LaTeX from adding its own label a second time.
         (vdir / ".pdf-header.tex").write_text("\\usepackage{caption}\n\\captionsetup{labelformat=empty}\n")
-        r = pandoc.run(base + tools.pdf_args(engine) + ["--include-in-header=.pdf-header.tex", "-o", "manuscript.pdf"],
+        r = pandoc.run(base + tools.pdf_args(engine, offline) + ["--include-in-header=.pdf-header.tex", "-o", "manuscript.pdf"],
                        cwd=vdir, timeout=300, env={**tools.TEX_ENV, **(env or {})})
     else:
         return f"error: unknown format {fmt}"

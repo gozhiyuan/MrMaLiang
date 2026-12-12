@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -225,27 +226,46 @@ def pdf_engine(home: StatePaths) -> tuple[str, str] | None:
 
 
 PDF_ENGINES = ("xelatex", "tectonic")  # the order `maliang doctor` tries them
+# What each engine's `--version` must start with. The captured version is the one doctor records.
+ENGINE_BANNERS = {"xelatex": re.compile(r"\s*XeTeX\s+(\d+(?:\.\d+)+)"),
+                  "tectonic": re.compile(r"\s*Tectonic\s+(\d+(?:\.\d+)+)")}
 
 
 @dataclass(frozen=True)
 class PdfEngine:
-    """A PDF engine probed at use time. No `path` and no `blocked` means none is installed (or none was
-    frozen): a PDF cannot be made, but that is an absence, not a probe error."""
+    """A PDF engine probed at use time. No `path` and no `blocked` means none is installed (or the frozen
+    record says none): a PDF cannot be made, but that is an absence, not a probe error. `cache` is the
+    Tectonic bundle cache that an offline run reads."""
     name: str | None = None
     path: str | None = None
     version: str | None = None
     blocked: str | None = None
+    cache: str | None = None
 
     @property
     def ok(self) -> bool:
         return self.blocked is None and self.path is not None
 
 
-def probe_pdf_engine(home: StatePaths | None, timeout: float | None = None) -> PdfEngine:
+def tectonic_cache_dir(environ: dict) -> Path:
+    """Where Tectonic keeps its downloaded bundle: TECTONIC_CACHE_DIR, else the platform cache directory."""
+    if environ.get("TECTONIC_CACHE_DIR"):
+        return Path(environ["TECTONIC_CACHE_DIR"])
+    home = Path(environ.get("HOME") or Path.home())
+    if sys.platform == "darwin":
+        return home / "Library" / "Caches" / "Tectonic"
+    return Path(environ.get("XDG_CACHE_HOME") or home / ".cache") / "Tectonic"
+
+
+def probe_pdf_engine(home: StatePaths | None, timeout: float | None = None, *, offline: bool = False,
+                     environ: dict | None = None) -> PdfEngine:
     """Probe the PDF engine now; never cache the result. With `home`, use the engine frozen in its tool record
-    by `maliang doctor`; without, look on PATH as doctor would. Any probe error (unreadable or malformed
-    record, missing or non-executable file, removed wrapper target, changed hash, failed or timed-out
-    `--version`, changed version) is blocked with a diagnostic naming the path."""
+    by `maliang doctor`, which must hold `pdf_engine` as an explicit null or a valid entry; without, look on
+    PATH as doctor would. Any probe error (unreadable or malformed record, missing or non-executable file,
+    removed wrapper target, changed hash, failed or timed-out `--version`, a banner that does not identify
+    the engine, a changed version) is blocked with a diagnostic naming the path. With `offline`, Tectonic
+    must already have a local bundle cache (looked up in `environ`), since an offline run never downloads."""
+    environ = dict(os.environ if environ is None else environ)
     frozen_version = sha256 = None
     if home is None:
         found = next(((n, shutil.which(n)) for n in PDF_ENGINES if shutil.which(n)), None)
@@ -261,12 +281,14 @@ def probe_pdf_engine(home: StatePaths | None, timeout: float | None = None) -> P
         record = _load_record(home)
         if record.blocked:
             return PdfEngine(blocked=record.blocked)
-        rec = record.data.get("pdf_engine")
+        if "pdf_engine" not in record.data:
+            return PdfEngine(blocked=f"Tool record {home.tools_path} has no pdf_engine entry (null when none is "
+                                     "installed). Run `maliang doctor`.")
+        rec = record.data["pdf_engine"]
         if rec is None:
             return PdfEngine()
         if (not isinstance(rec, dict) or rec.get("name") not in PDF_ENGINES
-                or not all(isinstance(rec.get(k), str) and rec[k] for k in ("path", "sha256"))
-                or not isinstance(rec.get("version"), str)):
+                or not all(isinstance(rec.get(k), str) and rec[k] for k in ("path", "sha256", "version"))):
             return PdfEngine(blocked=f"Invalid PDF engine entry in {home.tools_path}. Run `maliang doctor`.")
         name, path, sha256, frozen_version = rec["name"], rec["path"], rec["sha256"], rec["version"]
 
@@ -285,20 +307,30 @@ def probe_pdf_engine(home: StatePaths | None, timeout: float | None = None) -> P
         r = bounded.run([path, "--version"], cwd=Path("."), timeout=timeout or PROBE_TIMEOUT)
         if r.returncode != 0:
             return blocked(f"`--version` exited with status {r.returncode}")
-        m = re.search(r"(\d+(?:\.\d+)+)", r.stdout.decode(errors="replace"))
-        version = m.group(1) if m else ""
-        if frozen_version and version != frozen_version:
-            return blocked(f"it reports version {version or 'none'}, not the frozen {frozen_version}")
-        return PdfEngine(name=name, path=path, version=version or "unknown")
+        m = ENGINE_BANNERS[name].match(r.stdout.decode(errors="replace"))
+        if not m:
+            return blocked(f"`--version` does not identify {name}")
+        if frozen_version and m.group(1) != frozen_version:
+            return blocked(f"it reports version {m.group(1)}, not the frozen {frozen_version}")
+        cache = None
+        if offline and name == "tectonic":
+            cache = tectonic_cache_dir(environ)
+            if not cache.is_dir():
+                return blocked(f"it has no local bundle cache at {cache}, and an offline render never downloads "
+                               "one (run Tectonic once with network access, or set TECTONIC_CACHE_DIR)")
+        return PdfEngine(name=name, path=path, version=m.group(1), cache=str(cache) if cache else None)
     except Exception as exc:  # OSError, BoundedTimeout, ...: all mean "blocked"
         return blocked(repr(exc) if not isinstance(exc, bounded.BoundedTimeout) else str(exc))
 
 
-def pdf_args(engine: tuple[str, str]) -> list[str]:
+def pdf_args(engine: tuple[str, str], offline: bool = False) -> list[str]:
+    """Pandoc arguments for `engine`. `offline` keeps Tectonic to its local cache (standalone render)."""
     name, path = engine
     args = [f"--pdf-engine={path}"]
     if name == "tectonic":
         args.append("--pdf-engine-opt=--untrusted")
+        if offline:
+            args.append("--pdf-engine-opt=--only-cached")
     else:
         args += ["--pdf-engine-opt=-no-shell-escape", "--pdf-engine-opt=-halt-on-error"]
     return args

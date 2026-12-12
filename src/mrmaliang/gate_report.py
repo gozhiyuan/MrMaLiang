@@ -80,27 +80,42 @@ class Report:
         else:
             self.finding(check, success)
 
-    def write(self, path: Path, *, out_dir: Path | None = None) -> None:
+    def serialize(self, out_files: dict[str, str] | None = None) -> str:
+        """The report JSON. `out_files` are the published outputs (relative path to sha256), if any."""
         outputs = []
         directories = self.directory_digests.copy()
-        if out_dir is not None and out_dir.is_dir():
-            # A previous report at the destination is excluded just like the report being written.
-            files = directory_files(out_dir.resolve(), exclude=path.parent.resolve() / path.name)
-            outputs = digest_rows("out_dir", files)
-            directories.extend(digest_rows("out_dir", {".": directory_sha256(files)}))
+        if out_files is not None:
+            outputs = digest_rows("out_dir", out_files)
+            directories.extend(digest_rows("out_dir", {".": directory_sha256(out_files)}))
         data = {"schema_version": self.schema_version, "validator": "mrmaliang", "version": version("mrmaliang"),
                 "operation": self.entry["name"], "status": self.status.name.lower(), "tools": self.tools,
                 "inputs": self.inputs, "directory_digests": directories,
                 "findings": self.findings, "check_ids": self.check_ids, "outputs": outputs}
         if not self.entry["gate"]:
             data["delivery"] = "complete" if self.status == Status.PASS and not self.partial else "partial"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        stream = NamedTemporaryFile(dir=path.parent, prefix=".mrmaliang-", delete=False, mode="w", encoding="utf-8")
-        temp = Path(stream.name)
+        return json.dumps(data, indent=2, sort_keys=True) + "\n"
+
+    def write(self, path: Path, *, out_dir: Path | None = None) -> None:
+        files = None
+        if out_dir is not None and out_dir.is_dir():
+            # A previous report at the destination is excluded just like the report being written.
+            files = directory_files(out_dir.resolve(), exclude=path.parent.resolve() / path.name)
+        temp = write_temp(path.parent, self.serialize(files))
         try:
-            with stream:
-                json.dump(data, stream, indent=2, sort_keys=True)
-                stream.write("\n")
             temp.replace(path)
         finally:
             temp.unlink(missing_ok=True)
+
+
+def write_temp(directory: Path, text: str) -> Path:
+    """Write `text` to a new hidden file in `directory`, ready to be renamed into place."""
+    directory.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(dir=directory, prefix=".mrmaliang-", delete=False, mode="w", encoding="utf-8")
+    temp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(text)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+    return temp

@@ -393,3 +393,8 @@ def test_gate_refuses_a_pass_when_inputs_change_during_a_check(project, tmp_path
     monkeypatch.setitem(gate_cli.VERBS, "validate-manuscript", mutate)
     report = _run("validate-manuscript", project, tmp_path / "report.json", "invalid")
     assert report["findings"][-1]["message"] == "The manuscript input changed during validation"
+
+
+def test_readiness_report_may_use_a_producer_name_in_the_project_reports(project):
+    """Only the four gate reports readiness reads are reserved; producers did not widen that set."""
+    _run("validate-readiness", project, project / "reports" / "render.json", "pass")

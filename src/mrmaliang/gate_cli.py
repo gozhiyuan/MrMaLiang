@@ -10,13 +10,14 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Iterator
+from contextlib import contextmanager
 from importlib.metadata import version
 from pathlib import Path
 
 from . import gates, producers, tools
 from .contract import manifest_path
 from .digests import directory_files
-from .gate_report import InvalidInput, Report, Status, input_files
+from .gate_report import InvalidInput, Report, Status, input_files, write_temp
 from .paths import LocalPaths
 
 
@@ -34,7 +35,7 @@ VERBS = {
     "prepare-sources": producers.prepare_sources,
     "render": producers.render_manuscript,
 }
-# Producers that write files take a staging directory inside {out_dir} and the probed PDF engine.
+# Producers that write files build into a staging tree and take the probed PDF engine.
 PRODUCERS = {"prepare-sources", "render"}
 PDF_VERBS = {"render"}
 
@@ -127,9 +128,9 @@ def _pandoc() -> tools.Pandoc:
     return tools.probe(tools.find_pandoc())
 
 
-def _probe_pdf_engine(report: Report) -> tools.PdfEngine:
+def _probe_pdf_engine(report: Report, environ: dict) -> tools.PdfEngine:
     """An absent engine is recorded as probed and found nothing; a probe error blocks the run."""
-    engine = tools.probe_pdf_engine(_state())
+    engine = tools.probe_pdf_engine(_state(), offline=True, environ=environ)
     if engine.ok:
         report.tools[engine.name] = engine.version
         report.finding("env.pdf_engine", f"{engine.name} {engine.version} is available.")
@@ -162,9 +163,83 @@ def _out_dir(out: Path, inputs: dict[str, Path], target: Path) -> Path:
     return out
 
 
-def _publish(staging: Path, out: Path) -> None:
-    for child in sorted(staging.iterdir()):
-        os.replace(child, out / child.name)
+# Writable caches and temporary files a producer run (and the tools it launches) may touch.
+SANDBOX_DIRS = {"MPLCONFIGDIR": "matplotlib", "XDG_CACHE_HOME": "cache", "TMPDIR": "tmp", "TEMP": "tmp",
+                "TMP": "tmp"}
+
+
+@contextmanager
+def _sandbox(work: Path):
+    """Point writable caches and temp files at `work` (inside the staging root) for this process and every
+    tool it launches, then restore the environment."""
+    saved = {name: os.environ.get(name) for name in SANDBOX_DIRS}
+    saved_tempdir = tempfile.tempdir
+    try:
+        for name, sub in SANDBOX_DIRS.items():
+            (work / sub).mkdir(parents=True, exist_ok=True)
+            os.environ[name] = str(work / sub)
+        tempfile.tempdir = None
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        tempfile.tempdir = saved_tempdir
+
+
+def _collision(tree: Path, rel: Path) -> str | None:
+    """A staged artifact that a report at `rel` (relative to the output directory) would replace or nest in."""
+    for depth in range(1, len(rel.parts) + 1):
+        staged = tree.joinpath(*rel.parts[:depth])
+        if staged.is_file() or staged.is_symlink():
+            return Path(*rel.parts[:depth]).as_posix()
+    if (tree / rel).is_dir():
+        return rel.as_posix()
+    return None
+
+
+def _commit(report: Report, root: Path, tree: Path, out: Path, target: Path) -> None:
+    """Publish the staged `tree` as `out` together with the report, or leave everything as it was.
+
+    The report is serialized from the staged files and preflighted first: inside `out` it joins the tree,
+    elsewhere it is written next to its destination. The tree is then committed by one rename (an existing,
+    file-free `out` is set aside in the staging `root` first), and the report is renamed into place. A
+    failure at any step undoes the earlier ones, so a previous report and the old `out` survive."""
+    files = directory_files(tree)
+    inside = target.is_relative_to(out)
+    if inside and (conflict := _collision(tree, target.relative_to(out))):
+        raise InvalidInput(f"Report path {target} collides with the produced artifact {conflict}")
+    text = report.serialize(files)
+    pending = None
+    if inside:
+        staged = tree / target.relative_to(out)
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text(text, encoding="utf-8")
+    else:
+        pending = write_temp(target.parent, text)
+    previous = root / "previous"
+    try:
+        if out.exists():
+            os.rename(out, previous)
+        try:
+            os.rename(tree, out)
+        except OSError:
+            if previous.exists():
+                os.rename(previous, out)
+            raise
+        if pending is not None:
+            try:
+                os.replace(pending, target)
+            except OSError:
+                os.rename(out, tree)
+                if previous.exists():
+                    os.rename(previous, out)
+                raise
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
 
 
 def _probe_required(report: Report) -> tools.Pandoc | None:
@@ -203,7 +278,7 @@ def _report_target(target: Path, entries: list[dict], inputs: dict[str, Path]) -
                 rel = destination.relative_to(root)
                 if rel.parts and rel.parts[0] not in {"bundle", "assets", "manuscript.md", "claims.jsonl",
                                                     "attestations.jsonl", "resolutions.json"} and not (
-                        rel.parent == Path("reports") and rel.stem in VERBS.keys() - {"validate-readiness", "doctor"}):
+                        rel.parent == Path("reports") and rel.stem in gates.READINESS_PREREQUISITES):
                     continue
             if destination == root or (entry["kind"] == "directory" and destination.is_relative_to(root)):
                 raise InvalidInput(f"Report path {target} overlaps a supplied input")
@@ -247,7 +322,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"mrmaliang: {exc}", file=sys.stderr)
             return int(Status.INVALID)
 
-    target = out_dir = staging = None
+    target = staging = None
+    committed = False
     command = entry["command"]
     output_flag = command[command.index("{out_dir}") - 1] if "{out_dir}" in command else None
     try:
@@ -268,24 +344,24 @@ def main(argv: list[str] | None = None) -> int:
         out = _out_dir(parsed.out_dir, paths, target) if verb in PRODUCERS else None
         for name, kind, files in _digest_inputs(report, paths, target):
             report.add_input(name, kind, files)
-        pandoc = _probe_required(report)
-        engine = _probe_pdf_engine(report) if verb in PDF_VERBS and report.status == Status.PASS else None
-        if report.status == Status.PASS:
-            if out is None:
-                VERBS[parsed.verb](report, paths, pandoc)
-            else:
-                out.mkdir(parents=True, exist_ok=True)
-                staging = Path(tempfile.mkdtemp(prefix=".mrmaliang-staging-", dir=out))
-                VERBS[parsed.verb](report, paths, pandoc, staging, engine)
-            if report.status == Status.PASS:
-                for name, _, files in _digest_inputs(report, paths, target):
-                    before = {row["path"]: row["sha256"] for row in report.inputs if row["name"] == name}
-                    if files != before:
-                        raise InvalidInput(f"The {name} input changed during validation")
-            if report.status == Status.PASS and staging is not None:
-                # Outputs are published only on a pass: any other status means the artifact was not produced.
-                _publish(staging, out)
-                out_dir = out
+        if out is None:
+            _run(report, paths, target, VERBS[parsed.verb])
+        else:
+            # The staging root is a hidden sibling of out_dir, removed before exit. It holds the artifact
+            # tree, which becomes out_dir in one rename, and the caches and temp files of this run.
+            environ = dict(os.environ)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix=f".{out.name}.mrmaliang-", dir=out.parent))
+            tree = staging / "tree"
+            tree.mkdir()
+            with _sandbox(staging / "work"):
+                producer = VERBS[parsed.verb]
+                _run(report, paths, target, lambda r, p, pandoc: producer(
+                    r, p, pandoc, tree, _probe_pdf_engine(r, environ) if verb in PDF_VERBS else None))
+                if report.status == Status.PASS:
+                    # Outputs are published only on a pass: any other status means nothing was produced.
+                    _commit(report, staging, tree, out, target)
+                    committed = True
     except InvalidInput as exc:
         report.finding("input.invalid", str(exc), Status.INVALID)
     except Exception as exc:
@@ -294,15 +370,28 @@ def main(argv: list[str] | None = None) -> int:
         if staging is not None:
             shutil.rmtree(staging, ignore_errors=True)
 
-    return _finish(report, target, out_dir)
+    return int(report.status) if committed else _finish(report, target)
 
 
-def _finish(report: Report, target: Path | None, out_dir: Path | None = None) -> int:
+def _run(report: Report, paths: dict[str, Path], target: Path, operation) -> None:
+    """Probe the required tools, run the operation, and refuse a pass if an input changed meanwhile."""
+    pandoc = _probe_required(report)
+    if report.status != Status.PASS:
+        return
+    operation(report, paths, pandoc)
+    if report.status == Status.PASS:
+        for name, _, files in _digest_inputs(report, paths, target):
+            before = {row["path"]: row["sha256"] for row in report.inputs if row["name"] == name}
+            if files != before:
+                raise InvalidInput(f"The {name} input changed during validation")
+
+
+def _finish(report: Report, target: Path | None) -> int:
     if target is None:
         print(f"mrmaliang: {report.findings[-1]['message']}", file=sys.stderr)
     else:
         try:
-            report.write(target, out_dir=out_dir)
+            report.write(target)
         except Exception as exc:
             message = f"cannot write report {target}: {exc}"
             report.finding("run.report", message, Status.ERROR)
