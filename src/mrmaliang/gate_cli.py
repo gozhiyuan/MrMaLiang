@@ -54,6 +54,8 @@ STARTUP_TOOLS = {
 NOT_GATES = {"doctor", *PRODUCERS}
 # The exact report files validate-readiness reads from <project>/reports/.
 READINESS_REPORTS = {f"{verb}.json" for verb in gates.READINESS_PREREQUISITES}
+# Project entries a readiness report must not land on (besides reports/<READINESS_REPORTS>).
+PROJECT_RESERVED = {"bundle", "assets", "manuscript.md", "claims.jsonl", "attestations.jsonl", "resolutions.json"}
 
 
 class Parser(argparse.ArgumentParser):
@@ -150,8 +152,112 @@ def _probe_pdf_engine(report: Report, environ: dict) -> tools.PdfEngine:
 STAGING_PREFIX = "mrmaliang-staging-"  # staging dirs are named .<out_dir name>.mrmaliang-staging-<random>
 
 
-class ReportInsideOutput(InvalidInput):
-    """The report path lies inside the output directory. Nothing at all is written for this."""
+class ReportRefused(InvalidInput):
+    """The report path is an input or output, or inside one. Nothing at all is written for this."""
+
+
+class ReportInsideOutput(ReportRefused):
+    """The report path lies inside the output directory."""
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """The file `path` names (device, inode), following symlinks; None if it does not exist."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _existing_chain(target: Path) -> list[tuple[Path, tuple[int, int]]]:
+    """`target` (if it exists) and each existing ancestor, nearest first, with its filesystem identity."""
+    chain = []
+    for path in (target, *target.parents):
+        ident = _identity(path)
+        if ident is not None:
+            chain.append((path, ident))
+    return chain
+
+
+def _file_identities(root: Path) -> set[tuple[int, int]]:
+    if root.is_file():
+        return {_identity(root)}
+    found = set()
+    for base, _, names in os.walk(root):
+        found.update(_identity(Path(base) / name) for name in names)
+    found.discard(None)
+    return found
+
+
+def _check_report_inputs(target: Path, entries: list[dict], inputs: dict[str, Path]) -> None:
+    """Refuse a report path that is, by filesystem identity rather than spelling, a supplied input or inside a
+    directory input (case-insensitive and other aliases). Reserved project names compare case-insensitively."""
+    chain = _existing_chain(target)
+    target_ident = _identity(target)
+    hardlinked = target_ident is not None and os.stat(target).st_nlink > 1
+    for entry in entries:
+        name = entry["name"]
+        if name not in inputs:
+            continue
+        root = inputs[name]
+        root_ident = _identity(root)
+        for path, ident in chain:
+            if ident != root_ident:
+                continue
+            if path == target or entry["kind"] != "directory":
+                raise ReportRefused(f"Report path {target} overlaps a supplied input")
+            rel = target.relative_to(path)
+            if name == "project" and not _reserved_in_project(rel):
+                continue
+            raise ReportRefused(f"Report path {target} overlaps a supplied input")
+        if hardlinked and target_ident in _file_identities(root):
+            raise ReportRefused(f"Report path {target} is the same file as part of the {name} input")
+
+
+def _reserved_in_project(rel: Path) -> bool:
+    folded = [part.casefold() for part in rel.parts]
+    if folded and folded[0] in PROJECT_RESERVED:
+        return True
+    return len(folded) == 2 and folded[0] == "reports" and folded[1] in {n.casefold() for n in READINESS_REPORTS}
+
+
+def _check_report_output(target: Path, out: Path) -> None:
+    """Refuse a report path inside `out` (or the same file as one of its files), by filesystem identity."""
+    out_ident = _identity(out)
+    if out_ident is None:
+        return
+    if any(ident == out_ident for _, ident in _existing_chain(target)):
+        raise ReportInsideOutput(f"Report path {target} is inside the output directory {out}; "
+                                 "give a report path outside it")
+    target_ident = _identity(target)
+    if target_ident is not None and target_ident in _file_identities(out):
+        raise ReportInsideOutput(f"Report path {target} is the same file as one in the output directory {out}; "
+                                 "give a report path outside it")
+
+
+def _make_dirs(path: Path) -> list[Path]:
+    """mkdir -p `path`; return the directories this call created, outermost first."""
+    missing = []
+    for candidate in (path, *path.parents):
+        if candidate.exists():
+            break
+        missing.append(candidate)
+    created = []
+    for directory in reversed(missing):
+        try:
+            os.mkdir(directory, 0o700 if directory == path else 0o777)
+        except FileExistsError:
+            continue
+        created.append(directory)
+    return created
+
+
+def _remove_dirs(created: list[Path]) -> None:
+    for directory in reversed(created):
+        try:
+            os.rmdir(directory)
+        except OSError:
+            pass
 
 
 def _out_dir(out: Path, inputs: dict[str, Path], target: Path) -> Path:
@@ -161,8 +267,12 @@ def _out_dir(out: Path, inputs: dict[str, Path], target: Path) -> Path:
     if target == out or target.is_relative_to(out) or target.resolve().is_relative_to(out):
         raise ReportInsideOutput(f"Report path {target} is inside the output directory {out}; "
                                  "give a report path outside it")
+    _check_report_output(target, out)
     for name, root in inputs.items():
         if out == root or out.is_relative_to(root) or root.is_relative_to(out):
+            raise InvalidInput(f"Output directory {out} overlaps the {name} input")
+        out_chain = {ident for _, ident in _existing_chain(out)}
+        if _identity(root) in out_chain or _identity(out) in {ident for _, ident in _existing_chain(root)}:
             raise InvalidInput(f"Output directory {out} overlaps the {name} input")
     if out.exists() or out.is_symlink():
         if not out.is_dir():
@@ -174,6 +284,36 @@ def _out_dir(out: Path, inputs: dict[str, Path], target: Path) -> Path:
         if not empty:
             raise InvalidInput(f"Output directory {out} is not empty; give an absent or empty directory")
     return out
+
+
+def _claim_out_dir(out: Path) -> list[Path]:
+    """Create an absent `out` (and its missing parents) for the duration of the report checks: an alias of a
+    directory that does not exist yet has no identity to compare. Returns what was created, for
+    `_remove_dirs` right after the checks (the parents are kept, as a run creates them anyway, unless the
+    report path is refused)."""
+    return _make_dirs(out)
+
+
+class ReportDir:
+    """The report's parent directory, opened once after validation. The report is written and renamed
+    through this descriptor, so replacing the parent path (say, with a symlink) later cannot redirect it."""
+
+    def __init__(self, target: Path):
+        self.fd = None
+        created = _make_dirs(target.parent)
+        try:
+            self.fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError:
+            _remove_dirs(created)
+            return  # the report write fails later and says why
+        self.created = created
+        st = os.fstat(self.fd)
+        self.identity = st.st_dev, st.st_ino
+
+    def close(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
 
 
 def _publish(staging: Path, out: Path) -> None:
@@ -260,12 +400,12 @@ def _report_target(target: Path, entries: list[dict], inputs: dict[str, Path]) -
         for destination in destinations:
             if name == "project" and destination.is_relative_to(root):
                 rel = destination.relative_to(root)
-                if rel.parts and rel.parts[0] not in {"bundle", "assets", "manuscript.md", "claims.jsonl",
-                                                    "attestations.jsonl", "resolutions.json"} and not (
+                if rel.parts and rel.parts[0] not in PROJECT_RESERVED and not (
                         rel.parent == Path("reports") and rel.name in READINESS_REPORTS):
                     continue
             if destination == root or (entry["kind"] == "directory" and destination.is_relative_to(root)):
-                raise InvalidInput(f"Report path {target} overlaps a supplied input")
+                raise ReportRefused(f"Report path {target} overlaps a supplied input")
+    _check_report_inputs(target, entries, inputs)
     return target
 
 
@@ -306,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"mrmaliang: {exc}", file=sys.stderr)
             return int(Status.INVALID)
 
-    target = staging = published = None
+    target = staging = published = report_dir = None
     try:
         if not entry["implemented"]:
             target = _recover_report_target(args[1:], verb)
@@ -322,11 +462,18 @@ def main(argv: list[str] | None = None) -> int:
             raise
         paths = {item["name"]: getattr(parsed, item["name"]).resolve() for item in entry["inputs"]}
         target = _report_target(parsed.report, entry["inputs"], paths)
+        claimed = []
         try:
             out = _out_dir(parsed.out_dir, paths, target) if verb in PRODUCERS else None
-        except ReportInsideOutput:
+            if out is not None:
+                claimed = _claim_out_dir(out)
+            report_dir = _open_report_dir(target, entry["inputs"], paths, out)
+        except ReportRefused:
+            _remove_dirs(claimed)
             target = None  # write nothing at all: the message goes to stderr
             raise
+        finally:
+            _remove_dirs([path for path in claimed if path == out])  # the placeholder: publishing creates out
         for name, kind, files in _digest_inputs(report, paths, target):
             report.add_input(name, kind, files)
         if out is None:
@@ -335,7 +482,6 @@ def main(argv: list[str] | None = None) -> int:
             # A private (0700) staging dir next to out_dir, on the same filesystem. It becomes out_dir in one
             # rename. Its .mrmaliang-work holds this run's caches and temp files and is removed before that.
             environ = dict(os.environ)
-            out.parent.mkdir(parents=True, exist_ok=True)
             staging = Path(tempfile.mkdtemp(prefix=f".{out.name}.{STAGING_PREFIX}", dir=out.parent))
             work = staging / ".mrmaliang-work"
             producer = VERBS[parsed.verb]
@@ -357,7 +503,33 @@ def main(argv: list[str] | None = None) -> int:
             shutil.rmtree(staging, ignore_errors=True)
 
     # The report is written only now that the publish result is known.
-    return _finish(report, target, published)
+    try:
+        return _finish(report, target, published, report_dir)
+    finally:
+        if report_dir is not None:
+            report_dir.close()
+
+
+def _open_report_dir(target: Path, entries: list[dict], inputs: dict[str, Path], out: Path | None) -> ReportDir:
+    """Open the report's parent once, then re-check the report path by identity now that every directory
+    involved exists (including a just-created placeholder out_dir)."""
+    _check_report_inputs(target, entries, inputs)
+    if out is not None:
+        _check_report_output(target, out)
+    report_dir = ReportDir(target)
+    if report_dir.fd is None:
+        return report_dir
+    try:
+        if report_dir.identity != _identity(target.parent):
+            raise ReportRefused(f"Report directory {target.parent} changed while it was being opened")
+        _check_report_inputs(target, entries, inputs)
+        if out is not None:
+            _check_report_output(target, out)
+    except BaseException:
+        report_dir.close()
+        _remove_dirs(report_dir.created)
+        raise
+    return report_dir
 
 
 def _run(report: Report, paths: dict[str, Path], target: Path, operation) -> None:
@@ -373,17 +545,19 @@ def _run(report: Report, paths: dict[str, Path], target: Path, operation) -> Non
                 raise InvalidInput(f"The {name} input changed during validation")
 
 
-def _finish(report: Report, target: Path | None, out_files: dict[str, str] | None = None) -> int:
+def _finish(report: Report, target: Path | None, out_files: dict[str, str] | None = None,
+            report_dir: ReportDir | None = None) -> int:
     if target is None:
         print(f"mrmaliang: {report.findings[-1]['message']}", file=sys.stderr)
     else:
+        dir_fd = report_dir.fd if report_dir is not None else None
         try:
-            report.write(target, out_files=out_files)
+            report.write(target, out_files=out_files, dir_fd=dir_fd)
         except Exception as exc:
             message = f"cannot write report {target}: {exc}"
             report.finding("run.report", message, Status.ERROR)
             try:
-                report.write(target)
+                report.write(target, dir_fd=dir_fd)
             except Exception:
                 print(f"mrmaliang: {message}", file=sys.stderr)
     return int(report.status)

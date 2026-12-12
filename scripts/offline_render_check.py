@@ -91,6 +91,9 @@ def main(argv: list[str]) -> int:
             lock.write_text("0")
         fresh = root / "fresh-cache"
         shutil.copytree(warm, fresh)
+        # The exact outcome per cache (Pandoc 3.14, Tectonic 0.17): an empty cache cannot render offline and is
+        # blocked with no PDF; a stale or fresh warm cache renders the PDF from the cache alone.
+        expected = {"empty": (3, "blocked", False), "stale": (0, "pass", True), "fresh": (0, "pass", True)}
         for name, cache in (("empty", empty), ("stale", stale), ("fresh", fresh)):
             code, report, requests = render(cli, root, name, cache)
             pdf = any(row["path"] == "manuscript.pdf" for row in report["outputs"])
@@ -99,8 +102,11 @@ def main(argv: list[str]) -> int:
             if requests:
                 print(f"FAIL: {name} cache render sent network requests: {requests}")
                 return 1
-            if code not in (0, 3):
-                print(f"FAIL: {name} cache render exited {code}: {report['findings'][-1]['message']}")
+            if (code, report["status"], pdf) != expected[name]:
+                want_code, want_status, want_pdf = expected[name]
+                print(f"FAIL: {name} cache render gave exit {code}, status {report['status']}, pdf {pdf}; "
+                      f"expected exit {want_code}, status {want_status}, pdf {want_pdf}: "
+                      f"{report['findings'][-1]['message']}")
                 return 1
         if locks:
             with Recorder() as offline:

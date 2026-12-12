@@ -491,6 +491,130 @@ def test_nested_previous_report_is_refused_and_untouched(tmp_path, capsys):
     assert previous.read_text() == "{}" and [p for p in out.rglob("*") if p.is_file()] == [previous]
 
 
+def _alias(root: Path, real: str, alias: str) -> None:
+    """Make `alias` name the same directory as `real`. On a case-insensitive filesystem (APFS, the default
+    on macOS) a case variant already does, with no link at all; elsewhere a symlink stands in, so these
+    tests run (CI treats a skip as a failure). The identity check itself is pinned on any filesystem by the
+    hardlink tests and test_report_identity_check_ignores_spelling."""
+    if not (root / alias).exists():
+        (root / alias).symlink_to(real, target_is_directory=True)
+    assert os.path.samefile(root / alias, root / real)
+
+
+def test_case_alias_report_cannot_overwrite_a_published_manifest(tmp_path, capsys, monkeypatch):
+    """Review 3, repro (a): a retry with --report NONEMPTY/manifest.json must not touch nonempty/."""
+    monkeypatch.chdir(tmp_path)
+    _sources(tmp_path / "sources")
+    paths = {"sources": tmp_path / "sources", "out_dir": tmp_path / "nonempty", "report": tmp_path / "first.json"}
+    _run("prepare-sources", "pass", **paths)
+    before = {p: p.read_bytes() for p in paths["out_dir"].rglob("*") if p.is_file()}
+    _alias(tmp_path, "nonempty", "NONEMPTY")
+    retry = {**paths, "report": Path("NONEMPTY/manifest.json")}
+    assert gate_cli.main(_args("prepare-sources", **retry)) == 2
+    assert "is inside the output directory" in capsys.readouterr().err
+    assert {p: p.read_bytes() for p in paths["out_dir"].rglob("*") if p.is_file()} == before
+    assert _validate_bundle(paths["out_dir"], tmp_path / "validate.json") == 0
+
+
+def test_case_alias_of_an_absent_out_dir_is_refused(tmp_path, capsys, monkeypatch):
+    """Review 3, repro (b): --out NewBundle (absent) with --report newbundle/report.json writes nothing."""
+    monkeypatch.chdir(tmp_path)
+    _sources(tmp_path / "sources")
+    if not _case_insensitive(tmp_path):
+        # A dangling symlink is the case-sensitive stand-in for a name that will alias the new out_dir.
+        (tmp_path / "newbundle").symlink_to("NewBundle", target_is_directory=True)
+    paths = {"sources": Path("sources"), "out_dir": Path("NewBundle"), "report": Path("newbundle/report.json")}
+    assert gate_cli.main(_args("prepare-sources", **paths)) == 2
+    assert "is inside the output directory" in capsys.readouterr().err
+    assert not (tmp_path / "NewBundle").exists()
+    assert sorted(p.name for p in tmp_path.iterdir() if not p.is_symlink()) == ["sources"]
+
+
+def test_case_alias_report_cannot_overwrite_an_input(tmp_path, capsys, monkeypatch):
+    """Review 3, repro (c): --sources AliasSources with --report aliassources/paper.txt writes nothing."""
+    monkeypatch.chdir(tmp_path)
+    _sources(tmp_path / "AliasSources", {"paper.txt": "Latency was 4 ms.\n"})
+    _alias(tmp_path, "AliasSources", "aliassources")
+    paths = {"sources": Path("AliasSources"), "out_dir": Path("out"), "report": Path("aliassources/paper.txt")}
+    assert gate_cli.main(_args("prepare-sources", **paths)) == 2
+    assert "overlaps a supplied input" in capsys.readouterr().err
+    assert (tmp_path / "AliasSources" / "paper.txt").read_text() == "Latency was 4 ms.\n"
+    assert not (tmp_path / "out").exists()
+
+
+def _case_insensitive(root: Path) -> bool:
+    probe = root / "case-probe"
+    probe.mkdir()
+    try:
+        return (root / "CASE-PROBE").exists()
+    finally:
+        probe.rmdir()
+
+
+def test_hardlinked_report_target_of_an_input_is_refused(tmp_path, capsys):
+    """Forced alias that no spelling check sees, on any filesystem: the report path is a hardlink of an input."""
+    _sources(tmp_path / "sources")
+    (tmp_path / "elsewhere").mkdir()
+    link = tmp_path / "elsewhere" / "paper.md"
+    os.link(tmp_path / "sources" / "paper.md", link)
+    original = link.read_bytes()
+    paths = {"sources": tmp_path / "sources", "out_dir": tmp_path / "bundle", "report": link}
+    assert gate_cli.main(_args("prepare-sources", **paths)) == 2
+    assert "same file as part of the sources input" in capsys.readouterr().err
+    assert link.read_bytes() == original and os.path.samefile(link, tmp_path / "sources" / "paper.md")
+    assert not (tmp_path / "bundle").exists()
+
+
+def test_hardlinked_report_target_of_an_output_is_refused(tmp_path, capsys):
+    """The report path is a hardlink of a file in out_dir: refused as inside it, and nothing is written."""
+    _sources(tmp_path / "sources")
+    _, paths = _prepare(tmp_path)
+    link = tmp_path / "manifest-link.json"
+    os.link(paths["out_dir"] / "manifest.json", link)
+    original = link.read_bytes()
+    assert gate_cli.main(_args("prepare-sources", **{**paths, "report": link})) == 2
+    assert "same file as one in the output directory" in capsys.readouterr().err
+    assert link.read_bytes() == original and os.path.samefile(link, paths["out_dir"] / "manifest.json")
+
+
+def test_report_identity_check_ignores_spelling(tmp_path):
+    """The containment check compares (st_dev, st_ino), never path text: an unresolved alias is caught."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (tmp_path / "alias").symlink_to(out, target_is_directory=True)
+    with pytest.raises(gate_cli.ReportInsideOutput):
+        gate_cli._check_report_output(tmp_path / "alias" / "sub" / "report.json", out)
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (tmp_path / "src-alias").symlink_to(sources, target_is_directory=True)
+    entries = [{"name": "sources", "kind": "directory"}]
+    with pytest.raises(gate_cli.ReportRefused):
+        gate_cli._check_report_inputs(tmp_path / "src-alias" / "r.json", entries, {"sources": sources})
+    gate_cli._check_report_output(tmp_path / "report.json", out)  # a sibling is fine
+    gate_cli._check_report_inputs(tmp_path / "report.json", entries, {"sources": sources})
+
+
+def test_swapping_the_report_parent_after_validation_cannot_redirect_the_report(tmp_path, monkeypatch):
+    """Review 3, finding 4: the report is written through the parent opened during validation. Replacing
+    that parent with a symlink into the new bundle afterwards must not overwrite the bundle's manifest."""
+    _sources(tmp_path / "sources")
+    out, parent = tmp_path / "bundle", tmp_path / "reports"
+    parent.mkdir()
+    publish = gate_cli._publish
+
+    def publish_then_swap(staging, target_out):
+        publish(staging, target_out)
+        parent.rename(tmp_path / "reports-moved")
+        parent.symlink_to(out, target_is_directory=True)
+
+    monkeypatch.setattr(gate_cli, "_publish", publish_then_swap)
+    paths = {"sources": tmp_path / "sources", "out_dir": out, "report": parent / "manifest.json"}
+    assert gate_cli.main(_args("prepare-sources", **paths)) == 0
+    report = json.loads((tmp_path / "reports-moved" / "manifest.json").read_text())
+    assert report["status"] == "pass" and report["outputs"]
+    assert _validate_bundle(out, tmp_path / "validate.json") == 0
+
+
 def test_published_bundle_verifies_and_is_private(tmp_path):
     """Re-check finding 6: out_dir keeps the private staging mode; the report is written 0600."""
     _sources(tmp_path / "sources")
@@ -829,3 +953,47 @@ def test_default_tectonic_cache_dir_finds_either_spelling(tmp_path, monkeypatch,
     # Exact on a case-sensitive filesystem; on a case-insensitive one either spelling names the same directory.
     assert found.parent == tmp_path / "xdg" and found.is_dir() and found.samefile(tmp_path / "xdg" / name)
     assert tools.tectonic_cache_dir({"HOME": str(tmp_path / "none")}) == tmp_path / "none" / ".cache" / "tectonic"
+
+
+def _offline_check():
+    import importlib.util
+    path = Path(__file__).parents[1] / "scripts" / "offline_render_check.py"
+    spec = importlib.util.spec_from_file_location("offline_render_check", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+GOOD = {"empty": (3, "blocked", False), "stale": (0, "pass", True), "fresh": (0, "pass", True)}
+
+
+@pytest.mark.parametrize("case, outcome", [
+    (None, None),
+    ("empty", (0, "pass", True)),
+    ("empty", (3, "blocked", True)),
+    ("stale", (3, "blocked", False)),
+    ("fresh", (0, "pass", False)),
+    ("fresh", (4, "error", False)),
+])
+def test_offline_render_check_asserts_the_exact_outcome_per_cache(tmp_path, monkeypatch, capsys, case, outcome):
+    """Review 3, finding 5: an empty cache must be blocked with no PDF; stale and fresh must pass with one."""
+    module = _offline_check()
+    warm = tmp_path / "warm"
+    warm.mkdir()
+    (warm / "format.fmt").write_text("synthetic")
+    monkeypatch.setattr(module.shutil, "which", lambda name: f"/stub/{name}")
+    monkeypatch.setattr(module.tools, "tectonic_cache_dir", lambda environ: warm)
+    outcomes = {**GOOD, **({case: outcome} if case else {})}
+
+    def render(cli, root, name, cache, redirect=None):
+        code, status, pdf = outcomes[name]
+        outputs = [{"path": "manuscript.pdf"}] if pdf else []
+        return code, {"status": status, "outputs": outputs, "findings": [{"message": "synthetic"}]}, []
+
+    monkeypatch.setattr(module, "render", render)
+    code = module.main(["mrmaliang"])
+    out = capsys.readouterr().out
+    if case is None:
+        assert code == 0 and "offline: ok" in out
+    else:
+        assert code == 1 and f"FAIL: {case} cache render" in out and "offline: ok" not in out

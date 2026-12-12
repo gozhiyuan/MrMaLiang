@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import secrets
 from dataclasses import dataclass, field
 from enum import IntEnum
 from importlib.metadata import version
@@ -95,17 +97,44 @@ class Report:
             data["delivery"] = "complete" if self.status == Status.PASS and not self.partial else "partial"
         return json.dumps(data, indent=2, sort_keys=True) + "\n"
 
-    def write(self, path: Path, *, out_files: dict[str, str] | None = None, out_dir: Path | None = None) -> None:
+    def write(self, path: Path, *, out_files: dict[str, str] | None = None, out_dir: Path | None = None,
+              dir_fd: int | None = None) -> None:
         """Atomically replace `path` (temp file in its directory, mode 0600, then rename): a previous report
         there is either kept or replaced, never deleted. Outputs are `out_files`, or the files under `out_dir`
-        with this report excluded (the contract's directory digest rule)."""
+        with this report excluded (the contract's directory digest rule). With `dir_fd` (the already opened
+        parent of `path`) the temp file and the rename go through that descriptor, not the parent's path."""
         if out_files is None and out_dir is not None and out_dir.is_dir():
             out_files = directory_files(out_dir.resolve(), exclude=path.parent.resolve() / path.name)
+        if dir_fd is not None:
+            write_at(dir_fd, path.name, self.serialize(out_files))
+            return
         temp = write_temp(path.parent, self.serialize(out_files))
         try:
             temp.replace(path)
         finally:
             temp.unlink(missing_ok=True)
+
+
+def write_at(dir_fd: int, name: str, text: str) -> None:
+    """Atomically replace `name` in the open directory `dir_fd` with `text` (mode 0600), never following a
+    path: the temp file is created and renamed relative to the descriptor."""
+    data = text.encode("utf-8")
+    while True:
+        temp = f".mrmaliang-{secrets.token_hex(8)}"
+        try:
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
+        except FileExistsError:
+            continue
+        break
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+        os.replace(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    finally:
+        try:
+            os.unlink(temp, dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
 
 
 def write_temp(directory: Path, text: str) -> Path:
