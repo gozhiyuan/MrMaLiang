@@ -82,7 +82,7 @@ def _parser(entries: dict[str, dict]) -> Parser:
     return parser
 
 
-def _recover_report_target(args: list[str], verb: str | None) -> Path | None:
+def _recover_report_target(args: list[str], verb: str | None) -> tuple[Path, list[dict], dict[str, Path]] | None:
     """Recover a single destination while protecting possible input paths."""
     seen = set()
     supplied = {}
@@ -210,10 +210,26 @@ def _file_identities(root: Path) -> set[tuple[int, int]]:
     return found
 
 
+def _locations(target: Path, root: Path) -> list[Path]:
+    """Where `target` lies inside `root`, relative to `root` (`.` for `root` itself): for the path as given and
+    for where it leads if it is a symlink. This is the one report-path test. It compares filesystem identity,
+    so a symlink, a case variant on a case-insensitive filesystem or another alias of `root` counts; only a
+    `root` that does not exist (yet) is compared by spelling. Every matching ancestor counts, not just the
+    nearest: under a bind mount of `root` inside itself, `root/a/b/x` is both `x` and `a/b/x`, and a caller
+    must see the reserved one."""
+    root_ident = _identity(root)
+    root = root.resolve()
+    found = []
+    for candidate in {target, target.resolve()}:
+        for path in (candidate, *candidate.parents):
+            if (_identity(path) == root_ident) if root_ident is not None else (path == root):
+                found.append(candidate.relative_to(path))
+    return found
+
+
 def _check_report_inputs(target: Path, entries: list[dict], inputs: dict[str, Path]) -> None:
-    """Refuse a report path that is, by filesystem identity rather than spelling, a supplied input or inside a
-    directory input (case-insensitive and other aliases). Reserved project names compare case-insensitively."""
-    chain = _existing_chain(target)
+    """Refuse a report path that is a supplied input, lies inside a directory input, or is a hardlink to a file
+    in one. Inside the readiness project only the reserved entries are refused, compared case-insensitively."""
     target_ident = _identity(target)
     hardlinked = target_ident is not None and os.stat(target).st_nlink > 1
     for entry in entries:
@@ -221,14 +237,8 @@ def _check_report_inputs(target: Path, entries: list[dict], inputs: dict[str, Pa
         if name not in inputs:
             continue
         root = inputs[name]
-        root_ident = _identity(root)
-        for path, ident in chain:
-            if ident != root_ident:
-                continue
-            if path == target or entry["kind"] != "directory":
-                raise ReportRefused(f"Report path {target} overlaps a supplied input")
-            rel = target.relative_to(path)
-            if name == "project" and not _reserved_in_project(rel):
+        for rel in _locations(target, root):
+            if rel.parts and entry["kind"] == "directory" and name == "project" and not _reserved_in_project(rel):
                 continue
             raise ReportRefused(f"Report path {target} overlaps a supplied input")
         if hardlinked and target_ident in _file_identities(root):
@@ -243,11 +253,8 @@ def _reserved_in_project(rel: Path) -> bool:
 
 
 def _check_report_output(target: Path, out: Path) -> None:
-    """Refuse a report path inside `out` (or the same file as one of its files), by filesystem identity."""
-    out_ident = _identity(out)
-    if out_ident is None:
-        return
-    if any(ident == out_ident for _, ident in _existing_chain(target)):
+    """Refuse a report path inside `out` (see `_locations`) or the same file as one of its files."""
+    if _locations(target, out):
         raise ReportInsideOutput(f"Report path {target} is inside the output directory {out}; "
                                  "give a report path outside it")
     target_ident = _identity(target)
@@ -285,9 +292,6 @@ def _out_dir(out: Path, inputs: dict[str, Path], target: Path) -> Path:
     """The output directory: absent or an empty directory, outside every input, with the report outside it.
     Refusals touch nothing on disk."""
     out = out.resolve()
-    if target == out or target.is_relative_to(out) or target.resolve().is_relative_to(out):
-        raise ReportInsideOutput(f"Report path {target} is inside the output directory {out}; "
-                                 "give a report path outside it")
     _check_report_output(target, out)
     for name, root in inputs.items():
         if out == root or out.is_relative_to(root) or root.is_relative_to(out):
@@ -415,20 +419,6 @@ def _probe_required(report: Report) -> tools.Pandoc | None:
 
 def _report_target(target: Path, entries: list[dict], inputs: dict[str, Path]) -> Path:
     target = target.parent.resolve() / target.name
-    destinations = {target, target.resolve()}
-    for entry in entries:
-        name = entry["name"]
-        if name not in inputs:
-            continue
-        root = inputs[name].resolve()
-        for destination in destinations:
-            if name == "project" and destination.is_relative_to(root):
-                rel = destination.relative_to(root)
-                if rel.parts and rel.parts[0] not in PROJECT_RESERVED and not (
-                        rel.parent == Path("reports") and rel.name in READINESS_REPORTS):
-                    continue
-            if destination == root or (entry["kind"] == "directory" and destination.is_relative_to(root)):
-                raise ReportRefused(f"Report path {target} overlaps a supplied input")
     _check_report_inputs(target, entries, inputs)
     return target
 
@@ -539,19 +529,22 @@ def main(argv: list[str] | None = None) -> int:
     return _finish(report, report_dir, published)
 
 
-def _open_report_dir(target: Path, entries: list[dict], inputs: dict[str, Path], out: Path | None) -> ReportDir:
-    """Open the report's parent once, then re-check the report path by identity now that every directory
-    involved exists (including a just-created placeholder out_dir)."""
+def _check_report_path(target: Path, entries: list[dict], inputs: dict[str, Path], out: Path | None) -> None:
     _check_report_inputs(target, entries, inputs)
     if out is not None:
         _check_report_output(target, out)
+
+
+def _open_report_dir(target: Path, entries: list[dict], inputs: dict[str, Path], out: Path | None) -> ReportDir:
+    """Open the report's parent once, checking the report path before the open (so a refused path creates no
+    directories) and again after it, now that every directory involved exists (including a just-created
+    placeholder out_dir) and the opened parent is the one that was checked."""
+    _check_report_path(target, entries, inputs, out)
     report_dir = ReportDir(target)
     try:
         if report_dir.identity != _identity(target.parent):
             raise ReportRefused(f"Report directory {target.parent} changed while it was being opened")
-        _check_report_inputs(target, entries, inputs)
-        if out is not None:
-            _check_report_output(target, out)
+        _check_report_path(target, entries, inputs, out)
     except BaseException:
         report_dir.close()
         _remove_dirs(report_dir.created)
@@ -581,12 +574,12 @@ def _finish(report: Report, report_dir: ReportDir | None, out_files: dict[str, s
     target = report_dir.target
     try:
         try:
-            report.write(target, out_files=out_files, dir_fd=report_dir.fd)
+            report.write(report_dir.fd, target.name, out_files=out_files)
         except Exception as exc:
             message = f"cannot write report {target}: {exc}"
             report.finding("run.report", message, Status.ERROR)
             try:
-                report.write(target, dir_fd=report_dir.fd)
+                report.write(report_dir.fd, target.name)
             except Exception:
                 print(f"mrmaliang: {message}", file=sys.stderr)
     finally:

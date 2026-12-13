@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from stat import S_ISREG
@@ -13,9 +14,22 @@ def file_sha256(path: Path | str) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _lidentity(path: Path | None) -> tuple[int, int] | None:
+    """The (device, inode) of `path` itself, not following a final symlink; None if absent."""
+    if path is None:
+        return None
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
 def directory_files(root: Path, exclude: Path | None = None) -> dict[str, str]:
-    """Sorted relative file names and digests, raising on unreadable entries."""
+    """Sorted relative file names and digests, raising on unreadable entries. `exclude` (the current report)
+    is skipped by name and by filesystem identity, so a case variant or other alias of its path still names it."""
     resolved = root.resolve()
+    excluded = _lidentity(exclude)
 
     def raise_walk_error(error: OSError) -> None:
         raise error
@@ -24,7 +38,7 @@ def directory_files(root: Path, exclude: Path | None = None) -> dict[str, str]:
     for directory, _, names in root.walk(on_error=raise_walk_error):
         for name in names:
             path = directory / name
-            if path == exclude:
+            if path == exclude or (excluded is not None and _lidentity(path) == excluded):
                 continue
             rel = path.relative_to(root).as_posix()
             if "\\" in rel or "\n" in rel or "\r" in rel:

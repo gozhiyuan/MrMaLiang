@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -410,3 +411,169 @@ def test_readiness_report_may_use_a_producer_name_in_the_project_reports(project
 def test_readiness_reserves_exact_report_filenames(project):
     """Only reports/validate-*.json are read by readiness; other names, even with the same stem, are free."""
     _run("validate-readiness", project, project / "reports" / "validate-bundle.txt", "pass")
+
+
+def _case_alias(project: Path, link: tuple[str, str] | None) -> bool:
+    """On a case-insensitive filesystem (APFS, the macOS default) a case variant already names the same entry.
+    Elsewhere `link` (alias, real) is made a symlink stand-in so the test still runs: CI treats a skip as a
+    failure. The identity exclusion itself is pinned on any filesystem by
+    test_directory_digest_excludes_the_report_by_identity."""
+    probe = project.parent / "case-probe"
+    probe.mkdir()
+    try:
+        insensitive = (project.parent / "CASE-PROBE").exists()
+    finally:
+        probe.rmdir()
+    if link is not None and not insensitive:
+        (project / link[0]).symlink_to(link[1], target_is_directory=True)
+    return insensitive
+
+
+@pytest.mark.parametrize(("alias", "link"), [
+    ("REPORTS/validate-readiness.json", None),
+    ("reports/VALIDATE-READINESS.json", None),
+    ("../PROJECT/reports/validate-readiness.json", ("../PROJECT", "project")),
+])
+def test_readiness_report_under_a_case_alias_excludes_itself(project, alias, link):
+    """A case variant of the report path names the same report; rerunning through it must not digest the
+    report already there. The report is seeded under the canonical spelling first, so the rerun meets an
+    existing entry by another name. A case-sensitive filesystem has no stand-in for an alias inside the
+    project (a symlink there makes the project invalid, and a final symlink is its own entry, replaced by the
+    write), so there the first two cases rerun canonically; the third uses a symlink stand-in outside it."""
+    canonical = project / "reports" / "validate-readiness.json"
+    _run("validate-readiness", project, canonical, "pass")
+    first = canonical.read_bytes()
+    insensitive = _case_alias(project, link)
+    path = project / alias if insensitive or link is not None else canonical
+    assert os.path.samefile(path, canonical)
+    report = _run("validate-readiness", project, path, "pass")
+    assert canonical.read_bytes() == first
+    assert not [row for row in report["inputs"] if "readiness" in row["path"].casefold()]
+
+
+@pytest.mark.parametrize(("alias", "link"), [
+    ("REPORTS/validate-bundle.json", None),
+    ("reports/VALIDATE-BUNDLE.json", None),
+    ("Manuscript.md", None),
+    ("../PROJECT/reports/validate-claims.json", ("../PROJECT", "project")),
+    ("../PROJECT/BUNDLE/report.json", ("../PROJECT", "project")),
+])
+def test_readiness_reserved_entries_are_refused_under_a_case_alias(project, alias, link, capsys):
+    """The exact predecessor reports (and other reserved project entries) stay reserved when spelled in
+    another case: nothing is written and the reason goes to stderr."""
+    _case_alias(project, link)
+    before = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
+    assert gate_cli.main(_argv("validate-readiness", project, project / alias)) == 2
+    assert "overlaps a supplied input" in capsys.readouterr().err
+    assert {path: path.read_bytes() for path in project.rglob("*") if path.is_file()} == before
+
+
+def test_directory_digest_excludes_the_report_by_identity(tmp_path):
+    """Portable half of the case-alias fix: the excluded report is matched by inode, not by spelling."""
+    from mrmaliang.digests import directory_files
+
+    root = tmp_path / "project"
+    (root / "reports").mkdir(parents=True)
+    (root / "reports" / "readiness.json").write_text("{}\n")
+    (root / "kept.md").write_text("kept\n")
+    alias = tmp_path / "alias"
+    alias.symlink_to(root / "reports")
+    assert list(directory_files(root, exclude=alias / "readiness.json")) == ["kept.md"]
+    assert list(directory_files(root, exclude=root / "reports" / "readiness.json")) == ["kept.md"]
+    assert list(directory_files(root, exclude=tmp_path / "absent.json")) == ["kept.md", "reports/readiness.json"]
+
+
+@pytest.fixture
+def open_umask():
+    previous = os.umask(0)
+    yield
+    os.umask(previous)
+
+
+@pytest.mark.parametrize("verb", ENTRIES)
+def test_reports_are_written_mode_0600(verb, project, tmp_path, open_umask):
+    """Every report is private (0600) whatever the umask: passes and recovered invalid reports alike."""
+    target = tmp_path / "out" / f"{verb}.json"
+    assert gate_cli.main(_argv(verb, project, target)) == 0
+    assert target.stat().st_mode & 0o777 == 0o600
+    invalid = tmp_path / "out" / f"{verb}-invalid.json"
+    assert gate_cli.main([*_argv(verb, project, invalid), "--unknown"]) == 2
+    assert json.loads(invalid.read_text())["status"] == "invalid"
+    assert invalid.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("mask", [0o400, 0o777])
+def test_reports_are_mode_0600_under_a_restrictive_umask(project, tmp_path, mask):
+    """0600 is set on the temp file before it is renamed, so a restrictive umask cannot publish a report its
+    reader cannot open (0200 under 0400, 0000 under 0777)."""
+    (tmp_path / "out").mkdir()
+    target = tmp_path / "out" / "doctor.json"
+    previous = os.umask(mask)
+    try:
+        code = gate_cli.main(_argv("doctor", project, target))
+    finally:
+        os.umask(previous)
+    assert code == 0
+    assert target.stat().st_mode & 0o777 == 0o600
+    assert json.loads(target.read_text())["status"] == "pass"
+
+
+def _non_utf8_file(directory: Path) -> None:
+    try:
+        fd = os.open(os.fsencode(directory) + b"/bad-\xff.md", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError as exc:  # APFS and other filesystems that require UTF-8 names refuse it (EILSEQ)
+        pytest.skip(f"this filesystem refuses non-UTF-8 names: {exc}")
+    os.close(fd)
+
+
+@pytest.mark.parametrize(("verb", "rel"), [("validate-bundle", "bundle"), ("validate-readiness", "."),
+                                           ("prepare-sources", "sources")])
+def test_non_utf8_file_names_are_invalid_not_a_crash(verb, rel, project, tmp_path):
+    _non_utf8_file(project / rel)
+    report = _run(verb, project, tmp_path / "report.json", "invalid")
+    assert "not valid UTF-8" in report["findings"][-1]["message"]
+    (tmp_path / "report.json").read_bytes().decode("utf-8")  # the report itself is strict UTF-8
+
+
+def test_non_utf8_names_reach_the_report_only_as_an_invalid_finding(project, tmp_path, monkeypatch):
+    """Portable form of the case above: Linux hands Python a non-UTF-8 name as lone surrogates."""
+    from mrmaliang import gate_report
+
+    files = gate_report.directory_files
+    monkeypatch.setattr(gate_report, "directory_files",
+                        lambda path, exclude=None: {**files(path, exclude), "bad-\udcff.md": "0" * 64})
+    report = _run("validate-bundle", project, tmp_path / "report.json", "invalid")
+    assert report["findings"][-1]["message"].endswith("cannot be represented in the report: b'bad-\\xff.md'")
+    assert "\\udcff" not in (tmp_path / "report.json").read_text()
+
+
+@pytest.mark.parametrize("extra", [(), ("--unknown",)])
+def test_readiness_refuses_a_reserved_path_behind_a_nearer_alias_of_the_project(project, extra, monkeypatch,
+                                                                                 capsys):
+    """Every ancestor that is the project counts, not just the nearest. A Linux bind mount of the project at
+    `assets/nested` makes `assets/nested/review.json` both the allowed `review.json` and the reserved
+    `assets/nested/review.json`; it is refused with nothing written. A bind mount needs privileges (and a
+    symlink stand-in is resolved away before the check), so the mount is simulated: the real directory
+    `assets/nested` reports the project's identity, as the mount would."""
+    nested = project / "assets" / "nested"
+    nested.mkdir(parents=True)
+    real = gate_cli._identity
+    monkeypatch.setattr(gate_cli, "_identity", lambda path: real(project) if path == nested else real(path))
+    before = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
+    assert gate_cli.main([*_argv("validate-readiness", project, nested / "review.json"), *extra]) == 2
+    # A malformed command line keeps its own message; its recovered report is refused silently.
+    reason = "unrecognized arguments" if extra else "overlaps a supplied input"
+    assert reason in capsys.readouterr().err
+    assert {path: path.read_bytes() for path in project.rglob("*") if path.is_file()} == before
+
+
+def test_report_locations_include_every_matching_ancestor(tmp_path, monkeypatch):
+    """Unit form of the case above with distinct (st_dev, st_ino) pairs, as a bind mount presents them: the
+    inner `nested` shares the project's identity, its parent `bundle` does not."""
+    root = tmp_path / "project"
+    (root / "bundle" / "nested").mkdir(parents=True)
+    real = gate_cli._identity
+    nested = root / "bundle" / "nested"
+    monkeypatch.setattr(gate_cli, "_identity", lambda path: real(root) if path == nested else real(path))
+    target = nested / "review.json"
+    assert sorted(map(str, gate_cli._locations(target, root))) == ["bundle/nested/review.json", "review.json"]

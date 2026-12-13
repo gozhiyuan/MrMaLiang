@@ -132,9 +132,12 @@ def _rewrite_text(text: str, nums, problems, used) -> str:
     return re.sub(r"\x00(\d+)\x01", lambda m: spans[int(m.group(1))], text)
 
 
-def rewrite(md: str, assets: AssetIndex) -> tuple[str, list[str]]:
+def rewrite(md: str, assets: AssetIndex, *, asset_problems: list[str] | None = None) -> tuple[str, list[str]]:
+    """The expanded Markdown and its cross-reference problems. With `asset_problems`, a figure or table
+    placeholder that has no asset is recorded there instead of among the returned problems."""
     nums = _number(md)
     problems: list[str] = []
+    missing = problems if asset_problems is None else asset_problems
     used: set[str] = set()
     out: list[str] = []
     used_slugs: dict[str, int] = {}
@@ -194,7 +197,7 @@ def rewrite(md: str, assets: AssetIndex) -> tuple[str, list[str]]:
             fid = m.group(1)
             a = assets.figures.get(fid)
             if a is None:
-                problems.append(f"missing figure asset {fid}")
+                missing.append(f"missing figure asset {fid}")
                 out.append(f"**[missing figure: {fid}]**")
             elif "unavailable" in a:
                 out.append(f"[]{{#fig-{fid}}}**[asset unavailable: fig:{fid} — see delivery-report.md]**")
@@ -208,7 +211,7 @@ def rewrite(md: str, assets: AssetIndex) -> tuple[str, list[str]]:
             tid = m.group(1)
             a = assets.tables.get(tid)
             if a is None:
-                problems.append(f"missing table asset {tid}")
+                missing.append(f"missing table asset {tid}")
                 out.append(f"**[missing table: {tid}]**")
             elif "unavailable" in a:
                 out.append(f"[]{{#tbl-{tid}}}**[asset unavailable: tbl:{tid} — see delivery-report.md]**")
