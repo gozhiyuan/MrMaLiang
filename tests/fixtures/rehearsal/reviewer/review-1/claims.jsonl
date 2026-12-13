@@ -1,0 +1,9 @@
+{"finding_id": "r1-c1", "obligation": "classify:s:1", "classification": "attributed_finding"}
+{"finding_id": "r1-c2", "obligation": "classify:s:2", "classification": "attributed_finding"}
+{"finding_id": "r1-c3", "obligation": "classify:s:3", "classification": "attributed_finding"}
+{"finding_id": "r1-s1", "obligation": "support:s:1", "verdict": "supported", "central": true, "evidence": [{"source_key": "src02", "locator": "ll. 3"}], "explanation": "Line 3 states that sparse attention reduces quadratic cost.", "severity": "none"}
+{"finding_id": "r1-k1", "obligation": "cite:1", "verdict": "supported", "evidence": [{"source_key": "src02", "locator": "ll. 3"}], "explanation": "The cited line states the claim.", "severity": "none"}
+{"finding_id": "r1-s2", "obligation": "support:s:2", "verdict": "contradicted", "evidence": [{"source_key": "src02", "locator": "ll. 4"}], "explanation": "Source line 4 reports 92.5%; the sentence says 97%.", "severity": "major"}
+{"finding_id": "r1-k2", "obligation": "cite:2", "verdict": "insufficient_evidence", "evidence": [], "explanation": "The cited ll. 40 does not exist; the source has five lines.", "severity": "major"}
+{"finding_id": "r1-s3", "obligation": "support:s:3", "verdict": "supported", "evidence": [{"source_key": "src01", "locator": "ll. 2"}], "explanation": "Line 2 reports 4 ms latency per query.", "severity": "none"}
+{"finding_id": "r1-k3", "obligation": "cite:3", "verdict": "supported", "evidence": [{"source_key": "src01", "locator": "ll. 2"}], "explanation": "The cited line states the claim.", "severity": "none"}

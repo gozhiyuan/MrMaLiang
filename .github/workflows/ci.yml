@@ -154,3 +154,13 @@ jobs:
           cat "$RUNNER_TEMP/maliang.err"
           test "$code" -eq 3
           grep -q "mrmaliang\[native\]" "$RUNNER_TEMP/maliang.err"
+
+      - name: Offline skill rehearsal (fake author and reviewer, only the mrmaliang CLI, no MalaClaw)
+        working-directory: mrmaliang-checkout
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/standalone/bin/python" -I scripts/offline_skill_rehearsal.py \
+            --cli "$RUNNER_TEMP/standalone/bin/mrmaliang" --transcript "$RUNNER_TEMP/rehearsal.json" \
+            | tee "$RUNNER_TEMP/rehearsal.log"
+          grep -q "^ok   MalaClaw not installed" "$RUNNER_TEMP/rehearsal.log"
+          grep -q "^rehearsal: ok" "$RUNNER_TEMP/rehearsal.log"
