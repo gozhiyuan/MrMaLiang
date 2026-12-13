@@ -44,7 +44,8 @@ Pass **absolute paths**.
    ```
 
 7. The old ledger no longer matches the revised manuscript. Send the manuscript back to research-review
-   for a fresh review before research-readiness.
+   for a fresh review before research-readiness. The reviewer archives the old ledger in the run directory
+   of the `validate-claims` report it handed you; do not edit, move or delete it yourself.
 
 Never delete the manuscript, and never invent sources, numbers or results.
 

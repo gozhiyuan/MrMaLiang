@@ -36,7 +36,9 @@ command in the skill uses the manifest's flags.
    reruns the gate until every obligation is covered. It writes rows only for obligations the gate emits
    (sentences and citations); its checks of figures, tables and equations go in the advisory report, and
    `validate-assets` stays the technical gate for assets.
-4. If a gate fails, the author follows `research-revise`. A revised manuscript needs a fresh review. The
+4. If a gate fails, the author follows `research-revise`. A revised manuscript needs a fresh review; the
+   reviewer first moves the old ledger to an unused path in the run directory of the `validate-claims`
+   report it handed to the author. The
    loop ends when the gates pass, or stops and goes to a person when a gate fails again with none of its
    findings fixed. There is no fixed number of rounds; retries belong to the runner.
 5. `research-readiness` reruns the four gates, reruns each accepted pass with its `<project>/reports/` path as `--report` (the
@@ -45,7 +47,8 @@ command in the skill uses the manifest's flags.
    a person attests each cited source's identity, readiness fails on `readiness.citation_identity`. Agents
    never create or edit the trust files (`attestations.jsonl`, `resolutions.json`), not even for a person.
 6. `research-package` renders an HTML (and, with a PDF engine, PDF) preview. It reports a partial delivery
-   as partial. It does not package, because `package` is not implemented.
+   as partial; advisory warnings such as `render.cross-references` do not make it partial. It does not
+   package, because `package` is not implemented.
 
 ## Reading outcomes
 
