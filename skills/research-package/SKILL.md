@@ -42,9 +42,11 @@ is out of date: say so and stop.
    - `pass` with `delivery: complete`: `manuscript.html`, `manuscript.pdf` and the rendered figures are in
      the output directory.
    - `pass` with `delivery: partial`: some planned output is missing. Report it as **partial**, never as
-     complete, and list each `warning` finding with `partial` meaning: no PDF engine (HTML only), a missing
-     or unavailable figure or table (`render.assets`), a figure that failed to render (`render.figures`), or
-     content removed by the content policy (`render.content`).
+     complete, and list each `warning` finding that makes it partial: no PDF engine (`render.pdf`, HTML
+     only), a missing or unavailable figure or table (`render.assets`), a figure that failed to render
+     (`render.figures`), or content removed by the content policy (`render.content`). Other warnings, such
+     as `render.cross-references` (for example `unreferenced: sec:intro`), are advisory: report them, but
+     they do not by themselves make delivery partial.
    - Citations stay as their keys and data figures and tables are captioned `[unaudited data]`, because
      render takes no source bundle. Say so when you share the preview.
 

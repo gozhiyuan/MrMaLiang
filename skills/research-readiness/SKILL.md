@@ -115,7 +115,8 @@ records were present, not that a person made them.
 
 - **0 pass**: report "research ready" with the report path. A person must still review the manuscript
   before publication; readiness is not approval.
-- **1 fail**: report each `error` finding and route it as in step 2. Do not edit reports, the ledger or
+- **1 fail**: report each `error` finding and route it as in step 2; `readiness.citation_identity` goes to
+  the responsible person (see above), never to an agent. Do not edit reports, the ledger or
   `attestations.jsonl` to change the verdict.
 - **2 invalid**: a prerequisite report is malformed or the project layout is wrong. Rerun the gate that
   wrote that report, or fix the layout, then rerun. It is not a verdict on the manuscript.

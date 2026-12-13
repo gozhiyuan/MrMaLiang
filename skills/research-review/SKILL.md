@@ -43,7 +43,9 @@ Pass **absolute paths**. The gate never edits the ledger or the manuscript.
    hand the result to the author (research-revise) with the report path.
 
 If the manuscript changes, the ledger no longer matches it: start again at step 1 with a fresh
-`<project>/claims.jsonl`. Reuse an earlier row only after checking it against the new sentence.
+`<project>/claims.jsonl`. Before the fresh review, move the old ledger into the run directory of the review
+that produced it (for example `<runs>/0007/claims.jsonl`); never edit it. Reuse an earlier row only after
+checking it against the new sentence.
 
 ## Obligations
 
@@ -53,6 +55,13 @@ If the manuscript changes, the ledger no longer matches it: start again at step 
   support the whole sentence? Give a `verdict`.
 - `cite:<n>`: for each citation occurrence separately, does **that** source at **that** locator support the
   claim it is attached to? Give a `verdict`.
+
+`s:<n>` numbers the manuscript's statements from 1 in document order: each sentence of a paragraph, each
+list item, each table row and each caption is one statement. Headings, labels, equations, code blocks and
+`{{figure:...}}` or `{{table:...}}` placeholder lines are not statements. `cite:<n>` numbers citation
+occurrences from 1 in document order: each cited key is its own occurrence, so `[@a, p. 1; @b, p. 2]` is two,
+and so is `[@a, p. 1; p. 3]`. The gate reports carry no sentence text; a `validate-manuscript` message names
+both numbers (for example `cite:2, s:2`).
 
 Write ledger rows **only** for obligations this gate emits (the `claim_ref` values from step 1 and step 3).
 In this standalone flow it emits sentence and citation obligations only. A row for any other obligation,
@@ -74,8 +83,12 @@ Mark `"central": true` on sentences that carry the main argument.
  "severity": "major"}
 ```
 
-For `classify:` rows use `"classification"` instead of `"verdict"`. `finding_id` must be unique. Every
-evidence entry needs a page or line locator containing source text. For a supported or partly supported
+For `classify:` rows use `"classification"` instead of `"verdict"`; a `classify:` row needs
+`finding_id`, `obligation` and `classification`, and may add `central`, `evidence` and `severity` (default
+`none`). `support:` and `cite:` rows also need a `verdict` and a nonempty `explanation`. `finding_id` must be
+unique. Every evidence entry needs a page or line locator containing source text. When no passage supports
+the claim, or the classification is `non_claim`, `evidence` may be `[]`; never cite a locator that holds no
+text. A `supported` or `partly_supported` verdict always needs evidence. For a supported or partly supported
 `cite:` row, the source key and locator must match that citation occurrence exactly: cite evidence at `p. 13`
 when the occurrence cites `p. 13`. Never write counts or coverage summaries; the gate computes them. Judge
 honestly: the gate fails any verdict other than `supported` and any `critical` or `major` severity, and that
