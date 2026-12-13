@@ -37,7 +37,8 @@ command in the skill uses the manifest's flags.
    (sentences and citations); its checks of figures, tables and equations go in the advisory report, and
    `validate-assets` stays the technical gate for assets.
 4. If a gate fails, the author follows `research-revise`. A revised manuscript needs a fresh review; the
-   reviewer first moves the old ledger into the run directory of the review that produced it. The
+   reviewer first moves the old ledger to an unused path in the run directory of the `validate-claims`
+   report it handed to the author. The
    loop ends when the gates pass, or stops and goes to a person when a gate fails again with none of its
    findings fixed. There is no fixed number of rounds; retries belong to the runner.
 5. `research-readiness` reruns the four gates, reruns each accepted pass with its `<project>/reports/` path as `--report` (the
