@@ -96,9 +96,9 @@ unique. Every evidence entry needs a page or line locator containing source text
 the claim, or the classification is `non_claim`, `evidence` may be `[]`; never cite a locator that holds no
 text. A `supported` or `partly_supported` verdict always needs evidence. For a supported or partly supported
 `cite:` row, at least one evidence entry must have that citation occurrence's source key and a locator that
-parses to the same location: cite evidence at `p. 13` when the occurrence cites `p. 13`. Never write counts or coverage summaries; the gate computes them. Judge
-honestly: the gate fails any verdict other than `supported` and any `critical` or `major` severity, and that
-failure is the signal the author needs.
+parses to the same location: cite evidence at `p. 13` when the occurrence cites `p. 13`. Never write counts
+or coverage summaries; the gate computes them. Judge honestly: the gate fails any verdict other than
+`supported` and any `critical` or `major` severity, and that failure is the signal the author needs.
 
 ## Scorecard and report (advisory)
 
